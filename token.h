@@ -9,7 +9,7 @@
 namespace alang {
 
 inline constexpr std::string_view KEYWORDS[] = {
-    "and", "break", "class", "const", "continue", "debugprint",
+    "and", "break", "class", "const", "continue",
     "else", "elseif", "false", "fn", "for", "fun", "if",
     "let", "new", "not", "null", "or",
     "return", "true", "var", "while", "yield",

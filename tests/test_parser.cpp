@@ -134,39 +134,42 @@ static void test_assignment() {
     (void)identifier(*swap.values[1], "left");
 }
 
-static void test_debugprint_and_program() {
-    const std::unique_ptr<Statement> print =
-        Parser("debugprint total + 1").parse_statement();
-    assert(print->type == StatementType::DebugPrint);
-    const auto& debug = static_cast<const DebugPrintStatement&>(*print);
-    const BinaryExpr& add = binary(*debug.expression, "+");
+static void test_call_statement_and_program() {
+    const std::unique_ptr<Statement> statement =
+        Parser("print(total + 1)").parse_statement();
+    assert(statement->type == StatementType::Expression);
+    const auto& expression =
+        static_cast<const ExpressionStatement&>(*statement);
+    const CallExpr& output = call(*expression.expression, 1);
+    (void)identifier(*output.callee, "print");
+    const BinaryExpr& add = binary(*output.arguments[0], "+");
     (void)identifier(*add.left, "total");
 
     StatementList program = Parser(
         "\nvar total = 1 + 2\n"
         "\n"
         "total = total * 3;\n"
-        "debugprint total\n"
+        "print(total)\n"
     ).parse_program();
     assert(program.size() == 3);
     assert(program[0]->type == StatementType::VarDecl);
     assert(program[1]->type == StatementType::Assign);
-    assert(program[2]->type == StatementType::DebugPrint);
+    assert(program[2]->type == StatementType::Expression);
 }
 
 static void test_if_statement() {
     const std::unique_ptr<Statement> statement = Parser(R"(
 if ( false ) {
-    debugprint 1
+    print(1)
 }
 elseif ( value > 1 ) {
     value = 2
-    debugprint value
+    print(value)
 }
 elseif ( true ) {
 }
 else {
-    debugprint 3
+    print(3)
 }
 )").parse_statement();
 
@@ -185,10 +188,10 @@ else {
     const auto nested = Parser(R"(
 if ( true ) {
     if ( false ) {
-        debugprint 1
+        print(1)
     }
     else {
-        debugprint 2
+        print(2)
     }
 }
 )").parse_statement();
@@ -261,9 +264,12 @@ fun add(left, right) {
     (void)identifier(*return_statement.values[0], "result");
 
     const std::unique_ptr<Statement> print =
-        Parser("debugprint add(1, 2 * 3)").parse_statement();
-    const auto& debug = static_cast<const DebugPrintStatement&>(*print);
-    const CallExpr& invocation = call(*debug.expression, 2);
+        Parser("print(add(1, 2 * 3))").parse_statement();
+    const auto& output_statement =
+        static_cast<const ExpressionStatement&>(*print);
+    const CallExpr& output = call(*output_statement.expression, 1);
+    (void)identifier(*output.callee, "print");
+    const CallExpr& invocation = call(*output.arguments[0], 2);
     (void)identifier(*invocation.callee, "add");
     (void)binary(*invocation.arguments[1], "*");
 
@@ -498,7 +504,7 @@ static void test_errors() {
 
     bool missing_if_parentheses = false;
     try {
-        (void)Parser("if true { debugprint 1 }").parse_statement();
+        (void)Parser("if true { print(1) }").parse_statement();
     } catch (const ParseError&) {
         missing_if_parentheses = true;
     }
@@ -506,7 +512,7 @@ static void test_errors() {
 
     bool missing_if_braces = false;
     try {
-        (void)Parser("if ( true ) debugprint 1").parse_statement();
+        (void)Parser("if ( true ) print(1)").parse_statement();
     } catch (const ParseError&) {
         missing_if_braces = true;
     }
@@ -514,7 +520,7 @@ static void test_errors() {
 
     bool missing_closing_brace = false;
     try {
-        (void)Parser("if ( true ) { debugprint 1").parse_statement();
+        (void)Parser("if ( true ) { print(1)").parse_statement();
     } catch (const ParseError&) {
         missing_closing_brace = true;
     }
@@ -585,7 +591,7 @@ int main() {
     test_identifier_expression();
     test_variable_declaration();
     test_assignment();
-    test_debugprint_and_program();
+    test_call_statement_and_program();
     test_if_statement();
     test_while_statement();
     test_function_definition_and_call();

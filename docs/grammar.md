@@ -90,7 +90,7 @@ Identifier      = IdentifierStart, { IdentifierBody } ;
 当前关键字如下：
 
 ```text
-and break class const continue debugprint
+and break class const continue
 else elseif false fn for fun if
 let new not null or
 return true var while yield
@@ -306,14 +306,14 @@ subexpr(limit):
 
 ## 10. 语句与程序
 
-变量声明、赋值、调试输出、控制流、函数和类定义属于语句层，使用递归下降分派：
+变量声明、赋值、控制流、函数和类定义属于语句层，使用递归下降分派：
 
 ```ebnf
 Program        = { Separator }, [ StatementList ], { Separator } ;
 StatementList  = Statement, { Separators, Statement } ;
 Separators     = Separator, { Separator } ;
 Separator      = Newline | ";" ;
-Statement      = VarDecl | Assign | MemberAssign | DebugPrint | IfStatement
+Statement      = VarDecl | Assign | MemberAssign | IfStatement
                | WhileStatement | BreakStatement | ContinueStatement
                | FunctionDefinition | ClassDefinition | ReturnStatement
                | ExpressionStatement ;
@@ -323,7 +323,6 @@ IdentifierList = Identifier, { ",", Identifier } ;
 ExpressionList = Exp, { ",", Exp } ;
 MemberAssign   = MemberTarget, "=", Exp ;
 MemberTarget   = Primary, { MemberAccess | CallArguments }, MemberAccess ;
-DebugPrint     = "debugprint", Exp ;
 IfStatement    = "if", "(", Exp, ")", Block,
                  { "elseif", "(", Exp, ")", Block },
                  [ "else", Block ] ;
@@ -349,7 +348,7 @@ Identifier     = IdentifierStart, { IdentifierBody } ;
 ```alang
 var total = 1 + 2 * 3
 total = total + 1
-debugprint total
+print(total)
 
 # 所有右值先求值再写回，因此可以直接交换
 var left = 1
@@ -357,14 +356,14 @@ var right = 2
 left, right = right, left
 
 # 多条语句也可以使用分号分隔
-var value = 1; value = value + 2; debugprint value
+var value = 1; value = value + 2; print(value)
 
 if ( value == 1 ) {
-    debugprint 'first'
+    print('first')
 } elseif ( value == 2 ) {
-    debugprint 'second'
+    print('second')
 } else {
-    debugprint 'other'
+    print('other')
 }
 
 while ( value < 10 ) {
@@ -390,10 +389,10 @@ left, right = pair()
 var addOne = fun(value) {
     return value + 1
 }
-debugprint addOne(41)
+print(addOne(41))
 
 var operation = add
-debugprint operation(20, 22)
+print(operation(20, 22))
 
 class Counter {
     fun init(value) {
@@ -409,7 +408,7 @@ class Counter {
 var CounterAlias = Counter
 var counter = new CounterAlias
 counter.init(0)
-debugprint counter.add(2)
+print(counter.add(2))
 ```
 
 解析入口：
@@ -419,7 +418,7 @@ std::unique_ptr<Statement> statement = Parser(source).parse_statement();
 StatementList program = Parser(source).parse_program();
 ```
 
-`parse_statement()` 解析一条完整语句；`parse_program()` 接受换行或 `;` 分隔的多条语句。多个分隔符可以连续出现，因此允许空行、前后换行以及混合使用换行和分号。裸换行会结束当前语句，表达式不能直接跨越语句换行。解析器先根据 `var`、`class`、`debugprint`、`if`、`while`、`break`、`continue`、`fun`、`return` 或 `Id` 分派规则，再在需要表达式的位置调用优先级解析器。`=` 不属于表达式二元运算符，因此当前不能写链式赋值或把赋值放入普通表达式。
+`parse_statement()` 解析一条完整语句；`parse_program()` 接受换行或 `;` 分隔的多条语句。多个分隔符可以连续出现，因此允许空行、前后换行以及混合使用换行和分号。裸换行会结束当前语句，表达式不能直接跨越语句换行。解析器先根据 `var`、`class`、`if`、`while`、`break`、`continue`、`fun`、`return` 或 `Id` 分派规则，再在需要表达式的位置调用优先级解析器。`=` 不属于表达式二元运算符，因此当前不能写链式赋值或把赋值放入普通表达式。`print` 只是预定义 global CFunction，语法上是普通标识符；`print(value)` 由 `ExpressionStatement` 和 `CallExpr` 表示。
 
 `if`、每个 `elseif` 的条件都必须使用小括号，分支体必须使用大括号，二者都不能省略。`elseif` 是一个完整关键字，不写成 `else if`，可以连续出现零次或多次；`else` 最多出现一次且必须位于最后。块内语句同样使用换行或 `;` 分隔，允许空块、空行和末尾分隔符。`elseif` / `else` 可以紧跟前一个 `}`，也可以另起一行。最长合法前缀词法规则会自动拆分相邻的独立标点，因此 `fun f(){}`、`value.sub(0)` 等写法不需要额外空格。
 
@@ -464,7 +463,6 @@ Statement
 ├── VarDeclStatement    变量名 + 初始值表达式
 ├── AssignStatement     变量名 + 右值表达式
 ├── MemberAssignStatement 接收表达式 + 字段名 + 右值表达式
-├── DebugPrintStatement 输出表达式
 ├── IfStatement         一个或多个条件分支 + 可选 else 分支
 ├── WhileStatement      条件表达式 + 循环体语句列表
 ├── BreakStatement      结束最近一层循环
@@ -493,11 +491,15 @@ const int chunk = compiler.compile(program); // stack[chunk] 是 Function
 vm.call(chunk);                              // 需要执行时再调用
 ```
 
-顶层变量映射到 chunk 调用帧的 local 槽，表达式中间值使用后续 local 槽。Literal 进入常量池；变量读取复用变量槽；声明和赋值生成 `Move`；`debugprint` 生成 `PrintLocal`。chunk 返回时顶层 local 与普通函数 local 一样被释放，只有显式返回值或被逃逸闭包捕获的值继续存活。
+顶层变量映射到 chunk 调用帧的 local 槽，表达式中间值使用后续 local 槽。Literal 进入常量池；变量读取复用变量槽；声明和赋值生成 `Move`。chunk 返回时顶层 local 与普通函数 local 一样被释放，只有显式返回值或被逃逸闭包捕获的值继续存活。输出不再有专用 AST 或 VM 指令；`print(value)` 与其他 global 函数一样生成 `GetGlobal`、`CallValue` 和 `AdjustResults`。
 
 `Compiler` 可以复用：每次 `compile` 都建立新的根词法作用域，在同一个 VM 的共享代码区和常量/原型表末尾继续追加，并返回新 closure 的绝对栈位置。编译与调用相互独立，closure 可以暂留在栈上或复制给其他变量，以后再执行。多个尚未调用的 chunk 可以同时留在栈上；`VM::call(function_slot, argument_count)` 可调用任意绝对栈位置，参数紧跟函数，但调用区间不必位于栈顶。调用完成后目标和参数被实际返回值替换，其后的其他值保持原有顺序。当前 chunk 为零参数，但该调用约定已经为以后增加 chunk 参数留出接口；顶层 `return` 可以返回多个结果。
 
-一次编译若失败，Compiler 会回滚该 chunk 追加的字节码、常量、函数原型、Class 原型和 member site，因此同一个 Compiler 与 VM 可以继续编译下一段代码。不同 chunk 当前不直接共享词法变量；它们只共享 VM 的代码和元数据存储。模块名、模块缓存、导入解析与导出约定仍留给后续多文件层实现。
+VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任意 `Value`。标识符由编译器按 `local -> upvalue -> global` 的顺序解析；解析器只负责生成标识符 AST。读取 global 生成 `GetGlobal`，因此运行时读取的是 VM 表中的当前值，而不是编译时复制的常量。显式 `var name = value` 总是在当前词法作用域声明并遮蔽同名 global；普通赋值若解析到 global 则产生编译错误，语言目前不提供隐式或显式的 global 写入语法。找不到这三类名字也会产生编译错误。
+
+每个 VM 默认注册字符串 global `__version__`，内容采用 `alang 0.1.0 (build date, build time) [compiler architecture] on platform` 格式；例如在 VS 2022 的 64 位 Windows 构建中，`print(__version__)` 会输出类似 `alang 0.1.0 (Dec  9 2026, 18:00:00) [MSC v.1944 64 bit (AMD64)] on win32`。完整启动展示文本可以称为 interpreter banner，这个可查询的值本身称为 version string。VM 还注册单参数 `print` CFunction；string 直接输出内容，其他 Value 输出其普通文本表示，例如 `null`、`true`、`42`、`1.5`、`function@12`、`cfunction@0x7ff...`、`class Counter` 或 `object of Counter`，最后写入换行。CFunction 后的十六进制数是实际宿主函数入口地址；`object of Counter` 明确表示该值是 `Counter` Class 的 Object 实例。`print` 返回零个值，因而在单值上下文中，`var result = print('text')` 经 `AdjustResults` 补齐后得到 `null`。globals 可保存字符串、基本值、字节码 closure、CFunction、Class 或 Object，后续内置函数和加载入口沿用同一张表。
+
+一次编译若失败，Compiler 会回滚该 chunk 追加的字节码、常量、函数原型、Class 原型、member site 和 global 引用项，因此同一个 Compiler 与 VM 可以继续编译下一段代码。不同 chunk 当前不直接共享词法变量；它们只共享 VM 的代码、globals 和元数据存储。模块名、模块缓存、导入解析与导出约定仍留给后续多文件层实现。
 
 `if` 和 `elseif` 的条件先生成 `ToBool`，再以 `JumpIfFalse` 跳到下一个分支；某个分支执行完成后以无条件 `Jump` 跳到整个条件语句末尾。因此最多执行一个分支，未选中的分支不会求值。条件使用与逻辑运算相同的严格布尔转换规则。
 
@@ -513,7 +515,9 @@ vm.call(chunk);                              // 需要执行时再调用
 
 如果同名 Object field 是 Function，VM 会继续查询 Class 是否存在同名 method。存在时字段闭包作为 method override 从 `base` 建帧并接收 receiver；不存在时作为普通 callback 从 `base+1` 建帧，只接收源码中写出的显式参数。调用帧会单独记录返回槽，所以两者的返回值都写回 `base`，且都不需要搬移参数。
 
-`Function` Value 的 payload 开头保存 `ClosureObject*`。闭包对象包含字节码入口、参数数量和一组 `UpvalueObject*`；函数复制和赋值通过现有引用计数共享同一个闭包对象，函数相等比较采用闭包对象身份。
+`Function` 与 `CFunction` 是不同的 `ValueType`，但都是可调用值，payload 开头都保存 `ClosureObject*`。`ClosureObject` 使用 `Kind` 标记实现类型，并以 union 互斥保存 64 位字节码入口或 `int (*)(VM&)` C/C++ 函数指针；参数数量、引用计数和可调用性检查由两类函数共享。字节码 closure 还使用 `UpvalueObject*` 数组，CFunction 当前不捕获 upvalue。函数复制和赋值共享同一个 closure，函数相等比较采用 closure 对象身份。
+
+CFunction 同步执行并遵守与字节码函数一致的帧布局：参数位于当前帧 `local[0..arity)`；宿主函数把结果写入 `local[0..result_count)`，其 C++ 返回值表示结果数量。VM 随后把结果写回调用基址，调用点之后仍统一使用 `AdjustResults` 处理结果数量不匹配。CFunction 因此可以返回零个、一个或多个值，且普通调用、成员字段 callback、method override 和 `VM::call` 都走同一套分派。
 
 ### 12.1 Lua 风格 open/closed upvalue
 
@@ -569,8 +573,8 @@ Class 值也拥有一份独立的 `ValueFields`，所以类定义完成后可以
 class Counter {}
 Counter.kind = 'counter'
 Counter.combine = fun(left, right) { return left + right }
-debugprint Counter.kind
-debugprint Counter.combine(20, 22)
+print(Counter.kind)
+print(Counter.combine(20, 22))
 ```
 
 静态成员可以保存任意 Value，包括函数。Class 函数字段按普通函数调用，不隐式传入 Class 或 `this`；Class 的方法表仍只用于 Object 实例的方法分派。Class 别名指向同一个 `ClassObject`，因此共享静态成员。Class 静态成员与 Object 实例字段彼此隔离，实例读取不会自动回退到 Class 静态成员。
@@ -615,7 +619,7 @@ debugprint Counter.combine(20, 22)
 - `==` 和 `!=` 支持全部当前 Value 类型；
 - 函数、Class 和 Object 相等比较使用各自的堆对象身份；调用非函数值或参数数量不匹配会产生运行时错误；
 - 编译器报告变量重复声明和未声明变量；
-- VM 运行错误写入 `vm.error`；`debugprint` 以 `type=<类型> <值>` 的格式同时写入标准输出和 `vm.debug_output`，例如 `type=bool true`、`type=int 42`、`type=string "hello"`。
+- VM 运行错误写入 `vm.error`；内置 `print` 通过标准 C++ `std::cout` 将值的普通文本写入标准输出，不附加类型前缀。VM 不保存输出副本；测试在 VM 外部临时替换 `std::cout` 的 `streambuf`，直接检查 `print` 实际产生的输出。该捕获方式仅使用标准 C++ I/O API，不依赖平台文件描述符。
 
 ## 13. 尚未实现
 

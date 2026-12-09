@@ -3,6 +3,10 @@
 
 using namespace alang;
 
+static int noop_c_function(VM&) {
+    return 0;
+}
+
 static void print_value(const Value& v) {
     printf("type=%-6s ", type_name(v.type));
     switch (v.type) {
@@ -12,6 +16,12 @@ static void print_value(const Value& v) {
         case ValueType::Float:  printf("%f\n", v.as_float()); break;
         case ValueType::Function:
             printf("function@%llu\n", (unsigned long long)v.as_function());
+            break;
+        case ValueType::CFunction:
+            printf(
+                "cfunction@0x%llx\n",
+                static_cast<unsigned long long>(
+                    reinterpret_cast<std::uintptr_t>(v.as_c_function())));
             break;
         case ValueType::ShortString:
         case ValueType::String:
@@ -23,7 +33,7 @@ static void print_value(const Value& v) {
         case ValueType::Class:  printf("class %s\n", v.as_class()->class_name.c_str()); break;
         case ValueType::Object:
             printf(
-                "object %s\n",
+                "object of %s\n",
                 v.as_instance()->class_value->class_name.c_str());
             break;
     }
@@ -36,6 +46,7 @@ int main() {
     Value v_int  = Value((int64_t)42);
     Value v_flo  = Value(3.14159);
     Value v_fun  = Value::from_function(123);
+    Value v_cfun = Value::from_c_function(noop_c_function, 1);
     Value v_empty = Value::from_string("");
     Value v_short = Value::from_string("12345678901234");
     Value v_long = Value::from_string("123456789012345");
@@ -46,8 +57,18 @@ int main() {
     print_value(v_int);
     print_value(v_flo);
     print_value(v_fun);
+    print_value(v_cfun);
     assert(v_fun.is_function());
+    assert(v_fun.is_bytecode_function());
+    assert(!v_fun.is_c_function());
     assert(v_fun.as_function() == 123);
+    assert(v_fun.as_closure()->is_bytecode());
+    assert(v_cfun.is_function());
+    assert(v_cfun.is_c_function());
+    assert(!v_cfun.is_bytecode_function());
+    assert(v_cfun.as_c_function() == noop_c_function);
+    assert(v_cfun.as_closure()->is_c_function());
+    assert(v_cfun.as_closure()->arity == 1);
     assert(v_empty.is_short_string());
     assert(v_empty.as_string_view().empty());
     assert(v_short.is_short_string());
@@ -111,6 +132,7 @@ int main() {
     v_class.release();
     v_instance.release();
     v_fun.release();
+    v_cfun.release();
     v_empty.release();
     v_short.release();
     v_long.release();

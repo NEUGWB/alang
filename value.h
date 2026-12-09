@@ -13,10 +13,13 @@
 
 namespace alang {
 
+struct VM;
 struct ClosureObject;
 struct UpvalueObject;
 struct ClassObject;
 struct ObjectInstance;
+
+using CFunction = int (*)(VM& vm);
 
 // ============================================================================
 // 类型枚举：脚本语言的所有基本类型
@@ -26,7 +29,8 @@ enum class ValueType : uint8_t {
     Bool,   // 布尔
     Int,    // 整数（64 位有符号）
     Float,  // 浮点（64 位 double）
-    Function, // 函数闭包（堆对象指针）
+    Function, // 字节码函数闭包（堆对象指针）
+    CFunction, // C/C++ 宿主函数（共用 ClosureObject）
     ShortString, // 最多 14 字节的内联字符串
     String, // 字符串（堆对象指针）
     Bytes,  // 字节数组（堆对象指针）
@@ -36,7 +40,7 @@ enum class ValueType : uint8_t {
 
 // ============================================================================
 // 堆对象基类：带引用计数
-// Function / String / Bytes / Class 都继承自它，64 位 Value 里只存指针。
+// Function / CFunction / String / Bytes / Class 都继承自它，Value 里只存指针。
 // ============================================================================
 struct Object {
     // 单线程运行，引用计数用普通整型即可，无需原子操作
@@ -80,7 +84,7 @@ struct BytesObject : Object {
 //   - Int/Float/Bool : 通过 memcpy 在 payload 开头读写，避免未对齐访问
 //   - Null  : payload 全零
 //   - ShortString : payload 内联保存最多 14 字节和结尾 '\0'
-//   - Function/String/Bytes/Class : payload 开头保存堆对象指针
+//   - Function/CFunction/String/Bytes/Class : payload 开头保存堆对象指针
 // ============================================================================
 struct Value {
     static constexpr std::size_t PAYLOAD_SIZE = 15;
@@ -134,6 +138,7 @@ public:
 
     static Value from_function(ClosureObject* closure) noexcept;
     static Value from_function(std::uint64_t entry, std::size_t arity = 0);
+    static Value from_c_function(CFunction function, std::size_t arity = 0);
 
     // 从堆对象构造（不增加引用计数，直接接管指针）
     static Value from_object(Object* obj, ValueType t) noexcept {
@@ -174,7 +179,15 @@ public:
     bool is_bool()   const noexcept { return type == ValueType::Bool; }
     bool is_int()    const noexcept { return type == ValueType::Int; }
     bool is_float()  const noexcept { return type == ValueType::Float; }
-    bool is_function() const noexcept { return type == ValueType::Function; }
+    bool is_bytecode_function() const noexcept {
+        return type == ValueType::Function;
+    }
+    bool is_c_function() const noexcept {
+        return type == ValueType::CFunction;
+    }
+    bool is_function() const noexcept {
+        return is_bytecode_function() || is_c_function();
+    }
     bool is_short_string() const noexcept {
         return type == ValueType::ShortString;
     }
@@ -187,9 +200,9 @@ public:
 
     // 是否是堆对象类型（需要引用计数管理）
     bool is_object() const noexcept {
-        return type == ValueType::Function || type == ValueType::String ||
-               type == ValueType::Bytes || type == ValueType::Class ||
-               type == ValueType::Object;
+        return type == ValueType::Function || type == ValueType::CFunction ||
+               type == ValueType::String || type == ValueType::Bytes ||
+               type == ValueType::Class || type == ValueType::Object;
     }
 
     // ---- 值访问 ----
@@ -210,6 +223,7 @@ public:
 
     ClosureObject* as_closure() const noexcept;
     std::uint64_t as_function() const noexcept;
+    CFunction as_c_function() const noexcept;
 
     StringObject* as_string() const noexcept {
         assert(type == ValueType::String);
@@ -470,6 +484,7 @@ inline const MemberDefinition& member_definition(ValueType type) noexcept {
         case ValueType::Int:
         case ValueType::Float:
         case ValueType::Function:
+        case ValueType::CFunction:
         case ValueType::Bytes:
         case ValueType::Class:
         case ValueType::Object:
@@ -539,12 +554,29 @@ struct UpvalueObject final : Object {
 };
 
 struct ClosureObject final : Object {
-    std::uint64_t entry;
+    enum class Kind : std::uint8_t {
+        Bytecode,
+        CFunction,
+    };
+
+    Kind kind;
+    union {
+        std::uint64_t entry;
+        alang::CFunction c_function;
+    };
     std::size_t arity;
     std::vector<UpvalueObject*> upvalues;
 
     ClosureObject(std::uint64_t entry, std::size_t arity)
-        : entry(entry), arity(arity) {}
+        : kind(Kind::Bytecode), entry(entry), arity(arity) {}
+
+    ClosureObject(alang::CFunction function, std::size_t arity)
+        : kind(Kind::CFunction), c_function(function), arity(arity) {
+        assert(c_function != nullptr);
+    }
+
+    bool is_bytecode() const noexcept { return kind == Kind::Bytecode; }
+    bool is_c_function() const noexcept { return kind == Kind::CFunction; }
 
     ~ClosureObject() override {
         for (UpvalueObject* upvalue : upvalues) {
@@ -598,11 +630,19 @@ inline void ClassObject::set_field(
 }
 
 inline Value Value::from_function(ClosureObject* closure) noexcept {
-    return from_object(static_cast<Object*>(closure), ValueType::Function);
+    assert(closure != nullptr);
+    const ValueType type = closure->is_c_function()
+        ? ValueType::CFunction
+        : ValueType::Function;
+    return from_object(static_cast<Object*>(closure), type);
 }
 
 inline Value Value::from_function(std::uint64_t entry, std::size_t arity) {
     return from_function(new ClosureObject(entry, arity));
+}
+
+inline Value Value::from_c_function(CFunction function, std::size_t arity) {
+    return from_function(new ClosureObject(function, arity));
 }
 
 inline ClosureObject* Value::as_closure() const noexcept {
@@ -611,7 +651,13 @@ inline ClosureObject* Value::as_closure() const noexcept {
 }
 
 inline std::uint64_t Value::as_function() const noexcept {
+    assert(is_bytecode_function());
     return as_closure()->entry;
+}
+
+inline CFunction Value::as_c_function() const noexcept {
+    assert(is_c_function());
+    return as_closure()->c_function;
 }
 
 // ============================================================================
@@ -624,6 +670,7 @@ inline const char* type_name(ValueType t) noexcept {
         case ValueType::Int:    return "int";
         case ValueType::Float:  return "float";
         case ValueType::Function: return "function";
+        case ValueType::CFunction: return "cfunction";
         case ValueType::ShortString:
         case ValueType::String: return "string";
         case ValueType::Bytes:  return "bytes";

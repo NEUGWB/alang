@@ -6,12 +6,57 @@
 #include <cstdio>
 #include <cmath>
 #include <cstdint>
+#include <iostream>
 #include <limits>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
 
 namespace alang {
+
+#define ALANG_STRINGIFY_DETAIL(value) #value
+#define ALANG_STRINGIFY(value) ALANG_STRINGIFY_DETAIL(value)
+
+inline constexpr char VERSION_GLOBAL_NAME[] = "__version__";
+inline constexpr char PRINT_GLOBAL_NAME[] = "print";
+
+inline int builtin_print(VM& vm);
+
+inline std::string version_string() {
+    std::string result =
+        "alang 0.1.0 (" __DATE__ ", " __TIME__ ") [";
+#if defined(_MSC_VER)
+    result += "MSC v." ALANG_STRINGIFY(_MSC_VER);
+#elif defined(__clang__)
+    result += "Clang " __clang_version__;
+#elif defined(__GNUC__)
+    result += "GCC " __VERSION__;
+#else
+    result += "unknown compiler";
+#endif
+
+#if defined(_M_X64) || defined(__x86_64__)
+    result += " 64 bit (AMD64)";
+#elif defined(_M_IX86) || defined(__i386__)
+    result += " 32 bit (x86)";
+#elif defined(_M_ARM64) || defined(__aarch64__)
+    result += " 64 bit (ARM64)";
+#endif
+
+#if defined(_WIN32)
+    result += "] on win32";
+#elif defined(__APPLE__)
+    result += "] on darwin";
+#elif defined(__linux__)
+    result += "] on linux";
+#else
+    result += "]";
+#endif
+    return result;
+}
+
+#undef ALANG_STRINGIFY
+#undef ALANG_STRINGIFY_DETAIL
 
 // ============================================================================
 // 指令：32 位定长，参考 Lua 的编码格式
@@ -29,7 +74,6 @@ using Instruction = uint32_t;
 enum class Op : uint8_t {
     Move,       // iABC  A,B    : local[A] = local[B]
     LoadConst,  // iABx  A,Bx   : local[A] = constants[Bx]
-    PrintLocal, // iABC  A      : 打印 local[A]
     Add,        // iABC  A,B,C  : local[A] = local[B] + local[C]
     Sub,        // iABC  A,B,C  : local[A] = local[B] - local[C]
     Mul,        // iABC  A,B,C  : local[A] = local[B] * local[C]
@@ -64,6 +108,7 @@ enum class Op : uint8_t {
     NewObject,  // iABC  A,B    : local[A] = new local[B]
     GetUpvalue, // iABC  A,B    : local[A] = current_closure.upvalues[B]
     SetUpvalue, // iABC  A,B    : current_closure.upvalues[A] = local[B]
+    GetGlobal,  // iABx  A,Bx   : local[A] = globals[global_names[Bx]]
     Call,       // iABx  A,Bx   : 调用指令下标 Bx 处的代码块，A=参数个数
     CallValue,  // iABC  A,B,C  : 调用 local[B]，参数在 local[A..A+C)，结果返回 local[A]
     AdjustResults,// iABC A,B   : 将 local[A] 开始的上次调用结果调整为 B 个
@@ -115,7 +160,6 @@ inline int GET_Bx(Instruction i) { return (i >> POS_Bx) & MASK_Bx; }
 // ---- 指令工厂（便于手写字节码） ----
 inline Instruction iMove(int dst, int src)         { return makeABC(Op::Move, dst, src, 0); }
 inline Instruction iLoadConst(int dst, int kidx)   { return makeABx(Op::LoadConst, dst, kidx); }
-inline Instruction iPrintLocal(int idx)            { return makeABC(Op::PrintLocal, idx, 0, 0); }
 inline Instruction iAdd(int dst, int lhs, int rhs) { return makeABC(Op::Add, dst, lhs, rhs); }
 inline Instruction iSub(int dst, int lhs, int rhs) { return makeABC(Op::Sub, dst, lhs, rhs); }
 inline Instruction iMul(int dst, int lhs, int rhs) { return makeABC(Op::Mul, dst, lhs, rhs); }
@@ -158,6 +202,7 @@ inline Instruction iNewObject(int dst, int class_value) {
 }
 inline Instruction iGetUpvalue(int dst, int upvalue) { return makeABC(Op::GetUpvalue, dst, upvalue, 0); }
 inline Instruction iSetUpvalue(int upvalue, int src) { return makeABC(Op::SetUpvalue, upvalue, src, 0); }
+inline Instruction iGetGlobal(int dst, int global) { return makeABx(Op::GetGlobal, dst, global); }
 inline Instruction iCall(int nargs, int target) { return makeABx(Op::Call, nargs, target); }
 inline Instruction iCallValue(int base, int function, int nargs) {
     return makeABC(Op::CallValue, base, function, nargs);
@@ -195,6 +240,13 @@ inline std::string value_text(const Value& v) {
                 "type=function function@%llu",
                 (unsigned long long)v.as_function());
             return buffer;
+        case ValueType::CFunction:
+            std::snprintf(
+                buffer, sizeof(buffer),
+                "type=cfunction cfunction@0x%llx",
+                static_cast<unsigned long long>(
+                    reinterpret_cast<std::uintptr_t>(v.as_c_function())));
+            return buffer;
         case ValueType::ShortString:
         case ValueType::String:
             return "type=string \"" + std::string(v.as_string_view()) + "\"";
@@ -206,14 +258,54 @@ inline std::string value_text(const Value& v) {
         case ValueType::Class:
             return "type=class class " + v.as_class()->class_name;
         case ValueType::Object:
-            return "type=object object " +
+            return "type=object object of " +
                 v.as_instance()->class_value->class_name;
     }
     return "type=unknown ?";
 }
 
-inline void print_value(const Value& v) {
-    std::printf("%s\n", value_text(v).c_str());
+inline std::string print_text(const Value& value) {
+    char buffer[128];
+    switch (value.type) {
+        case ValueType::Null:
+            return "null";
+        case ValueType::Bool:
+            return value.as_bool() ? "true" : "false";
+        case ValueType::Int:
+            std::snprintf(
+                buffer, sizeof(buffer),
+                "%lld", static_cast<long long>(value.as_int()));
+            return buffer;
+        case ValueType::Float:
+            std::snprintf(buffer, sizeof(buffer), "%.15g", value.as_float());
+            return buffer;
+        case ValueType::Function:
+            std::snprintf(
+                buffer, sizeof(buffer),
+                "function@%llu",
+                static_cast<unsigned long long>(value.as_function()));
+            return buffer;
+        case ValueType::CFunction:
+            std::snprintf(
+                buffer, sizeof(buffer),
+                "cfunction@0x%llx",
+                static_cast<unsigned long long>(
+                    reinterpret_cast<std::uintptr_t>(value.as_c_function())));
+            return buffer;
+        case ValueType::ShortString:
+        case ValueType::String:
+            return std::string(value.as_string_view());
+        case ValueType::Bytes:
+            std::snprintf(
+                buffer, sizeof(buffer),
+                "[%zu bytes]", value.as_bytes()->data.size());
+            return buffer;
+        case ValueType::Class:
+            return "class " + value.as_class()->class_name;
+        case ValueType::Object:
+            return "object of " + value.as_instance()->class_value->class_name;
+    }
+    return "?";
 }
 
 inline Value bool_eval(const Value& value, const char*& out_error) {
@@ -233,6 +325,7 @@ inline Value bool_eval(const Value& value, const char*& out_error) {
             // 普通对象当前恒为真；以后可在这里接入显式 __bool__ 协议。
             return Value(true);
         case ValueType::Function:
+        case ValueType::CFunction:
             return Value(true);
         case ValueType::Int:
         case ValueType::Float:
@@ -377,6 +470,7 @@ inline Value cmp_eval(char op, const Value& lhs, const Value& rhs, const char*& 
                 case ValueType::Null: equal = true; break;
                 case ValueType::Bool: equal = lhs.as_bool() == rhs.as_bool(); break;
                 case ValueType::Function:
+                case ValueType::CFunction:
                     equal = lhs.as_closure() == rhs.as_closure();
                     break;
                 case ValueType::Bytes:
@@ -477,16 +571,31 @@ struct VM {
     std::vector<FunctionPrototype> function_prototypes;
     std::vector<ClassPrototype> class_prototypes;
     std::vector<MemberSite> member_sites;
+    ValueFields globals;
+    std::vector<std::string> global_names;
     std::vector<FrameInfo> call_stack;
     std::unordered_map<std::size_t, UpvalueObject*> open_upvalues;
-    std::vector<std::string> debug_output;
     std::string error;
     int ip = 0;
     Stack stack;
     ClosureObject* current_closure = nullptr; // VM 持有当前调用闭包的一个引用
     MemberResolver resolve_members = member_definition;
 
-    VM() = default;
+    VM() {
+        Value version = Value::from_string(version_string());
+        Value print = Value::from_c_function(builtin_print, 1);
+        try {
+            define_global(VERSION_GLOBAL_NAME, version);
+            define_global(PRINT_GLOBAL_NAME, print);
+        } catch (...) {
+            version.release();
+            print.release();
+            release_value_fields(globals);
+            throw;
+        }
+        version.release();
+        print.release();
+    }
     VM(const VM&) = delete;
     VM& operator=(const VM&) = delete;
 
@@ -505,6 +614,15 @@ struct VM {
         for (Value& value : constants) {
             value.release();
         }
+        release_value_fields(globals);
+    }
+
+    const Value* find_global(const std::string& name) const {
+        return find_value_field(globals, name);
+    }
+
+    void define_global(const std::string& name, const Value& value) {
+        set_value_field(globals, name, value);
     }
 
     UpvalueObject* capture_upvalue(std::size_t stack_index) {
@@ -619,11 +737,126 @@ struct VM {
         return true;
     }
 
+    bool begin_c_function_call(
+        int base,
+        int return_slot,
+        ClosureObject* closure,
+        int nargs,
+        const char* kind,
+        std::size_t hidden_arguments = 0) {
+        assert(closure != nullptr && closure->is_c_function());
+        if (closure->arity != static_cast<std::size_t>(nargs)) {
+            char buf[160];
+            const std::size_t visible_arity = closure->arity >= hidden_arguments
+                ? closure->arity - hidden_arguments
+                : closure->arity;
+            const std::size_t visible_arguments =
+                static_cast<std::size_t>(nargs) >= hidden_arguments
+                    ? static_cast<std::size_t>(nargs) - hidden_arguments
+                    : static_cast<std::size_t>(nargs);
+            std::snprintf(
+                buf, sizeof(buf),
+                "ip=%d: %s expects %zu arguments, got %zu",
+                ip,
+                kind,
+                visible_arity,
+                visible_arguments);
+            error = buf;
+            return false;
+        }
+
+        const int caller_fp = stack.fp;
+        const int caller_ip = ip;
+        const int original_stack_size = stack.size();
+        ClosureObject* caller_closure = current_closure;
+        closure->retain();
+        stack.fp = caller_fp + base;
+        current_closure = closure;
+
+        int result_count = 0;
+        try {
+            result_count = closure->c_function(*this);
+        } catch (...) {
+            stack.truncate(original_stack_size);
+            stack.fp = caller_fp;
+            current_closure = caller_closure;
+            closure->release();
+            throw;
+        }
+
+        if (!error.empty()) {
+            stack.truncate(original_stack_size);
+            stack.fp = caller_fp;
+            current_closure = caller_closure;
+            closure->release();
+            return false;
+        }
+        if (result_count < 0 || result_count > stack.size() - stack.fp) {
+            error = "ip=" + std::to_string(caller_ip) +
+                ": C function returned an invalid result count";
+            stack.truncate(original_stack_size);
+            stack.fp = caller_fp;
+            current_closure = caller_closure;
+            closure->release();
+            return false;
+        }
+
+        std::vector<Value> results;
+        results.reserve(static_cast<std::size_t>(result_count));
+        for (int i = 0; i < result_count; ++i) {
+            results.push_back(stack.local(i).retain_copy());
+        }
+
+        stack.fp = caller_fp;
+        current_closure = caller_closure;
+        closure->release();
+        const int absolute_return_slot = caller_fp + return_slot;
+        for (int i = 0; i < result_count; ++i) {
+            stack.set_at(
+                absolute_return_slot + i,
+                results[static_cast<std::size_t>(i)]);
+            results[static_cast<std::size_t>(i)].release();
+        }
+        stack.truncate(absolute_return_slot + result_count);
+        ip = caller_ip + 1;
+        return true;
+    }
+
+    bool begin_closure_call(
+        int base,
+        int return_slot,
+        ClosureObject* closure,
+        int nargs,
+        const char* kind,
+        std::size_t hidden_arguments = 0) {
+        assert(closure != nullptr);
+        if (closure->is_c_function()) {
+            return begin_c_function_call(
+                base,
+                return_slot,
+                closure,
+                nargs,
+                kind,
+                hidden_arguments);
+        }
+        return begin_code_call(
+            base,
+            return_slot,
+            closure->entry,
+            closure->arity,
+            nargs,
+            closure,
+            kind,
+            hidden_arguments);
+    }
+
     bool begin_value_call(
         int base,
         int return_slot,
         const Value& callee,
-        int nargs) {
+        int nargs,
+        const char* kind = "function",
+        std::size_t hidden_arguments = 0) {
         if (!callee.is_function()) {
             char buf[128];
             std::snprintf(buf, sizeof(buf), "ip=%d: call target must be function", ip);
@@ -632,14 +865,13 @@ struct VM {
         }
 
         ClosureObject* closure = callee.as_closure();
-        return begin_code_call(
+        return begin_closure_call(
             base,
             return_slot,
-            closure->entry,
-            closure->arity,
-            nargs,
             closure,
-            "function");
+            nargs,
+            kind,
+            hidden_arguments);
     }
 
     int push_closure(std::uint64_t entry, std::size_t arity = 0) {
@@ -752,14 +984,6 @@ struct VM {
                     int a  = GET_A(ins);
                     int bx = GET_Bx(ins);
                     stack.set_local(a, constants[bx]);
-                    ++ip;
-                    break;
-                }
-
-                case Op::PrintLocal: {
-                    const Value& value = stack.local(GET_A(ins));
-                    debug_output.push_back(value_text(value));
-                    print_value(value);
                     ++ip;
                     break;
                 }
@@ -1005,13 +1229,11 @@ struct VM {
                                 // 同名 Class method 槽决定调用约定：Object 字段中的
                                 // 闭包覆盖方法后，仍以 local[0] = this 的方式调用。
                                 ClosureObject* override_closure = callee.as_closure();
-                                called = begin_code_call(
+                                called = begin_closure_call(
                                     base,
                                     base,
-                                    override_closure->entry,
-                                    override_closure->arity,
-                                    static_cast<int>(site.argument_count + 1),
                                     override_closure,
+                                    static_cast<int>(site.argument_count + 1),
                                     "method",
                                     1);
                             } else {
@@ -1033,13 +1255,11 @@ struct VM {
                                 " has no member '" + site.name + "'";
                             return;
                         }
-                        const bool called = begin_code_call(
+                        const bool called = begin_closure_call(
                             base,
                             base,
-                            method->entry,
-                            method->arity,
-                            static_cast<int>(site.argument_count + 1),
                             method,
+                            static_cast<int>(site.argument_count + 1),
                             "method",
                             1);
                         if (!called) return;
@@ -1298,6 +1518,27 @@ struct VM {
                     break;
                 }
 
+                case Op::GetGlobal: {
+                    const int destination = GET_A(ins);
+                    const int index = GET_Bx(ins);
+                    if (index < 0 ||
+                        static_cast<std::size_t>(index) >= global_names.size()) {
+                        error = "ip=" + std::to_string(ip) +
+                            ": invalid global reference";
+                        return;
+                    }
+                    const std::string& name = global_names[index];
+                    const Value* value = find_global(name);
+                    if (value == nullptr) {
+                        error = "ip=" + std::to_string(ip) +
+                            ": undefined global '" + name + "'";
+                        return;
+                    }
+                    stack.set_local(destination, *value);
+                    ++ip;
+                    break;
+                }
+
                 case Op::Call: {
                     int nargs  = GET_A(ins);
                     int target = GET_Bx(ins);
@@ -1417,11 +1658,20 @@ struct VM {
     }
 };
 
+// CFunction ABI：参数位于当前帧 local[0..arity)，返回值由函数写入
+// local[0..result_count)，C++ 返回值是结果数量。
+inline int builtin_print(VM& vm) {
+    const Value& argument = vm.stack.local(0);
+    const std::string text = print_text(argument);
+    std::cout.write(text.data(), static_cast<std::streamsize>(text.size()));
+    std::cout.put('\n');
+    return 0;
+}
+
 inline const char* op_name(Op op) {
     switch (op) {
         case Op::Move:       return "Move";
         case Op::LoadConst:  return "LoadConst";
-        case Op::PrintLocal: return "PrintLocal";
         case Op::Add:        return "Add";
         case Op::Sub:        return "Sub";
         case Op::Mul:        return "Mul";
@@ -1456,6 +1706,7 @@ inline const char* op_name(Op op) {
         case Op::NewObject:  return "NewObject";
         case Op::GetUpvalue: return "GetUpvalue";
         case Op::SetUpvalue: return "SetUpvalue";
+        case Op::GetGlobal:  return "GetGlobal";
         case Op::Call:       return "Call";
         case Op::CallValue:  return "CallValue";
         case Op::AdjustResults:return "AdjustResults";
@@ -1467,7 +1718,14 @@ inline const char* op_name(Op op) {
 }
 
 inline void dump_bytecode(const VM& vm, std::FILE* output = stdout) {
-    std::fprintf(output, "=== constants (%zu) ===\n", vm.constants.size());
+    std::fprintf(output, "=== globals (%zu) ===\n", vm.globals.size());
+    for (const auto& global : vm.globals) {
+        const std::string value = value_text(global.second);
+        std::fprintf(
+            output, "%s = %s\n", global.first.c_str(), value.c_str());
+    }
+
+    std::fprintf(output, "\n=== constants (%zu) ===\n", vm.constants.size());
     for (std::size_t i = 0; i < vm.constants.size(); ++i) {
         const std::string text = value_text(vm.constants[i]);
         std::fprintf(output, "K%-3zu %s\n", i, text.c_str());
@@ -1522,6 +1780,13 @@ inline void dump_bytecode(const VM& vm, std::FILE* output = stdout) {
             site.argument_count);
     }
 
+    std::fprintf(
+        output, "\n=== global references (%zu) ===\n",
+        vm.global_names.size());
+    for (std::size_t i = 0; i < vm.global_names.size(); ++i) {
+        std::fprintf(output, "G%-3zu name=%s\n", i, vm.global_names[i].c_str());
+    }
+
     std::fprintf(output, "\n=== bytecode (%zu instructions) ===\n", vm.code.size());
     for (std::size_t pc = 0; pc < vm.code.size(); ++pc) {
         const Instruction instruction = vm.code[pc];
@@ -1540,9 +1805,6 @@ inline void dump_bytecode(const VM& vm, std::FILE* output = stdout) {
                 break;
             case Op::LoadConst:
                 std::fprintf(output, "r%d, K%d", a, bx);
-                break;
-            case Op::PrintLocal:
-                std::fprintf(output, "r%d", a);
                 break;
             case Op::Add:
             case Op::Sub:
@@ -1601,6 +1863,9 @@ inline void dump_bytecode(const VM& vm, std::FILE* output = stdout) {
                 break;
             case Op::SetUpvalue:
                 std::fprintf(output, "U%d, r%d", a, b);
+                break;
+            case Op::GetGlobal:
+                std::fprintf(output, "r%d, G%d", a, bx);
                 break;
             case Op::Call:
                 std::fprintf(output, "nargs=%d, entry=%d", a, bx);

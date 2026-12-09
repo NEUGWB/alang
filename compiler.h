@@ -54,8 +54,6 @@ private:
                 compile_member_assignment(
                     static_cast<const MemberAssignStatement&>(statement));
                 return;
-            case StatementType::DebugPrint:
-                compile_debug_print(static_cast<const DebugPrintStatement&>(statement)); return;
             case StatementType::If:
                 compile_if(static_cast<const IfStatement&>(statement)); return;
             case StatementType::While:
@@ -99,7 +97,12 @@ private:
             : parent(parent), is_function(is_function) {}
     };
 
-    struct VariableRef { bool local; int index; };
+    enum class VariableKind { Local, Upvalue, Global };
+
+    struct VariableRef {
+        VariableKind kind;
+        int index;
+    };
 
     struct CompileCheckpoint {
         std::size_t code;
@@ -107,6 +110,7 @@ private:
         std::size_t functions;
         std::size_t classes;
         std::size_t member_sites;
+        std::size_t global_names;
     };
 
     CompileCheckpoint checkpoint() const noexcept {
@@ -116,6 +120,7 @@ private:
             vm_.function_prototypes.size(),
             vm_.class_prototypes.size(),
             vm_.member_sites.size(),
+            vm_.global_names.size(),
         };
     }
 
@@ -128,6 +133,7 @@ private:
         vm_.function_prototypes.resize(saved.functions);
         vm_.class_prototypes.resize(saved.classes);
         vm_.member_sites.resize(saved.member_sites);
+        vm_.global_names.resize(saved.global_names);
     }
 
     template <typename EmitBody>
@@ -182,6 +188,17 @@ private:
         return static_cast<int>(vm_.member_sites.size() - 1);
     }
 
+    int add_global_name(std::string_view name) {
+        for (std::size_t i = 0; i < vm_.global_names.size(); ++i) {
+            if (vm_.global_names[i] == name) return static_cast<int>(i);
+        }
+        if (vm_.global_names.size() > MASK_Bx) {
+            throw CompileError("too many global references");
+        }
+        vm_.global_names.emplace_back(name);
+        return static_cast<int>(vm_.global_names.size() - 1);
+    }
+
     std::size_t emit(Instruction instruction) {
         vm_.code.push_back(instruction);
         return vm_.code.size() - 1;
@@ -232,12 +249,19 @@ private:
 
     std::optional<VariableRef> resolve_variable(std::string_view name) {
         const auto local = context_->locals.find(std::string(name));
-        if (local != context_->locals.end()) return VariableRef{true, local->second};
-        if (!context_->is_function) return std::nullopt;
-        const int upvalue = resolve_upvalue(*context_, name);
-        return upvalue < 0
-            ? std::optional<VariableRef>{}
-            : std::optional<VariableRef>{VariableRef{false, upvalue}};
+        if (local != context_->locals.end()) {
+            return VariableRef{VariableKind::Local, local->second};
+        }
+        if (context_->is_function) {
+            const int upvalue = resolve_upvalue(*context_, name);
+            if (upvalue >= 0) {
+                return VariableRef{VariableKind::Upvalue, upvalue};
+            }
+        }
+        if (vm_.find_global(std::string(name)) != nullptr) {
+            return VariableRef{VariableKind::Global, add_global_name(name)};
+        }
+        return std::nullopt;
     }
 
     int compile_expr(const Expr& expression) {
@@ -284,9 +308,13 @@ private:
         if (!variable) {
             throw CompileError("undefined variable '" + std::string(name) + "'");
         }
-        if (variable->local) return variable->index;
+        if (variable->kind == VariableKind::Local) return variable->index;
         const int destination = allocate_register();
-        emit(iGetUpvalue(destination, variable->index));
+        if (variable->kind == VariableKind::Upvalue) {
+            emit(iGetUpvalue(destination, variable->index));
+        } else {
+            emit(iGetGlobal(destination, variable->index));
+        }
         return destination;
     }
 
@@ -481,14 +509,20 @@ private:
         for (const std::string& name : statement.names) {
             const std::optional<VariableRef> variable = resolve_variable(name);
             if (!variable) throw CompileError("undefined variable '" + name + "'");
+            if (variable->kind == VariableKind::Global) {
+                throw CompileError("cannot assign to global '" + name + "'");
+            }
             variables.push_back(*variable);
         }
 
         const std::vector<int> values =
             compile_value_list(statement.values, variables.size());
         for (std::size_t i = 0; i < variables.size(); ++i) {
-            if (variables[i].local) emit(iMove(variables[i].index, values[i]));
-            else emit(iSetUpvalue(variables[i].index, values[i]));
+            if (variables[i].kind == VariableKind::Local) {
+                emit(iMove(variables[i].index, values[i]));
+            } else if (variables[i].kind == VariableKind::Upvalue) {
+                emit(iSetUpvalue(variables[i].index, values[i]));
+            }
         }
     }
 
@@ -497,10 +531,6 @@ private:
         const int value = compile_expr(*statement.value);
         const int site = add_member_site(statement.name, 0);
         emit(iSetMember(receiver, value, site));
-    }
-
-    void compile_debug_print(const DebugPrintStatement& statement) {
-        emit(iPrintLocal(compile_expr(*statement.expression)));
     }
 
     void compile_if(const IfStatement& statement) {

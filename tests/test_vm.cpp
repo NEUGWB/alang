@@ -4,6 +4,13 @@
 
 using namespace alang;
 
+static int c_increment_pair(VM& vm) {
+    assert(vm.stack.local(0).is_int());
+    const Value incremented(vm.stack.local(0).as_int() + 1);
+    vm.stack.set_local(1, incremented);
+    return 2;
+}
+
 // 场景 1：add(a, b) -> a+b，2 个参数，1 个返回值
 static void test_call_add() {
     printf("=== add(a, b) : 2 args, 1 return ===\n");
@@ -15,17 +22,18 @@ static void test_call_add() {
         iLoadConst(1, 1),     // 1: local1 = 20
         iMove(2, 0),          // 2: arg0 = local0 = 10  （参数放在调用者局部变量上方）
         iMove(3, 1),          // 3: arg1 = local1 = 20
-        iCall(2, 9),          // 4: 2 个参数，跳转到指令 9
-        iPrintLocal(2),       // 5: 打印返回值（在原参数位置 local2） -> 30
-        iPrintLocal(0),       // 6: 调用者 local0 仍为 10（未被破坏）
-        iPrintLocal(1),       // 7: 调用者 local1 仍为 20
-        iHalt(),              // 8
+        iCall(2, 6),          // 4: 2 个参数，跳转到指令 6
+        iHalt(),              // 5
         // 被调函数 add
-        iAdd(0, 0, 1),        // 9: local0 = arg0 + arg1 = 30（覆盖 arg0）
-        iRet(1),              // 10: 返回 1 个值（local0）
+        iAdd(0, 0, 1),        // 6: local0 = arg0 + arg1 = 30（覆盖 arg0）
+        iRet(1),              // 7: 返回 1 个值（local0）
     };
     vm.run();
     if (!vm.error.empty()) printf("ERROR: %s\n", vm.error.c_str());
+    assert(vm.error.empty());
+    assert(vm.stack.local(2).as_int() == 30);
+    assert(vm.stack.local(0).as_int() == 10);
+    assert(vm.stack.local(1).as_int() == 20);
 }
 
 // 场景 2：dup2(a) -> a, a*2，1 个参数，2 个返回值
@@ -37,24 +45,24 @@ static void test_call_multi_ret() {
         // 调用者
         iLoadConst(0, 0),     // 0: local0 = 5
         iMove(1, 0),          // 1: arg0 = 5 放在 local1
-        iCall(1, 7),          // 2: 1 个参数，跳转到 7（被调函数入口）
-        iPrintLocal(1),       // 3: 返回值 0 = 5
-        iPrintLocal(2),       // 4: 返回值 1 = 10
-        iPrintLocal(0),       // 5: 调用者 local0 仍为 5
-        iHalt(),              // 6
+        iCall(1, 4),          // 2: 1 个参数，跳转到 4（被调函数入口）
+        iHalt(),              // 3
         // 被调函数 dup2
-        iLoadConst(1, 1),     // 7: local1 = 2
-        iMul(1, 0, 1),        // 8: local1 = local0 * 2 = 10
-        iRet(2),              // 9: 返回 2 个值：local0=5, local1=10
+        iLoadConst(1, 1),     // 4: local1 = 2
+        iMul(1, 0, 1),        // 5: local1 = local0 * 2 = 10
+        iRet(2),              // 6: 返回 2 个值：local0=5, local1=10
     };
     vm.run();
     if (!vm.error.empty()) printf("ERROR: %s\n", vm.error.c_str());
+    assert(vm.error.empty());
+    assert(vm.stack.local(1).as_int() == 5);
+    assert(vm.stack.local(2).as_int() == 10);
 }
 
 static void test_call_function_value() {
     VM vm;
     vm.constants = {
-        Value::from_function(6, 1),
+        Value::from_function(5, 1),
         Value((int64_t)41),
         Value((int64_t)1),
     };
@@ -63,7 +71,6 @@ static void test_call_function_value() {
         iLoadConst(1, 1),
         iMove(2, 1),
         iCallValue(2, 0, 1),
-        iPrintLocal(2),
         iHalt(),
         iLoadConst(1, 2),
         iAdd(0, 0, 1),
@@ -74,8 +81,6 @@ static void test_call_function_value() {
     assert(vm.error.empty());
     assert(vm.stack.local(2).is_int());
     assert(vm.stack.local(2).as_int() == 42);
-    assert(vm.debug_output.size() == 1);
-    assert(vm.debug_output[0] == "type=int 42");
 }
 
 static Value function_field(
@@ -84,7 +89,7 @@ static Value function_field(
     assert(receiver.is_int());
     assert(receiver.as_int() == 40);
     out_error = nullptr;
-    return Value::from_function(11, 1);
+    return Value::from_function(9, 1);
 }
 
 static Value add_method(
@@ -131,11 +136,9 @@ static void test_function_field_and_receiver_method() {
         iMove(2, 0),            // base = receiver / return slot
         iMove(3, 1),            // field function argument starts at base+1
         iCallMember(2, 2, 0),   // calls field value as fun(2), without receiver
-        iPrintLocal(2),         // 3
         iMove(4, 0),            // method local[0] = receiver
         iMove(5, 1),            // method local[1] = explicit argument
         iCallMember(4, 4, 1),   // method receives receiver 40 without moving arguments
-        iPrintLocal(4),         // 42
         iHalt(),
         iLoadConst(1, 2),       // function field body: argument + 1
         iAdd(0, 0, 1),
@@ -144,11 +147,8 @@ static void test_function_field_and_receiver_method() {
 
     vm.run();
     assert(vm.error.empty());
-    const std::vector<std::string> expected = {
-        "type=int 3",
-        "type=int 42",
-    };
-    assert(vm.debug_output == expected);
+    assert(vm.stack.local(2).as_int() == 3);
+    assert(vm.stack.local(4).as_int() == 42);
 }
 
 static void test_host_call_api() {
@@ -184,6 +184,42 @@ static void test_host_call_requires_return() {
     assert(vm.error == "host-called function ended without returning");
 }
 
+static void test_c_function_call_paths() {
+    VM vm;
+    Value function = Value::from_c_function(c_increment_pair, 1);
+    ClosureObject* closure = function.as_closure();
+    assert(function.type == ValueType::CFunction);
+    assert(closure->is_c_function());
+    assert(closure->c_function == c_increment_pair);
+
+    vm.stack.push(function);
+    function.release();
+    vm.stack.push(Value((int64_t)41));
+    assert(vm.call(0, 1));
+    assert(vm.error.empty());
+    assert(vm.stack.size() == 2);
+    assert(vm.stack.at(0).as_int() == 41);
+    assert(vm.stack.at(1).as_int() == 42);
+
+    VM bytecode_vm;
+    bytecode_vm.constants = {
+        Value::from_c_function(c_increment_pair, 1),
+        Value((int64_t)7),
+    };
+    bytecode_vm.code = {
+        iLoadConst(0, 0),
+        iLoadConst(1, 1),
+        iMove(2, 1),
+        iCallValue(2, 0, 1),
+        iAdjustResults(2, 2),
+        iHalt(),
+    };
+    bytecode_vm.run();
+    assert(bytecode_vm.error.empty());
+    assert(bytecode_vm.stack.local(2).as_int() == 7);
+    assert(bytecode_vm.stack.local(3).as_int() == 8);
+}
+
 int main() {
     test_call_add();
     test_call_multi_ret();
@@ -191,5 +227,6 @@ int main() {
     test_function_field_and_receiver_method();
     test_host_call_api();
     test_host_call_requires_return();
+    test_c_function_call_paths();
     return 0;
 }

@@ -1,29 +1,39 @@
 #include "compiler.h"
+#include "stdout_capture.h"
 
 #include <cassert>
 #include <string>
 #include <vector>
 
 using namespace alang;
+using alang::test::StdoutCapture;
+
+static int native_method_echo(VM& vm) {
+    assert(vm.stack.local(0).is_instance());
+    assert(vm.stack.local(1).is_string());
+    vm.stack.set_local(0, vm.stack.local(1));
+    return 1;
+}
 
 static void test_compile_and_run_program() {
     StatementList program = Parser(
         "var total = 1 + 2 * 3; "
         "total = total * 2 + 1; "
-        "debugprint total; "
-        "debugprint 'hello' .. ' world'; "
-        "debugprint null; "
-        "debugprint 1.5; "
-        "debugprint false and ( 1 / 0 ) ; "
-        "debugprint ~1 & 7; "
-        "debugprint 7 // 2; "
-        "debugprint 7 % 2; "
-        "debugprint !null; "
-        "debugprint 1 < 2 and 3 != 4; "
+        "print(total); "
+        "print('hello' .. ' world'); "
+        "print(null); "
+        "print(1.5); "
+        "print(false and ( 1 / 0 ) ); "
+        "print(~1 & 7); "
+        "print(7 // 2); "
+        "print(7 % 2); "
+        "print(!null); "
+        "print(1 < 2 and 3 != 4); "
         "return total"
     ).parse_program();
 
     VM vm;
+    StdoutCapture output;
     Compiler compiler(vm);
     const int total_slot = compiler.compile(program);
     assert(vm.call(total_slot));
@@ -33,79 +43,80 @@ static void test_compile_and_run_program() {
     assert(vm.stack.local(total_slot).as_int() == 15);
 
     const std::vector<std::string> expected = {
-        "type=int 15",
-        "type=string \"hello world\"",
-        "type=null null",
-        "type=float 1.500000",
-        "type=bool false",
-        "type=int 6",
-        "type=int 3",
-        "type=int 1",
-        "type=bool true",
-        "type=bool true",
+        "15",
+        "hello world",
+        "null",
+        "1.5",
+        "false",
+        "6",
+        "3",
+        "1",
+        "true",
+        "true",
     };
-    assert(vm.debug_output == expected);
+    assert(output.lines() == expected);
 }
 
 static void test_boolean_operations() {
     auto program = Parser(
-        "debugprint true and true; "
-        "debugprint true and false; "
-        "debugprint false and true; "
-        "debugprint false and false; "
-        "debugprint true or true; "
-        "debugprint true or false; "
-        "debugprint false or true; "
-        "debugprint false or false; "
-        "debugprint !true; "
-        "debugprint !false; "
-        "debugprint !null; "
-        "debugprint !''; "
-        "debugprint !'text'; "
-        "debugprint false and ( 1 / 0 ) ; "
-        "debugprint true or ( 1 / 0 ) ; "
-        "debugprint '' and ( 1 / 0 ) ; "
-        "debugprint 'text' or ( 1 / 0 ) ; "
-        "debugprint '' or true; "
-        "debugprint 'text' and false; "
-        "debugprint 1 < 2; "
-        "debugprint 1 >= 2; "
-        "debugprint 1 == 1; "
-        "debugprint 1 != 1"
+        "print(true and true); "
+        "print(true and false); "
+        "print(false and true); "
+        "print(false and false); "
+        "print(true or true); "
+        "print(true or false); "
+        "print(false or true); "
+        "print(false or false); "
+        "print(!true); "
+        "print(!false); "
+        "print(!null); "
+        "print(!''); "
+        "print(!'text'); "
+        "print(false and ( 1 / 0 ) ); "
+        "print(true or ( 1 / 0 ) ); "
+        "print('' and ( 1 / 0 ) ); "
+        "print('text' or ( 1 / 0 ) ); "
+        "print('' or true); "
+        "print('text' and false); "
+        "print(1 < 2); "
+        "print(1 >= 2); "
+        "print(1 == 1); "
+        "print(1 != 1)"
     ).parse_program();
 
     VM vm;
+    StdoutCapture output;
     Compiler compiler(vm);
     const int chunk_slot = compiler.compile(program);
     assert(vm.call(chunk_slot));
 
     assert(vm.error.empty());
     const std::vector<std::string> expected = {
-        "type=bool true",  // true and true
-        "type=bool false", // true and false
-        "type=bool false", // false and true
-        "type=bool false", // false and false
-        "type=bool true",  // true or true
-        "type=bool true",  // true or false
-        "type=bool true",  // false or true
-        "type=bool false", // false or false
-        "type=bool false", // !true
-        "type=bool true",  // !false
-        "type=bool true",  // !null
-        "type=bool true",  // !''
-        "type=bool false", // !'text'
-        "type=bool false", // false and (1 / 0)
-        "type=bool true",  // true or (1 / 0)
-        "type=bool false", // '' and (1 / 0)
-        "type=bool true",  // 'text' or (1 / 0)
-        "type=bool true",  // '' or true
-        "type=bool false", // 'text' and false
-        "type=bool true",  // 1 < 2
-        "type=bool false", // 1 >= 2
-        "type=bool true",  // 1 == 1
-        "type=bool false", // 1 != 1
+        "true",  // true and true
+        "false", // true and false
+        "false", // false and true
+        "false", // false and false
+        "true",  // true or true
+        "true",  // true or false
+        "true",  // false or true
+        "false", // false or false
+        "false", // !true
+        "true",  // !false
+        "true",  // !null
+        "true",  // !''
+        "false", // !'text'
+        "false", // false and (1 / 0)
+        "true",  // true or (1 / 0)
+        "false", // '' and (1 / 0)
+        "true",  // 'text' or (1 / 0)
+        "true",  // '' or true
+        "false", // 'text' and false
+        "true",  // 1 < 2
+        "false", // 1 >= 2
+        "true",  // 1 == 1
+        "false", // 1 != 1
     };
-    assert(vm.debug_output == expected);
+    assert(output.lines() == expected);
 }
 
 static void assert_bool_runtime_error(const std::string& source) {
@@ -120,10 +131,10 @@ static void assert_bool_runtime_error(const std::string& source) {
 }
 
 static void test_number_cannot_convert_to_bool() {
-    assert_bool_runtime_error("debugprint !0");
-    assert_bool_runtime_error("debugprint !1.5");
-    assert_bool_runtime_error("debugprint 1 and true");
-    assert_bool_runtime_error("debugprint false or 1");
+    assert_bool_runtime_error("print(!0)");
+    assert_bool_runtime_error("print(!1.5)");
+    assert_bool_runtime_error("print(1 and true)");
+    assert_bool_runtime_error("print(false or 1)");
 }
 
 static void test_object_boolean_conversion() {
@@ -153,7 +164,7 @@ static void test_if_statement() {
 var result = 0
 if ( false ) {
     result = 1
-    debugprint 1 / 0
+    print(1 / 0)
 }
 elseif ( 'text' ) {
     result = 2
@@ -164,28 +175,29 @@ elseif ( ( 1 / 0 ) > 0 ) {
 else {
     result = 4
 }
-debugprint result
+print(result)
 if ( '' ) {
-    debugprint 1 / 0
+    print(1 / 0)
 }
 else {
-    debugprint 'else'
+    print('else')
 }
 if ( true ) {
     if ( false ) {
-        debugprint 1 / 0
+        print(1 / 0)
     }
     else {
-        debugprint 'nested'
+        print('nested')
     }
 }
 if ( false ) {
-    debugprint 1 / 0
+    print(1 / 0)
 }
 return result
 )").parse_program();
 
     VM vm;
+    StdoutCapture output;
     Compiler compiler(vm);
     const int result_slot = compiler.compile(program);
     assert(vm.call(result_slot));
@@ -194,11 +206,11 @@ return result
     assert(vm.stack.local(result_slot).is_int());
     assert(vm.stack.local(result_slot).as_int() == 2);
     const std::vector<std::string> expected = {
-        "type=int 2",
-        "type=string \"else\"",
-        "type=string \"nested\"",
+        "2",
+        "else",
+        "nested",
     };
-    assert(vm.debug_output == expected);
+    assert(output.lines() == expected);
 }
 
 static void test_while_break_and_continue() {
@@ -215,21 +227,22 @@ while ( i < 6 ) {
     }
     sum = sum + i
 }
-debugprint i
-debugprint sum
+print(i)
+print(sum)
 )").parse_program();
 
     VM vm;
+    StdoutCapture output;
     Compiler compiler(vm);
     const int chunk_slot = compiler.compile(program);
     assert(vm.call(chunk_slot));
 
     assert(vm.error.empty());
     const std::vector<std::string> expected = {
-        "type=int 5",
-        "type=int 8",
+        "5",
+        "8",
     };
-    assert(vm.debug_output == expected);
+    assert(output.lines() == expected);
 }
 
 static void test_nested_while() {
@@ -255,21 +268,22 @@ while ( outer < 3 ) {
     }
     count = count + 10
 }
-debugprint outer
-debugprint count
+print(outer)
+print(count)
 )").parse_program();
 
     VM vm;
+    StdoutCapture output;
     Compiler compiler(vm);
     const int chunk_slot = compiler.compile(program);
     assert(vm.call(chunk_slot));
 
     assert(vm.error.empty());
     const std::vector<std::string> expected = {
-        "type=int 3",
-        "type=int 23",
+        "3",
+        "23",
     };
-    assert(vm.debug_output == expected);
+    assert(output.lines() == expected);
 }
 
 static void test_function_definition_and_call() {
@@ -284,16 +298,17 @@ fun apply(operation, left, right) {
     return operation(left, right)
 }
 var alias = add
-debugprint add
-debugprint add(20, 22)
-debugprint alias(3, 4)
-debugprint four(5)
-debugprint apply(add, 8, 9)
-debugprint add == alias
+print(add)
+print(add(20, 22))
+print(alias(3, 4))
+print(four(5))
+print(apply(add, 8, 9))
+print(add == alias)
 return add
 )").parse_program();
 
     VM vm;
+    StdoutCapture output;
     Compiler compiler(vm);
     const int add_slot = compiler.compile(program);
     assert(vm.call(add_slot));
@@ -302,14 +317,14 @@ return add
     assert(vm.stack.local(add_slot).is_function());
     assert(vm.stack.local(add_slot).as_function() == 1);
     const std::vector<std::string> expected = {
-        "type=function function@1",
-        "type=int 42",
-        "type=int 7",
-        "type=int 20",
-        "type=int 17",
-        "type=bool true",
+        "function@1",
+        "42",
+        "7",
+        "20",
+        "17",
+        "true",
     };
-    assert(vm.debug_output == expected);
+    assert(output.lines() == expected);
 }
 
 static void test_recursive_function() {
@@ -320,42 +335,44 @@ fun factorial(n) {
     }
     return n * factorial(n - 1)
 }
-debugprint factorial(5)
+print(factorial(5))
 )").parse_program();
 
     VM vm;
+    StdoutCapture output;
     Compiler compiler(vm);
     const int chunk_slot = compiler.compile(program);
     assert(vm.call(chunk_slot));
 
     assert(vm.error.empty());
     const std::vector<std::string> expected = {
-        "type=int 120",
+        "120",
     };
-    assert(vm.debug_output == expected);
+    assert(output.lines() == expected);
 }
 
 static void test_function_implicit_return_and_call_statement() {
     auto program = Parser(R"(
 fun announce(value) {
-    debugprint value
+    print(value)
 }
 announce('called')
-debugprint announce('returned')
+print(announce('returned'))
 )").parse_program();
 
     VM vm;
+    StdoutCapture output;
     Compiler compiler(vm);
     const int chunk_slot = compiler.compile(program);
     assert(vm.call(chunk_slot));
 
     assert(vm.error.empty());
     const std::vector<std::string> expected = {
-        "type=string \"called\"",
-        "type=string \"returned\"",
-        "type=null null",
+        "called",
+        "returned",
+        "null",
     };
-    assert(vm.debug_output == expected);
+    assert(output.lines() == expected);
 }
 
 static void test_anonymous_functions() {
@@ -381,28 +398,29 @@ fun apply(operation, value) {
     return operation(value)
 }
 
-debugprint add(20, 22)
+print(add(20, 22))
 var addTen = makeAdder(10)
-debugprint addTen(5)
-debugprint factorial(5)
-debugprint apply(fun(value) { return value + 1 }, 8)
-debugprint fun(value) { return value * 2 }(21)
+print(addTen(5))
+print(factorial(5))
+print(apply(fun(value) { return value + 1 }, 8))
+print(fun(value) { return value * 2 }(21))
 )").parse_program();
 
     VM vm;
+    StdoutCapture output;
     Compiler compiler(vm);
     const int chunk_slot = compiler.compile(program);
     assert(vm.call(chunk_slot));
 
     assert(vm.error.empty());
     const std::vector<std::string> expected = {
-        "type=int 42",
-        "type=int 15",
-        "type=int 120",
-        "type=int 9",
-        "type=int 42",
+        "42",
+        "15",
+        "120",
+        "9",
+        "42",
     };
-    assert(vm.debug_output == expected);
+    assert(output.lines() == expected);
 }
 
 static void test_multiple_assignment_and_returns() {
@@ -441,79 +459,80 @@ var a = 1
 var b = 2
 var c = 3
 a, b = b, a
-debugprint a
-debugprint b
+print(a)
+print(b)
 
 a, b = pair()
-debugprint a
-debugprint b
+print(a)
+print(b)
 
 a = pair()
-debugprint a
+print(a)
 
 a, b, c = pair()
-debugprint a
-debugprint b
-debugprint c
+print(a)
+print(b)
+print(c)
 
 a, b = 1, 2, 3
-debugprint a
-debugprint b
+print(a)
+print(b)
 
 a, b, c = 7
-debugprint a
-debugprint b
-debugprint c
+print(a)
+print(b)
+print(c)
 
 a, b, c = 1, pair()
-debugprint a
-debugprint b
-debugprint c
+print(a)
+print(b)
+print(c)
 
 a, b = pair(), mark(99)
-debugprint a
-debugprint b
+print(a)
+print(b)
 
 a = 42, mark(100)
-debugprint a
-debugprint effects
+print(a)
+print(effects)
 
 a, b = noValues()
-debugprint a
-debugprint b
+print(a)
+print(b)
 
 var swap = makeSwap()
 a, b = swap()
-debugprint a
-debugprint b
+print(a)
+print(b)
 
 var resultPair = new ResultPair
 a, b = resultPair.values()
-debugprint a
-debugprint b
+print(a)
+print(b)
 )").parse_program();
 
     VM vm;
+    StdoutCapture output;
     Compiler compiler(vm);
     const int chunk_slot = compiler.compile(program);
     assert(vm.call(chunk_slot));
 
     assert(vm.error.empty());
     const std::vector<std::string> expected = {
-        "type=int 2", "type=int 1",                  // overlap-safe swap
-        "type=int 10", "type=int 20",               // expanded final call
-        "type=int 10",                               // extra return ignored
-        "type=int 10", "type=int 20", "type=null null",
-        "type=int 1", "type=int 2",                 // extra expression ignored
-        "type=int 7", "type=null null", "type=null null",
-        "type=int 1", "type=int 10", "type=int 20",// final call fills remainder
-        "type=int 10", "type=int 99",               // non-final call is one value
-        "type=int 42", "type=int 2",                // discarded RHS still executes
-        "type=null null", "type=null null",          // zero returns are padded
-        "type=string \"right\"", "type=string \"left\"", // upvalue swap
-        "type=int 30", "type=int 40",               // method multi-return
+        "2", "1",                  // overlap-safe swap
+        "10", "20",               // expanded final call
+        "10",                               // extra return ignored
+        "10", "20", "null",
+        "1", "2",                 // extra expression ignored
+        "7", "null", "null",
+        "1", "10", "20",// final call fills remainder
+        "10", "99",               // non-final call is one value
+        "42", "2",                // discarded RHS still executes
+        "null", "null",          // zero returns are padded
+        "right", "left", // upvalue swap
+        "30", "40",               // method multi-return
     };
-    assert(vm.debug_output == expected);
+    assert(output.lines() == expected);
 }
 
 static void test_lua_style_closures_and_multilevel_upvalues() {
@@ -574,26 +593,27 @@ fun keepFirstParameter(value) {
     return get
 }
 
-debugprint callWhileOpen(10)
+print(callWhileOpen(10))
 var firstCounter = makeCounter(10)
 var secondCounter = makeCounter(100)
-debugprint firstCounter(2)
-debugprint firstCounter(3)
-debugprint secondCounter(1)
+print(firstCounter(2))
+print(firstCounter(3))
+print(secondCounter(1))
 var shared = makeShared(20)
-debugprint shared( )
-debugprint shared( )
+print(shared( ))
+print(shared( ))
 var l2 = level1(1)
 var l3 = l2(2)
 var l4 = l3(3)
-debugprint l4( )
-debugprint l4( )
+print(l4( ))
+print(l4( ))
 var get = keepFirstParameter(42)
-debugprint get( )
+print(get( ))
 return firstCounter, secondCounter, shared, l4, get
 )").parse_program();
 
     VM vm;
+    StdoutCapture output;
     Compiler compiler(vm);
     const int first_counter_slot = compiler.compile(program);
     assert(vm.call(first_counter_slot));
@@ -604,17 +624,17 @@ return firstCounter, secondCounter, shared, l4, get
 
     assert(vm.error.empty());
     const std::vector<std::string> expected = {
-        "type=int 27",  // inner closure called while its parent frame is open
-        "type=int 12",
-        "type=int 15",
-        "type=int 101",
-        "type=int 21",  // two different closures share makeShared.value
-        "type=int 22",
-        "type=int 6",   // four lexical levels: a + b + c
-        "type=int 11",
-        "type=int 42",  // local[0] is closed before the return value overwrites it
+        "27",  // inner closure called while its parent frame is open
+        "12",
+        "15",
+        "101",
+        "21",  // two different closures share makeShared.value
+        "22",
+        "6",   // four lexical levels: a + b + c
+        "11",
+        "42",  // local[0] is closed before the return value overwrites it
     };
-    assert(vm.debug_output == expected);
+    assert(output.lines() == expected);
 
     ClosureObject* first_counter = vm.stack.at(first_counter_slot).as_closure();
     ClosureObject* second_counter = vm.stack.at(second_counter_slot).as_closure();
@@ -646,62 +666,63 @@ return firstCounter, secondCounter, shared, l4, get
 static void test_string_members() {
     auto program = Parser(R"(
 var shortText = 'hello'
-debugprint shortText.size
-debugprint shortText.sub(1, 3)
-debugprint shortText.sub(-2)
-debugprint shortText.sub(-4, -2)
-debugprint shortText.sub(-100, 100)
-debugprint shortText.sub(3, 1)
-debugprint shortText.sub(100)
-debugprint shortText.sub(0, -100)
-debugprint ''.sub(0)
-debugprint shortText
+print(shortText.size)
+print(shortText.sub(1, 3))
+print(shortText.sub(-2))
+print(shortText.sub(-4, -2))
+print(shortText.sub(-100, 100))
+print(shortText.sub(3, 1))
+print(shortText.sub(100))
+print(shortText.sub(0, -100))
+print(''.sub(0))
+print(shortText)
 
 var longText = '123456789012345'
-debugprint longText.size
-debugprint longText.sub(1, 13)
-debugprint longText.sub(14)
-debugprint longText
-debugprint 'abc'.size
+print(longText.size)
+print(longText.sub(1, 13))
+print(longText.sub(14))
+print(longText)
+print('abc'.size)
 
 fun makeSubstring( ) {
     var captured = '123456789012345'
     fun substring( ) {
-        debugprint captured.sub(1, 3)
+        print(captured.sub(1, 3))
         return captured
     }
     return substring
 }
 var substring = makeSubstring( )
-debugprint substring( )
+print(substring( ))
 )").parse_program();
 
     VM vm;
+    StdoutCapture output;
     Compiler compiler(vm);
     const int chunk_slot = compiler.compile(program);
     assert(vm.call(chunk_slot));
 
     assert(vm.error.empty());
     const std::vector<std::string> expected = {
-        "type=int 5",
-        "type=string \"ell\"",
-        "type=string \"lo\"",
-        "type=string \"ell\"",
-        "type=string \"hello\"",
-        "type=string \"\"",
-        "type=string \"\"",
-        "type=string \"\"",
-        "type=string \"\"",
-        "type=string \"hello\"", // sub 返回新字符串，不修改接收者
-        "type=int 15",
-        "type=string \"2345678901234\"",
-        "type=string \"5\"",
-        "type=string \"123456789012345\"",
-        "type=int 3",
-        "type=string \"234\"",
-        "type=string \"123456789012345\"", // upvalue 也保持不变
+        "5",
+        "ell",
+        "lo",
+        "ell",
+        "hello",
+        "",
+        "",
+        "",
+        "",
+        "hello", // sub 返回新字符串，不修改接收者
+        "15",
+        "2345678901234",
+        "5",
+        "123456789012345",
+        "3",
+        "234",
+        "123456789012345", // upvalue 也保持不变
     };
-    assert(vm.debug_output == expected);
+    assert(output.lines() == expected);
 }
 
 static void test_class_and_object_runtime() {
@@ -750,31 +771,31 @@ Counter.combine = fun(left, right) {
 }
 var first = new Alias
 var second = new Counter
-debugprint Counter
-debugprint first
-debugprint Alias == Counter
-debugprint Counter.kind
-debugprint Alias.combine(20, 22)
-debugprint first == first
-debugprint first == second
+print(Counter)
+print(first)
+print(Alias == Counter)
+print(Counter.kind)
+print(Alias.combine(20, 22))
+print(first == first)
+print(first == second)
 first.init(10, increment)
 second.init(10, increment)
-debugprint first.value
+print(first.value)
 first.value = 1
-debugprint first.add(4)
-debugprint first.value
-debugprint second.value
-debugprint first.callCallback(41)
-debugprint !first
+print(first.add(4))
+print(first.value)
+print(second.value)
+print(first.callCallback(41))
+print(!first)
 var reader = first.makeReader()
 first.value = 8
-debugprint reader()
+print(reader())
 first.extra = 'dynamic'
-debugprint first.extra
-debugprint Counter.kind
+print(first.extra)
+print(Counter.kind)
 first.add = makeReplacement(1)
-debugprint first.add(41)
-debugprint second.add(1)
+print(first.add(41))
+print(second.add(1))
 
 fun makeAccumulatorClass(offset) {
     class Accumulator {
@@ -794,12 +815,13 @@ var Generated = makeAccumulatorClass(10)
 var generated = new Generated
 generated.init(2)
 Generated = null
-debugprint generated.add(3)
-debugprint generated.value
+print(generated.add(3))
+print(generated.value)
 return Counter, first, second
 )").parse_program();
 
     VM vm;
+    StdoutCapture output;
     Compiler compiler(vm);
     const int class_slot = compiler.compile(program);
     const int first_slot = class_slot + 1;
@@ -828,28 +850,28 @@ return Counter, first, second
            vm.stack.at(class_slot).as_class());
 
     const std::vector<std::string> expected = {
-        "type=class class Counter",
-        "type=object object Counter",
-        "type=bool true",
-        "type=string \"shared\"",
-        "type=int 42",
-        "type=bool true",
-        "type=bool false",
-        "type=int 10",
-        "type=int 5",
-        "type=int 5",
-        "type=int 10",
-        "type=int 42",
-        "type=bool false",
-        "type=int 8",
-        "type=string \"dynamic\"",
-        "type=string \"shared\"",
-        "type=int 50",
-        "type=int 11",
-        "type=int 15",
-        "type=int 15",
+        "class Counter",
+        "object of Counter",
+        "true",
+        "shared",
+        "42",
+        "true",
+        "false",
+        "10",
+        "5",
+        "5",
+        "10",
+        "42",
+        "false",
+        "8",
+        "dynamic",
+        "shared",
+        "50",
+        "11",
+        "15",
+        "15",
     };
-    assert(vm.debug_output == expected);
+    assert(output.lines() == expected);
 }
 
 static void assert_function_runtime_error(
@@ -866,10 +888,11 @@ static void assert_function_runtime_error(
 
 static void test_multiple_compile_chunks() {
     VM vm;
+    StdoutCapture output;
     Compiler compiler(vm);
 
-    auto first = Parser("debugprint 'first'").parse_program();
-    auto second = Parser("debugprint 'second'").parse_program();
+    auto first = Parser("print('first')").parse_program();
+    auto second = Parser("print('second')").parse_program();
     const int first_slot = compiler.compile(first);
     const std::uint64_t first_entry =
         vm.stack.at(first_slot).as_closure()->entry;
@@ -889,9 +912,9 @@ static void test_multiple_compile_chunks() {
     const bool called_second = vm.call(first_slot);
     assert(called_second);
     assert(vm.stack.size() == 0);
-    assert((vm.debug_output == std::vector<std::string>{
-        "type=string \"first\"",
-        "type=string \"second\"",
+    assert((output.lines() == std::vector<std::string>{
+        "first",
+        "second",
     }));
 
     const std::size_t code_size = vm.code.size();
@@ -905,7 +928,7 @@ static void test_multiple_compile_chunks() {
 class Temporary {
     fun value() { return 1 }
 }
-debugprint 'text'.size
+print('text'.size)
 var duplicate = 1
 var duplicate = 2
 )").parse_program();
@@ -929,6 +952,116 @@ var duplicate = 2
     assert(vm.stack.size() == result_slot + 1);
     assert(vm.stack.at(result_slot).is_int());
     assert(vm.stack.at(result_slot).as_int() == 42);
+}
+
+static void test_vm_globals() {
+    VM vm;
+    StdoutCapture output;
+    const Value* initial_version = vm.find_global(VERSION_GLOBAL_NAME);
+    assert(initial_version != nullptr);
+    assert(initial_version->is_string());
+    const std::string expected_version(initial_version->as_string_view());
+    assert(expected_version.find("alang 0.1.0 (") == 0);
+    assert(expected_version.find("] on ") != std::string::npos);
+
+    auto program = Parser(R"(
+print(__version__)
+fun readVersion() { return __version__ }
+print(readVersion())
+var __version__ = 'local'
+print(__version__)
+)").parse_program();
+
+    Compiler compiler(vm);
+    const int chunk_slot = compiler.compile(program);
+
+    bool has_get_global = false;
+    for (const Instruction instruction : vm.code) {
+        has_get_global = has_get_global || GET_OP(instruction) == Op::GetGlobal;
+    }
+    assert(has_get_global);
+    assert(vm.call(chunk_slot));
+
+    assert((output.lines() == std::vector<std::string>{
+        expected_version,
+        expected_version,
+        "local",
+    }));
+
+    bool assignment_failed = false;
+    try {
+        auto assignment = Parser("__version__ = 'changed'").parse_program();
+        compiler.compile(assignment);
+    } catch (const CompileError& error) {
+        assignment_failed =
+            std::string(error.what()) ==
+            "cannot assign to global '__version__'";
+    }
+    assert(assignment_failed);
+    const Value* unchanged_version = vm.find_global(VERSION_GLOBAL_NAME);
+    assert(unchanged_version != nullptr);
+    assert(unchanged_version->as_string_view() == expected_version);
+}
+
+static void test_builtin_print() {
+    VM vm;
+    StdoutCapture output;
+    const Value* print = vm.find_global(PRINT_GLOBAL_NAME);
+    assert(print != nullptr);
+    assert(print->type == ValueType::CFunction);
+    assert(print->is_c_function());
+    assert(print->as_c_function() == builtin_print);
+    assert(print->as_closure()->arity == 1);
+    const std::string print_name = print_text(*print);
+    assert(print_name.rfind("cfunction@0x", 0) == 0);
+    assert(value_text(*print) == "type=cfunction " + print_name);
+
+    auto program = Parser(R"(
+var result = print('hello from alang')
+print(result)
+print(print)
+)").parse_program();
+    Compiler compiler(vm);
+    const int chunk_slot = compiler.compile(program);
+    assert(vm.call(chunk_slot));
+    assert(vm.error.empty());
+    assert((output.lines() == std::vector<std::string>{
+        "hello from alang",
+        "null",
+        print_name,
+    }));
+
+    vm.stack.push(*print);
+    Value bytes = Value::from_bytes(new BytesObject({1, 2, 3}));
+    vm.stack.push(bytes);
+    bytes.release();
+    assert(vm.call(0, 1));
+    assert(vm.stack.size() == 0);
+    assert(output.lines().back() == "[3 bytes]");
+}
+
+static void test_c_function_method_override() {
+    VM vm;
+    StdoutCapture output;
+    Value native = Value::from_c_function(native_method_echo, 2);
+    vm.define_global("nativeEcho", native);
+    native.release();
+
+    auto program = Parser(R"(
+class Printer {
+    fun echo(value) { return 'bytecode' }
+}
+var printer = new Printer
+printer.echo = nativeEcho
+print(printer.echo('native'))
+)").parse_program();
+    Compiler compiler(vm);
+    const int chunk_slot = compiler.compile(program);
+    assert(vm.call(chunk_slot));
+    assert(vm.error.empty());
+    assert((output.lines() == std::vector<std::string>{
+        "native",
+    }));
 }
 
 static void test_compile_errors() {
@@ -1013,64 +1146,73 @@ int main() {
     test_string_members();
     test_class_and_object_runtime();
     test_multiple_compile_chunks();
-    assert_bool_runtime_error("if ( 1 ) { debugprint true }");
+    test_vm_globals();
+    test_builtin_print();
+    test_c_function_method_override();
+    assert_bool_runtime_error("if ( 1 ) { print(true) }");
     assert_bool_runtime_error("while ( 1 ) { break }");
     assert_function_runtime_error(
-        "fun one(value) { return value } ; debugprint one( )",
+        "fun one(value) { return value } ; print(one( ))",
         "function expects 1 arguments, got 0");
     assert_function_runtime_error(
         "var value = 1; value( )",
         "call target must be function");
     assert_function_runtime_error(
-        "debugprint 'text'.missing",
+        "print()",
+        "function expects 1 arguments, got 0");
+    assert_function_runtime_error(
+        "print('a', 'b')",
+        "function expects 1 arguments, got 2");
+    assert_function_runtime_error(
+        "print('text'.missing)",
         "string has no member 'missing'");
     assert_function_runtime_error(
-        "debugprint 1.size",
+        "print(1.size)",
         "int has no member 'size'");
     assert_function_runtime_error(
-        "debugprint 'text'.sub",
+        "print('text'.sub)",
         "member 'sub' is a method and must be called");
     assert_function_runtime_error(
-        "debugprint 'text'.size()",
+        "print('text'.size())",
         "member 'size' is not callable");
     assert_function_runtime_error(
-        "debugprint 'text'.sub()",
+        "print('text'.sub())",
         "string.sub expects 1 or 2 arguments");
     assert_function_runtime_error(
-        "debugprint 'text'.sub(1, 2, 3)",
+        "print('text'.sub(1, 2, 3))",
         "string.sub expects 1 or 2 arguments");
     assert_function_runtime_error(
-        "debugprint 'text'.sub('1')",
+        "print('text'.sub('1'))",
         "string.sub indices must be int");
     assert_function_runtime_error(
-        "debugprint 'text'.sub(1, false)",
+        "print('text'.sub(1, false))",
         "string.sub indices must be int");
     assert_function_runtime_error(
         "var NotClass = 1; var object = new NotClass",
         "new expects class value, got int");
     assert_function_runtime_error(
-        "class Item {}; debugprint Item.missing",
+        "class Item {}; print(Item.missing)",
         "class Item has no member 'missing'");
     assert_function_runtime_error(
         "class Item {}; Item.value = 2; Item.value()",
         "member 'value' is not callable");
     assert_function_runtime_error(
-        "class Item {}; Item.value = 2; var item = new Item; debugprint item.value",
+        "class Item {}; Item.value = 2; var item = new Item; print(item.value)",
         "object Item has no member 'value'");
     assert_function_runtime_error(
-        "class Item {}; var item = new Item; debugprint item.missing",
+        "class Item {}; var item = new Item; print(item.missing)",
         "has no member 'missing'");
     assert_function_runtime_error(
-        "class Item { fun get() { return 1 } }; var item = new Item; debugprint item.get",
+        "class Item { fun get() { return 1 } }; var item = new Item; print(item.get)",
         "member 'get' is a method and must be called");
     assert_function_runtime_error(
-        "class Item { fun get() { return 1 } }; var item = new Item; debugprint item.get(1)",
+        "class Item { fun get() { return 1 } }; var item = new Item; print(item.get(1))",
         "method expects 0 arguments, got 1");
     assert_function_runtime_error(
-        "class Item {}; var item = new Item; item.value = 1; debugprint item.value()",
+        "class Item {}; var item = new Item; item.value = 1; print(item.value())",
         "member 'value' is not callable");
     assert_function_runtime_error(
-        "class Item { fun init() { this.called = true } }; var item = new Item; debugprint item.called",
+        "class Item { fun init() { this.called = true } }; var item = new Item; print(item.called)",
         "has no member 'called'");
     test_compile_errors();
     return 0;

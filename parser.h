@@ -150,7 +150,6 @@ enum class StatementType {
     VarDecl,
     Assign,
     MemberAssign,
-    DebugPrint,
     If,
     While,
     Break,
@@ -205,13 +204,6 @@ struct MemberAssignStatement final : Statement {
     std::unique_ptr<Expr> object;
     std::string name;
     std::unique_ptr<Expr> value;
-};
-
-struct DebugPrintStatement final : Statement {
-    explicit DebugPrintStatement(std::unique_ptr<Expr> expression)
-        : Statement(StatementType::DebugPrint), expression(std::move(expression)) {}
-
-    std::unique_ptr<Expr> expression;
 };
 
 using StatementList = std::vector<std::unique_ptr<Statement>>;
@@ -352,9 +344,6 @@ private:
         }
         if (is_key("class")) {
             return parse_class_definition();
-        }
-        if (is_key("debugprint")) {
-            return parse_debug_print();
         }
         if (is_key("if")) {
             return parse_if_statement();
@@ -570,11 +559,6 @@ private:
             values.push_back(parse_subexpr(0));
         }
         return values;
-    }
-
-    std::unique_ptr<Statement> parse_debug_print() {
-        tokens_.next(); // debugprint
-        return std::make_unique<DebugPrintStatement>(parse_subexpr(0));
     }
 
     IfBranch parse_if_branch() {

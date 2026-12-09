@@ -96,14 +96,14 @@ static void test_keyword_operators() {
     expect_all("and or not true value", expected);
 
     constexpr std::array<ExpectedToken, 6> statement_keywords = {{
-        {TokenType::Key, "debugprint", 1, 1},
-        {TokenType::Id, "value", 1, 12},
-        {TokenType::Key, "if", 1, 18},
-        {TokenType::Key, "elseif", 1, 21},
-        {TokenType::Key, "else", 1, 28},
-        {TokenType::Key, "fun", 1, 33},
+        {TokenType::Id, "print", 1, 1},
+        {TokenType::Id, "value", 1, 7},
+        {TokenType::Key, "if", 1, 13},
+        {TokenType::Key, "elseif", 1, 16},
+        {TokenType::Key, "else", 1, 23},
+        {TokenType::Key, "fun", 1, 28},
     }};
-    expect_all("debugprint value if elseif else fun", statement_keywords);
+    expect_all("print value if elseif else fun", statement_keywords);
 }
 
 static void test_numbers() {
