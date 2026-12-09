@@ -151,10 +151,45 @@ static void test_function_field_and_receiver_method() {
     assert(vm.debug_output == expected);
 }
 
+static void test_host_call_api() {
+    VM vm;
+    vm.code = {
+        iAdd(2, 0, 1),
+        iReturnValue(2),
+    };
+
+    const int function_slot = vm.push_closure(0, 2);
+    vm.stack.push(Value((int64_t)10));
+    vm.stack.push(Value((int64_t)20));
+    vm.stack.push(Value((int64_t)99)); // 与本次调用无关，允许留在调用区间之后
+    const bool called = vm.call(function_slot, 2);
+
+    assert(called);
+    assert(vm.error.empty());
+    assert(vm.stack.size() == 2);
+    assert(vm.stack.at(function_slot).is_int());
+    assert(vm.stack.at(function_slot).as_int() == 30);
+    assert(vm.stack.at(function_slot + 1).is_int());
+    assert(vm.stack.at(function_slot + 1).as_int() == 99);
+}
+
+static void test_host_call_requires_return() {
+    VM vm;
+    vm.constants = {Value((int64_t)1)};
+    vm.code = {iLoadConst(0, 0)};
+    const int function_slot = vm.push_closure(0, 0);
+    const bool called = vm.call(function_slot);
+
+    assert(!called);
+    assert(vm.error == "host-called function ended without returning");
+}
+
 int main() {
     test_call_add();
     test_call_multi_ret();
     test_call_function_value();
     test_function_field_and_receiver_method();
+    test_host_call_api();
+    test_host_call_requires_return();
     return 0;
 }

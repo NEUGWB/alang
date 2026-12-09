@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 
@@ -639,6 +640,100 @@ struct VM {
             nargs,
             closure,
             "function");
+    }
+
+    int push_closure(std::uint64_t entry, std::size_t arity = 0) {
+        if (entry >= code.size()) {
+            throw std::out_of_range("closure entry is outside VM code");
+        }
+        Value closure = Value::from_function(entry, arity);
+        const int slot = stack.size();
+        try {
+            stack.push(closure);
+        } catch (...) {
+            closure.release();
+            throw;
+        }
+        closure.release();
+        return slot;
+    }
+
+    // 调用宿主栈上的函数值。参数紧跟函数，但调用区间不必位于栈顶；
+    // 调用完成后，函数和参数会被实际返回值替换，后面的值保持不变。
+    // 因此多个 compile 结果可以同时留在栈上，并按任意顺序调用。
+    bool call(int function_slot, int argument_count = 0) {
+        if (!call_stack.empty() || current_closure != nullptr || stack.fp != 0) {
+            error = "VM is already executing a call";
+            return false;
+        }
+        if (!error.empty()) return false;
+        if (function_slot < 0 || function_slot >= stack.size() ||
+            argument_count < 0 ||
+            argument_count > stack.size() - function_slot - 1) {
+            error = "invalid host call stack range";
+            return false;
+        }
+        if (!stack.at(function_slot).is_function()) {
+            error = "host call target must be function";
+            return false;
+        }
+        if (code.size() >= static_cast<std::size_t>(
+                std::numeric_limits<int>::max())) {
+            error = "VM code is too large to call from host";
+            return false;
+        }
+
+        const int consumed_end = function_slot + argument_count + 1;
+        const int call_base = stack.size();
+
+        // 被调帧必须位于当前宿主值之后。先复制参数，既不要求调用区间在
+        // 栈顶，也不会让被调函数的局部变量覆盖其后的其他 chunk/value。
+        try {
+            Stack arguments;
+            for (int i = 0; i < argument_count; ++i) {
+                arguments.push(stack.at(function_slot + 1 + i));
+            }
+            for (const Value& argument : arguments.slots) {
+                stack.push(argument);
+            }
+        } catch (...) {
+            stack.truncate(call_base);
+            throw;
+        }
+
+        // begin_value_call 会把 ip + 1 保存为宿主返回地址。把当前 ip 放在
+        // code 尾后，chunk 返回后 run 自然结束，而不会落入另一个 chunk。
+        ip = static_cast<int>(code.size());
+        const Value& callee = stack.at(function_slot);
+        if (!begin_value_call(
+                call_base,
+                call_base,
+                callee,
+                argument_count)) {
+            stack.truncate(call_base);
+            return false;
+        }
+        run();
+        if (error.empty() &&
+            (!call_stack.empty() || current_closure != nullptr || stack.fp != 0)) {
+            error = "host-called function ended without returning";
+        }
+        if (!error.empty()) return false;
+
+        // ReturnValue 把结果写在临时调用区。先保留结果和调用区间后面的值，
+        // 再用结果替换原来的函数与参数。
+        Stack replacement;
+        for (int i = call_base; i < stack.size(); ++i) {
+            replacement.push(stack.at(i));
+        }
+        for (int i = consumed_end; i < call_base; ++i) {
+            replacement.push(stack.at(i));
+        }
+        stack.truncate(function_slot);
+        for (const Value& value : replacement.slots) {
+            stack.push(value);
+        }
+        return true;
     }
 
     void run() {

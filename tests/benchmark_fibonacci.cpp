@@ -15,26 +15,25 @@ fun fib(n) {
 }
 
 var result = fib(31)
+return result
 )").parse_program();
 
     VM vm;
-    Compiler compiler(vm); 
-    compiler.compile(program);
-    const int result_slot = compiler.variable_slot("result");
-    compiler.finish();
+    Compiler compiler(vm);
+    const int result_slot = compiler.compile(program);
 
     dump_bytecode(vm);
 
     const auto begin = std::chrono::steady_clock::now();
-    vm.run();
+    const bool called = vm.call(result_slot);
     const auto end = std::chrono::steady_clock::now();
 
-    if (!vm.error.empty()) {
+    if (!called) {
         std::fprintf(stderr, "VM error: %s\n", vm.error.c_str());
         return 1;
     }
-    if (!vm.stack.local(result_slot).is_int() ||
-        vm.stack.local(result_slot).as_int() != 1346269) {
+    if (!vm.stack.at(result_slot).is_int() ||
+        vm.stack.at(result_slot).as_int() != 1346269) {
         std::fprintf(stderr, "unexpected fib(31) result\n");
         return 1;
     }
@@ -42,8 +41,8 @@ var result = fib(31)
     const double milliseconds =
         std::chrono::duration<double, std::milli>(end - begin).count();
     std::printf(
-        "fib(31) = %lld\nvm.run() = %.3f ms\n",
-        static_cast<long long>(vm.stack.local(result_slot).as_int()),
+        "fib(31) = %lld\nvm.call() = %.3f ms\n",
+        static_cast<long long>(vm.stack.at(result_slot).as_int()),
         milliseconds);
     return 0;
 }

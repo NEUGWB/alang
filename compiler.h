@@ -24,11 +24,27 @@ public:
 
 class Compiler {
 public:
-    explicit Compiler(VM& vm)
-        : vm_(vm), root_context_(nullptr, false), context_(&root_context_) {}
+    explicit Compiler(VM& vm) : vm_(vm) {}
 
-    void compile(const Statement& statement) {
-        ensure_open();
+    // 每次编译产生一个独立的零参数 chunk closure，并将其压到 VM 栈顶。
+    // 返回值是 closure 的绝对栈位置；Compiler 可以继续编译后续 chunk。
+    int compile(const StatementList& statements) {
+        return compile_chunk([&] { compile_statements(statements); });
+    }
+
+    int compile(const Statement& statement) {
+        return compile_chunk([&] { compile_statement(statement); });
+    }
+
+    // 单独编译表达式时，chunk 返回该表达式的值，便于宿主直接求值。
+    int compile(const Expr& expression) {
+        return compile_chunk([&] {
+            emit(iReturnValue(compile_expr(expression)));
+        });
+    }
+
+private:
+    void compile_statement(const Statement& statement) {
         switch (statement.type) {
             case StatementType::VarDecl:
                 compile_var_decl(static_cast<const VarDeclStatement&>(statement)); return;
@@ -60,31 +76,12 @@ public:
         throw CompileError("unknown statement type");
     }
 
-    void compile(const StatementList& statements) {
-        for (const std::unique_ptr<Statement>& statement : statements) compile(*statement);
-    }
-
-    int compile(const Expr& expression) {
-        ensure_open();
-        return compile_expr(expression);
-    }
-
-    void finish() {
-        if (!finished_) {
-            emit(iHalt());
-            finished_ = true;
+    void compile_statements(const StatementList& statements) {
+        for (const std::unique_ptr<Statement>& statement : statements) {
+            compile_statement(*statement);
         }
     }
 
-    int variable_slot(std::string_view name) const {
-        const auto found = root_context_.locals.find(std::string(name));
-        if (found == root_context_.locals.end()) {
-            throw CompileError("undefined variable '" + std::string(name) + "'");
-        }
-        return found->second;
-    }
-
-private:
     struct LoopContext {
         std::size_t continue_target;
         std::vector<std::size_t> break_jumps;
@@ -104,8 +101,55 @@ private:
 
     struct VariableRef { bool local; int index; };
 
-    void ensure_open() const {
-        if (finished_) throw CompileError("cannot emit code after compiler is finished");
+    struct CompileCheckpoint {
+        std::size_t code;
+        std::size_t constants;
+        std::size_t functions;
+        std::size_t classes;
+        std::size_t member_sites;
+    };
+
+    CompileCheckpoint checkpoint() const noexcept {
+        return {
+            vm_.code.size(),
+            vm_.constants.size(),
+            vm_.function_prototypes.size(),
+            vm_.class_prototypes.size(),
+            vm_.member_sites.size(),
+        };
+    }
+
+    void rollback(const CompileCheckpoint& saved) noexcept {
+        for (std::size_t i = saved.constants; i < vm_.constants.size(); ++i) {
+            vm_.constants[i].release();
+        }
+        vm_.code.resize(saved.code);
+        vm_.constants.resize(saved.constants);
+        vm_.function_prototypes.resize(saved.functions);
+        vm_.class_prototypes.resize(saved.classes);
+        vm_.member_sites.resize(saved.member_sites);
+    }
+
+    template <typename EmitBody>
+    int compile_chunk(EmitBody emit_body) {
+        if (context_ != nullptr) {
+            throw CompileError("compiler is already compiling a chunk");
+        }
+
+        const CompileCheckpoint saved = checkpoint();
+        const std::uint64_t entry = static_cast<std::uint64_t>(vm_.code.size());
+        FunctionContext root(nullptr, true);
+        context_ = &root;
+        try {
+            emit_body();
+            emit_null_return();
+            context_ = nullptr;
+            return vm_.push_closure(entry, 0);
+        } catch (...) {
+            context_ = nullptr;
+            rollback(saved);
+            throw;
+        }
     }
 
     int allocate_register() {
@@ -466,11 +510,11 @@ private:
             const int boolean = allocate_register();
             emit(iToBool(boolean, condition));
             const std::size_t next_branch = emit(iJumpIfFalse(boolean, 0));
-            compile(branch.body);
+            compile_statements(branch.body);
             exit_jumps.push_back(emit(iJump(0)));
             patch_jump(next_branch, Op::JumpIfFalse, boolean, vm_.code.size());
         }
-        if (statement.else_body) compile(*statement.else_body);
+        if (statement.else_body) compile_statements(*statement.else_body);
         for (const std::size_t jump : exit_jumps) patch_jump(jump, vm_.code.size());
     }
 
@@ -482,7 +526,7 @@ private:
         const std::size_t exit_jump = emit(iJumpIfFalse(boolean, 0));
         context_->loops.push_back({condition_start, {}});
         try {
-            compile(statement.body);
+            compile_statements(statement.body);
         } catch (...) {
             context_->loops.pop_back();
             throw;
@@ -562,7 +606,7 @@ private:
                 }
                 context_->locals.emplace(parameter, allocate_register());
             }
-            compile(body);
+            compile_statements(body);
             emit_null_return();
         } catch (...) {
             context_ = outer;
@@ -605,7 +649,7 @@ private:
                 }
                 context_->locals.emplace(parameter, allocate_register());
             }
-            compile(method.body);
+            compile_statements(method.body);
             emit_null_return();
         } catch (...) {
             context_ = outer;
@@ -650,9 +694,7 @@ private:
     }
 
     VM& vm_;
-    FunctionContext root_context_;
-    FunctionContext* context_;
-    bool finished_{false};
+    FunctionContext* context_{nullptr};
 };
 
 } // namespace alang

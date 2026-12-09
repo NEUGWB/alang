@@ -429,7 +429,7 @@ StatementList program = Parser(source).parse_program();
 
 匿名函数表达式使用 `fun(parameters) { statements }`，求值时创建普通 `Function` Value，可以作为变量初始值、赋值右侧、参数、返回值或调用目标，例如 `var add = fun(a, b) { return a + b }`。`fun name(parameters) { statements }` 只是 `var name = fun(parameters) { statements }` 的语法糖；解析器对两者都生成 `VarDeclStatement(name, FunctionExpr)`，不存在单独的命名函数 AST 节点。函数变量会在函数体编译前进入当前作用域，因此两种写法都支持通过变量名自递归。
 
-函数参数按位置传递且数量必须完全一致；函数体可使用 `return Exp, ...` 返回零个、一个或多个值。裸 `return` 和执行到函数体末尾产生零个返回值，在要求单值或多个值的调用位置会按上述规则补成 `null`。函数调用本身是表达式，也允许单独作为语句使用，此时返回值被忽略。普通单值表达式上下文只取函数的第一个返回值；`return` 出现在函数外会产生编译错误。
+函数参数按位置传递且数量必须完全一致；函数体可使用 `return Exp, ...` 返回零个、一个或多个值。裸 `return` 和执行到函数体末尾产生零个返回值，在要求单值或多个值的调用位置会按上述规则补成 `null`。函数调用本身是表达式，也允许单独作为语句使用，此时返回值被忽略。普通单值表达式上下文只取函数的第一个返回值。每段顶层代码也会被编译成 chunk closure，因此顶层 `return` 合法，可把零个、一个或多个结果返回给宿主，后续可用作模块导出值。
 
 函数定义执行后，函数名对应一个普通 `Function` Value，因此可以赋给其他变量再间接调用。当前支持自递归、嵌套函数以及闭包；嵌套函数可以读取和修改任意层祖先函数中的局部变量。名称仍按定义顺序解析，因此尚不支持引用后面才声明的函数或变量。
 
@@ -484,17 +484,20 @@ Statement
 
 ## 12. AST 到 VM 字节码
 
-`compiler.h` 中的 `Compiler` 将当前全部表达式和语句编译到 `VM`：
+`compiler.h` 中的 `Compiler` 把每段顶层代码编译成独立的零参数 chunk closure。编译只追加字节码、常量和原型，并把 closure 压到 VM 栈顶，不会自动执行：
 
 ```cpp
 VM vm;
 Compiler compiler(vm);
-compiler.compile(program);
-compiler.finish();  // 追加 Halt
-vm.run();
+const int chunk = compiler.compile(program); // stack[chunk] 是 Function
+vm.call(chunk);                              // 需要执行时再调用
 ```
 
-变量映射到顶层 VM local 槽，表达式中间值使用后续 local 槽。Literal 进入常量池；变量读取复用变量槽；声明和赋值生成 `Move`；`debugprint` 生成 `PrintLocal`。
+顶层变量映射到 chunk 调用帧的 local 槽，表达式中间值使用后续 local 槽。Literal 进入常量池；变量读取复用变量槽；声明和赋值生成 `Move`；`debugprint` 生成 `PrintLocal`。chunk 返回时顶层 local 与普通函数 local 一样被释放，只有显式返回值或被逃逸闭包捕获的值继续存活。
+
+`Compiler` 可以复用：每次 `compile` 都建立新的根词法作用域，在同一个 VM 的共享代码区和常量/原型表末尾继续追加，并返回新 closure 的绝对栈位置。编译与调用相互独立，closure 可以暂留在栈上或复制给其他变量，以后再执行。多个尚未调用的 chunk 可以同时留在栈上；`VM::call(function_slot, argument_count)` 可调用任意绝对栈位置，参数紧跟函数，但调用区间不必位于栈顶。调用完成后目标和参数被实际返回值替换，其后的其他值保持原有顺序。当前 chunk 为零参数，但该调用约定已经为以后增加 chunk 参数留出接口；顶层 `return` 可以返回多个结果。
+
+一次编译若失败，Compiler 会回滚该 chunk 追加的字节码、常量、函数原型、Class 原型和 member site，因此同一个 Compiler 与 VM 可以继续编译下一段代码。不同 chunk 当前不直接共享词法变量；它们只共享 VM 的代码和元数据存储。模块名、模块缓存、导入解析与导出约定仍留给后续多文件层实现。
 
 `if` 和 `elseif` 的条件先生成 `ToBool`，再以 `JumpIfFalse` 跳到下一个分支；某个分支执行完成后以无条件 `Jump` 跳到整个条件语句末尾。因此最多执行一个分支，未选中的分支不会求值。条件使用与逻辑运算相同的严格布尔转换规则。
 

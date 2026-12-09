@@ -19,15 +19,14 @@ static void test_compile_and_run_program() {
         "debugprint 7 // 2; "
         "debugprint 7 % 2; "
         "debugprint !null; "
-        "debugprint 1 < 2 and 3 != 4"
+        "debugprint 1 < 2 and 3 != 4; "
+        "return total"
     ).parse_program();
 
     VM vm;
     Compiler compiler(vm);
-    compiler.compile(program);
-    const int total_slot = compiler.variable_slot("total");
-    compiler.finish();
-    vm.run();
+    const int total_slot = compiler.compile(program);
+    assert(vm.call(total_slot));
 
     assert(vm.error.empty());
     assert(vm.stack.local(total_slot).is_int());
@@ -77,9 +76,8 @@ static void test_boolean_operations() {
 
     VM vm;
     Compiler compiler(vm);
-    compiler.compile(program);
-    compiler.finish();
-    vm.run();
+    const int chunk_slot = compiler.compile(program);
+    assert(vm.call(chunk_slot));
 
     assert(vm.error.empty());
     const std::vector<std::string> expected = {
@@ -114,9 +112,9 @@ static void assert_bool_runtime_error(const std::string& source) {
     auto program = Parser(source).parse_program();
     VM vm;
     Compiler compiler(vm);
-    compiler.compile(program);
-    compiler.finish();
-    vm.run();
+    const int chunk_slot = compiler.compile(program);
+    const bool called = vm.call(chunk_slot);
+    assert(!called);
 
     assert(vm.error.find("number cannot be converted to bool") != std::string::npos);
 }
@@ -184,14 +182,13 @@ if ( true ) {
 if ( false ) {
     debugprint 1 / 0
 }
+return result
 )").parse_program();
 
     VM vm;
     Compiler compiler(vm);
-    compiler.compile(program);
-    const int result_slot = compiler.variable_slot("result");
-    compiler.finish();
-    vm.run();
+    const int result_slot = compiler.compile(program);
+    assert(vm.call(result_slot));
 
     assert(vm.error.empty());
     assert(vm.stack.local(result_slot).is_int());
@@ -224,9 +221,8 @@ debugprint sum
 
     VM vm;
     Compiler compiler(vm);
-    compiler.compile(program);
-    compiler.finish();
-    vm.run();
+    const int chunk_slot = compiler.compile(program);
+    assert(vm.call(chunk_slot));
 
     assert(vm.error.empty());
     const std::vector<std::string> expected = {
@@ -265,9 +261,8 @@ debugprint count
 
     VM vm;
     Compiler compiler(vm);
-    compiler.compile(program);
-    compiler.finish();
-    vm.run();
+    const int chunk_slot = compiler.compile(program);
+    assert(vm.call(chunk_slot));
 
     assert(vm.error.empty());
     const std::vector<std::string> expected = {
@@ -295,14 +290,13 @@ debugprint alias(3, 4)
 debugprint four(5)
 debugprint apply(add, 8, 9)
 debugprint add == alias
+return add
 )").parse_program();
 
     VM vm;
     Compiler compiler(vm);
-    compiler.compile(program);
-    const int add_slot = compiler.variable_slot("add");
-    compiler.finish();
-    vm.run();
+    const int add_slot = compiler.compile(program);
+    assert(vm.call(add_slot));
 
     assert(vm.error.empty());
     assert(vm.stack.local(add_slot).is_function());
@@ -331,9 +325,8 @@ debugprint factorial(5)
 
     VM vm;
     Compiler compiler(vm);
-    compiler.compile(program);
-    compiler.finish();
-    vm.run();
+    const int chunk_slot = compiler.compile(program);
+    assert(vm.call(chunk_slot));
 
     assert(vm.error.empty());
     const std::vector<std::string> expected = {
@@ -353,9 +346,8 @@ debugprint announce('returned')
 
     VM vm;
     Compiler compiler(vm);
-    compiler.compile(program);
-    compiler.finish();
-    vm.run();
+    const int chunk_slot = compiler.compile(program);
+    assert(vm.call(chunk_slot));
 
     assert(vm.error.empty());
     const std::vector<std::string> expected = {
@@ -399,9 +391,8 @@ debugprint fun(value) { return value * 2 }(21)
 
     VM vm;
     Compiler compiler(vm);
-    compiler.compile(program);
-    compiler.finish();
-    vm.run();
+    const int chunk_slot = compiler.compile(program);
+    assert(vm.call(chunk_slot));
 
     assert(vm.error.empty());
     const std::vector<std::string> expected = {
@@ -504,9 +495,8 @@ debugprint b
 
     VM vm;
     Compiler compiler(vm);
-    compiler.compile(program);
-    compiler.finish();
-    vm.run();
+    const int chunk_slot = compiler.compile(program);
+    assert(vm.call(chunk_slot));
 
     assert(vm.error.empty());
     const std::vector<std::string> expected = {
@@ -600,18 +590,17 @@ debugprint l4( )
 debugprint l4( )
 var get = keepFirstParameter(42)
 debugprint get( )
+return firstCounter, secondCounter, shared, l4, get
 )").parse_program();
 
     VM vm;
     Compiler compiler(vm);
-    compiler.compile(program);
-    const int first_counter_slot = compiler.variable_slot("firstCounter");
-    const int second_counter_slot = compiler.variable_slot("secondCounter");
-    const int shared_slot = compiler.variable_slot("shared");
-    const int l4_slot = compiler.variable_slot("l4");
-    const int get_slot = compiler.variable_slot("get");
-    compiler.finish();
-    vm.run();
+    const int first_counter_slot = compiler.compile(program);
+    assert(vm.call(first_counter_slot));
+    const int second_counter_slot = first_counter_slot + 1;
+    const int shared_slot = first_counter_slot + 2;
+    const int l4_slot = first_counter_slot + 3;
+    const int get_slot = first_counter_slot + 4;
 
     assert(vm.error.empty());
     const std::vector<std::string> expected = {
@@ -627,28 +616,28 @@ debugprint get( )
     };
     assert(vm.debug_output == expected);
 
-    ClosureObject* first_counter = vm.stack.local(first_counter_slot).as_closure();
-    ClosureObject* second_counter = vm.stack.local(second_counter_slot).as_closure();
+    ClosureObject* first_counter = vm.stack.at(first_counter_slot).as_closure();
+    ClosureObject* second_counter = vm.stack.at(second_counter_slot).as_closure();
     assert(first_counter->upvalues.size() == 1);
     assert(second_counter->upvalues.size() == 1);
     assert(!first_counter->upvalues[0]->is_open());
     assert(!second_counter->upvalues[0]->is_open());
     assert(first_counter->upvalues[0] != second_counter->upvalues[0]);
 
-    ClosureObject* shared = vm.stack.local(shared_slot).as_closure();
+    ClosureObject* shared = vm.stack.at(shared_slot).as_closure();
     assert(shared->upvalues.size() == 2);
     ClosureObject* increment = shared->upvalues[0]->closed.as_closure();
     ClosureObject* read = shared->upvalues[1]->closed.as_closure();
     assert(increment->upvalues[0] == read->upvalues[0]);
     assert(!increment->upvalues[0]->is_open());
 
-    ClosureObject* l4 = vm.stack.local(l4_slot).as_closure();
+    ClosureObject* l4 = vm.stack.at(l4_slot).as_closure();
     assert(l4->upvalues.size() == 3);
     for (UpvalueObject* upvalue : l4->upvalues) {
         assert(!upvalue->is_open());
     }
 
-    ClosureObject* get = vm.stack.local(get_slot).as_closure();
+    ClosureObject* get = vm.stack.at(get_slot).as_closure();
     assert(!get->upvalues[0]->is_open());
     assert(get->upvalues[0]->closed.is_int());
     assert(get->upvalues[0]->closed.as_int() == 42);
@@ -689,9 +678,8 @@ debugprint substring( )
 
     VM vm;
     Compiler compiler(vm);
-    compiler.compile(program);
-    compiler.finish();
-    vm.run();
+    const int chunk_slot = compiler.compile(program);
+    assert(vm.call(chunk_slot));
 
     assert(vm.error.empty());
     const std::vector<std::string> expected = {
@@ -808,15 +796,14 @@ generated.init(2)
 Generated = null
 debugprint generated.add(3)
 debugprint generated.value
+return Counter, first, second
 )").parse_program();
 
     VM vm;
     Compiler compiler(vm);
-    compiler.compile(program);
-    const int class_slot = compiler.variable_slot("Counter");
-    const int first_slot = compiler.variable_slot("first");
-    const int second_slot = compiler.variable_slot("second");
-    compiler.finish();
+    const int class_slot = compiler.compile(program);
+    const int first_slot = class_slot + 1;
+    const int second_slot = class_slot + 2;
 
     std::size_t member_call_count = 0;
     for (const Instruction instruction : vm.code) {
@@ -828,16 +815,17 @@ debugprint generated.value
     }
     assert(member_call_count != 0);
 
-    vm.run();
+    const bool called = vm.call(class_slot);
+    assert(called);
 
     assert(vm.error.empty());
-    assert(vm.stack.local(class_slot).is_class());
-    assert(vm.stack.local(first_slot).is_instance());
-    assert(vm.stack.local(second_slot).is_instance());
-    assert(vm.stack.local(first_slot).as_instance() !=
-           vm.stack.local(second_slot).as_instance());
-    assert(vm.stack.local(first_slot).as_instance()->class_value ==
-           vm.stack.local(class_slot).as_class());
+    assert(vm.stack.at(class_slot).is_class());
+    assert(vm.stack.at(first_slot).is_instance());
+    assert(vm.stack.at(second_slot).is_instance());
+    assert(vm.stack.at(first_slot).as_instance() !=
+           vm.stack.at(second_slot).as_instance());
+    assert(vm.stack.at(first_slot).as_instance()->class_value ==
+           vm.stack.at(class_slot).as_class());
 
     const std::vector<std::string> expected = {
         "type=class class Counter",
@@ -870,10 +858,77 @@ static void assert_function_runtime_error(
     auto program = Parser(source).parse_program();
     VM vm;
     Compiler compiler(vm);
-    compiler.compile(program);
-    compiler.finish();
-    vm.run();
+    const int chunk_slot = compiler.compile(program);
+    const bool called = vm.call(chunk_slot);
+    assert(!called);
     assert(vm.error.find(expected_error) != std::string::npos);
+}
+
+static void test_multiple_compile_chunks() {
+    VM vm;
+    Compiler compiler(vm);
+
+    auto first = Parser("debugprint 'first'").parse_program();
+    auto second = Parser("debugprint 'second'").parse_program();
+    const int first_slot = compiler.compile(first);
+    const std::uint64_t first_entry =
+        vm.stack.at(first_slot).as_closure()->entry;
+    const int second_slot = compiler.compile(second);
+    const std::uint64_t second_entry =
+        vm.stack.at(second_slot).as_closure()->entry;
+
+    assert(first_slot == 0);
+    assert(second_slot == 1);
+    assert(first_entry < second_entry);
+    // first 并不在栈顶；调用它时，后面的 second closure 必须保留。
+    const bool called_first = vm.call(first_slot);
+    assert(called_first);
+    assert(vm.stack.size() == 1);
+    assert(vm.stack.at(first_slot).is_function());
+    assert(vm.stack.at(first_slot).as_closure()->entry == second_entry);
+    const bool called_second = vm.call(first_slot);
+    assert(called_second);
+    assert(vm.stack.size() == 0);
+    assert((vm.debug_output == std::vector<std::string>{
+        "type=string \"first\"",
+        "type=string \"second\"",
+    }));
+
+    const std::size_t code_size = vm.code.size();
+    const std::size_t constant_count = vm.constants.size();
+    const std::size_t function_count = vm.function_prototypes.size();
+    const std::size_t class_count = vm.class_prototypes.size();
+    const std::size_t member_site_count = vm.member_sites.size();
+    bool failed = false;
+    try {
+        auto invalid = Parser(R"(
+class Temporary {
+    fun value() { return 1 }
+}
+debugprint 'text'.size
+var duplicate = 1
+var duplicate = 2
+)").parse_program();
+        compiler.compile(invalid);
+    } catch (const CompileError&) {
+        failed = true;
+    }
+    assert(failed);
+    assert(vm.code.size() == code_size);
+    assert(vm.constants.size() == constant_count);
+    assert(vm.function_prototypes.size() == function_count);
+    assert(vm.class_prototypes.size() == class_count);
+    assert(vm.member_sites.size() == member_site_count);
+    assert(vm.stack.size() == 0);
+
+    auto returning = Parser("return 42").parse_program();
+    const int result_slot = compiler.compile(returning);
+    assert(vm.stack.at(result_slot).is_function());
+    const bool called_returning = vm.call(result_slot);
+    assert(called_returning);
+    assert(vm.stack.size() == result_slot + 1);
+    assert(vm.stack.at(result_slot).is_int());
+    assert(vm.stack.at(result_slot).as_int() == 42);
 }
 
 static void test_compile_errors() {
@@ -911,17 +966,6 @@ static void test_compile_errors() {
         }
         assert(outside_loop);
     }
-
-    bool return_outside_function = false;
-    try {
-        auto statement = Parser("return 1").parse_statement();
-        VM vm;
-        Compiler compiler(vm);
-        compiler.compile(*statement);
-    } catch (const CompileError&) {
-        return_outside_function = true;
-    }
-    assert(return_outside_function);
 
     bool duplicate_parameter = false;
     try {
@@ -968,6 +1012,7 @@ int main() {
     test_lua_style_closures_and_multilevel_upvalues();
     test_string_members();
     test_class_and_object_runtime();
+    test_multiple_compile_chunks();
     assert_bool_runtime_error("if ( 1 ) { debugprint true }");
     assert_bool_runtime_error("while ( 1 ) { break }");
     assert_function_runtime_error(

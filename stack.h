@@ -20,7 +20,8 @@ namespace alang {
 //   - 局部变量 n 位于 slots[fp + n]
 //   - 返回地址位于 slots[fp - 2]
 //   - 旧帧指针位于 slots[fp - 1]
-//   - 顶层帧 fp = 0，没有帧头（顶层用 HALT 结束，不会 RET）
+//   - 宿主空闲时 fp = 0；Compiler 生成的顶层 chunk 也通过普通调用帧执行
+//   - HALT 仅保留给手写字节码，chunk 使用 ReturnValue 返回宿主
 // ============================================================================
 struct Stack {
     std::vector<Value> slots;
@@ -73,7 +74,15 @@ struct Stack {
         slot = copy;
     }
 
-    void push(const Value& v) { slots.push_back(v); }
+    void push(const Value& v) {
+        Value copy = v.retain_copy();
+        try {
+            slots.push_back(copy);
+        } catch (...) {
+            copy.release();
+            throw;
+        }
+    }
 
     int size() const { return (int)slots.size(); }
 
