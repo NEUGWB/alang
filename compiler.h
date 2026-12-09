@@ -3,6 +3,7 @@
 #include "parser.h"
 #include "vm.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -45,10 +46,6 @@ public:
                 compile_while(static_cast<const WhileStatement&>(statement)); return;
             case StatementType::Break: compile_break(); return;
             case StatementType::Continue: compile_continue(); return;
-            case StatementType::FunctionDefinition:
-                compile_function_definition(
-                    static_cast<const FunctionDefinitionStatement&>(statement));
-                return;
             case StatementType::ClassDefinition:
                 compile_class_definition(
                     static_cast<const ClassDefinitionStatement&>(statement));
@@ -207,6 +204,9 @@ private:
                 return compile_identifier(static_cast<const IdentifierExpr&>(expression).name);
             case ExprType::New:
                 return compile_new(static_cast<const NewExpr&>(expression));
+            case ExprType::Function:
+                return compile_function_expression(
+                    static_cast<const FunctionExpr&>(expression));
             case ExprType::Unary:
                 return compile_unary(static_cast<const UnaryExpr&>(expression));
             case ExprType::Binary:
@@ -316,7 +316,8 @@ private:
 
     int compile_member_call(
         const MemberExpr& member,
-        const std::vector<std::unique_ptr<Expr>>& argument_expressions) {
+        const std::vector<std::unique_ptr<Expr>>& argument_expressions,
+        std::size_t result_count) {
         if (argument_expressions.size() > MASK_C) {
             throw CompileError("too many member arguments");
         }
@@ -330,25 +331,29 @@ private:
 
         // base 同时保存 receiver 和返回值；显式参数从 base+1 开始。
         // 这样方法可直接把 base 当作 this，无需在运行时后移参数。
+        const std::size_t span = std::max<std::size_t>(
+            1 + arguments.size(), std::max<std::size_t>(1, result_count));
         const int base = allocate_register();
-        for (std::size_t i = 0; i < arguments.size(); ++i) allocate_register();
+        for (std::size_t i = 1; i < span; ++i) allocate_register();
         emit(iMove(base, receiver));
         for (std::size_t i = 0; i < arguments.size(); ++i) {
             emit(iMove(base + 1 + static_cast<int>(i), arguments[i]));
         }
         const int site = add_member_site(member.name, arguments.size());
         emit(iCallMember(base, base, site));
+        emit(iAdjustResults(base, static_cast<int>(result_count)));
         return base;
     }
 
-    int compile_call(const CallExpr& expression) {
+    int compile_call(const CallExpr& expression, std::size_t result_count = 1) {
         if (expression.arguments.size() > MASK_C) {
             throw CompileError("too many function arguments");
         }
         if (expression.callee->type == ExprType::Member) {
             return compile_member_call(
                 static_cast<const MemberExpr&>(*expression.callee),
-                expression.arguments);
+                expression.arguments,
+                result_count);
         }
         const int function = compile_expr(*expression.callee);
         std::vector<int> arguments;
@@ -356,13 +361,53 @@ private:
         for (const std::unique_ptr<Expr>& argument : expression.arguments) {
             arguments.push_back(compile_expr(*argument));
         }
+        const std::size_t span = std::max<std::size_t>(
+            arguments.size(), std::max<std::size_t>(1, result_count));
         const int base = allocate_register();
-        for (std::size_t i = 1; i < arguments.size(); ++i) allocate_register();
+        for (std::size_t i = 1; i < span; ++i) allocate_register();
         for (std::size_t i = 0; i < arguments.size(); ++i) {
             emit(iMove(base + static_cast<int>(i), arguments[i]));
         }
         emit(iCallValue(base, function, static_cast<int>(arguments.size())));
+        emit(iAdjustResults(base, static_cast<int>(result_count)));
         return base;
+    }
+
+    std::vector<int> compile_value_list(
+        const std::vector<std::unique_ptr<Expr>>& expressions,
+        std::size_t requested_count) {
+        std::vector<int> values;
+        values.reserve(requested_count);
+
+        for (std::size_t i = 0; i < expressions.size(); ++i) {
+            const Expr& expression = *expressions[i];
+            const bool expanding_call =
+                i + 1 == expressions.size() && expression.type == ExprType::Call;
+            const std::size_t remaining = requested_count > values.size()
+                ? requested_count - values.size()
+                : 0;
+            const std::size_t produced = expanding_call ? remaining : 1;
+            const int first = expanding_call
+                ? compile_call(static_cast<const CallExpr&>(expression), produced)
+                : compile_expr(expression);
+
+            const std::size_t kept = std::min(produced, remaining);
+            for (std::size_t j = 0; j < kept; ++j) {
+                // 赋值开始前先复制每个右值，避免 a,b=b,a 之类的覆盖。
+                const int snapshot = allocate_register();
+                emit(iMove(snapshot, first + static_cast<int>(j)));
+                values.push_back(snapshot);
+            }
+        }
+
+        if (values.size() < requested_count) {
+            const int null_value = allocate_register();
+            emit(iLoadConst(null_value, add_constant(Value::null())));
+            while (values.size() < requested_count) {
+                values.push_back(null_value);
+            }
+        }
+        return values;
     }
 
     void compile_var_decl(const VarDeclStatement& statement) {
@@ -370,17 +415,37 @@ private:
             throw CompileError("variable '" + statement.name + "' is already declared");
         }
         const int variable = allocate_register();
+
+        if (statement.initializer->type == ExprType::Function) {
+            // 函数变量先进入当前作用域，使命名语法糖与显式匿名函数赋值
+            // 使用同一种 AST，同时仍能在函数体中递归引用自身。
+            context_->locals.emplace(statement.name, variable);
+            const auto& function =
+                static_cast<const FunctionExpr&>(*statement.initializer);
+            compile_closure_into(variable, function.parameters, function.body);
+            return;
+        }
+
         const int initializer = compile_expr(*statement.initializer);
         emit(iMove(variable, initializer));
         context_->locals.emplace(statement.name, variable);
     }
 
     void compile_assignment(const AssignStatement& statement) {
-        const std::optional<VariableRef> variable = resolve_variable(statement.name);
-        if (!variable) throw CompileError("undefined variable '" + statement.name + "'");
-        const int value = compile_expr(*statement.value);
-        if (variable->local) emit(iMove(variable->index, value));
-        else emit(iSetUpvalue(variable->index, value));
+        std::vector<VariableRef> variables;
+        variables.reserve(statement.names.size());
+        for (const std::string& name : statement.names) {
+            const std::optional<VariableRef> variable = resolve_variable(name);
+            if (!variable) throw CompileError("undefined variable '" + name + "'");
+            variables.push_back(*variable);
+        }
+
+        const std::vector<int> values =
+            compile_value_list(statement.values, variables.size());
+        for (std::size_t i = 0; i < variables.size(); ++i) {
+            if (variables[i].local) emit(iMove(variables[i].index, values[i]));
+            else emit(iSetUpvalue(variables[i].index, values[i]));
+        }
     }
 
     void compile_member_assignment(const MemberAssignStatement& statement) {
@@ -448,17 +513,26 @@ private:
     }
 
     void emit_null_return() {
-        const int result = allocate_register();
-        emit(iLoadConst(result, add_constant(Value::null())));
-        emit(iReturnValue(result));
+        emit(iReturnValues(0, 0));
     }
 
     void compile_return(const ReturnStatement& statement) {
         if (!context_->is_function) {
             throw CompileError("'return' can only be used inside a function");
         }
-        if (statement.expression) emit(iReturnValue(compile_expr(*statement.expression)));
-        else emit_null_return();
+        const std::vector<int> values =
+            compile_value_list(statement.values, statement.values.size());
+        if (values.empty()) {
+            emit_null_return();
+            return;
+        }
+
+        const int result_base = allocate_register();
+        for (std::size_t i = 1; i < values.size(); ++i) allocate_register();
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            emit(iMove(result_base + static_cast<int>(i), values[i]));
+        }
+        emit(iReturnValues(result_base, static_cast<int>(values.size())));
     }
 
     void compile_closure_into(
@@ -500,6 +574,12 @@ private:
         emit(iMakeClosure(destination, static_cast<int>(prototype_index)));
     }
 
+    int compile_function_expression(const FunctionExpr& expression) {
+        const int destination = allocate_register();
+        compile_closure_into(destination, expression.parameters, expression.body);
+        return destination;
+    }
+
     ClassMethodPrototype compile_class_method(const ClassMethod& method) {
         const std::size_t arity = method.parameters.size() + 1;
         if (arity > MASK_C) {
@@ -536,18 +616,6 @@ private:
             std::move(child.upvalues);
         patch_jump(skip_body, vm_.code.size());
         return ClassMethodPrototype{method.name, prototype_index};
-    }
-
-    void compile_function_definition(const FunctionDefinitionStatement& statement) {
-        if (context_->locals.find(statement.name) != context_->locals.end()) {
-            throw CompileError("variable '" + statement.name + "' is already declared");
-        }
-
-        // 函数名先占父帧的槽，自递归会捕获该 open 槽；MakeClosure 写入
-        // 同一个槽后，捕获者立即可见实际闭包对象。
-        const int variable = allocate_register();
-        context_->locals.emplace(statement.name, variable);
-        compile_closure_into(variable, statement.parameters, statement.body);
     }
 
     void compile_class_definition(const ClassDefinitionStatement& statement) {

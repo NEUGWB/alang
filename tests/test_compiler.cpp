@@ -366,6 +366,166 @@ debugprint announce('returned')
     assert(vm.debug_output == expected);
 }
 
+static void test_anonymous_functions() {
+    auto program = Parser(R"(
+var add = fun(left, right) {
+    return left + right
+}
+
+var makeAdder = fun(base) {
+    return fun(value) {
+        return base + value
+    }
+}
+
+var factorial = fun(n) {
+    if ( n <= 1 ) {
+        return 1
+    }
+    return n * factorial(n - 1)
+}
+
+fun apply(operation, value) {
+    return operation(value)
+}
+
+debugprint add(20, 22)
+var addTen = makeAdder(10)
+debugprint addTen(5)
+debugprint factorial(5)
+debugprint apply(fun(value) { return value + 1 }, 8)
+debugprint fun(value) { return value * 2 }(21)
+)").parse_program();
+
+    VM vm;
+    Compiler compiler(vm);
+    compiler.compile(program);
+    compiler.finish();
+    vm.run();
+
+    assert(vm.error.empty());
+    const std::vector<std::string> expected = {
+        "type=int 42",
+        "type=int 15",
+        "type=int 120",
+        "type=int 9",
+        "type=int 42",
+    };
+    assert(vm.debug_output == expected);
+}
+
+static void test_multiple_assignment_and_returns() {
+    auto program = Parser(R"(
+fun pair() {
+    return 10, 20
+}
+
+fun noValues() {
+    return
+}
+
+var effects = 0
+fun mark(value) {
+    effects = effects + 1
+    return value
+}
+
+fun makeSwap() {
+    var left = 'left'
+    var right = 'right'
+    fun swap() {
+        left, right = right, left
+        return left, right
+    }
+    return swap
+}
+
+class ResultPair {
+    fun values() {
+        return 30, 40
+    }
+}
+
+var a = 1
+var b = 2
+var c = 3
+a, b = b, a
+debugprint a
+debugprint b
+
+a, b = pair()
+debugprint a
+debugprint b
+
+a = pair()
+debugprint a
+
+a, b, c = pair()
+debugprint a
+debugprint b
+debugprint c
+
+a, b = 1, 2, 3
+debugprint a
+debugprint b
+
+a, b, c = 7
+debugprint a
+debugprint b
+debugprint c
+
+a, b, c = 1, pair()
+debugprint a
+debugprint b
+debugprint c
+
+a, b = pair(), mark(99)
+debugprint a
+debugprint b
+
+a = 42, mark(100)
+debugprint a
+debugprint effects
+
+a, b = noValues()
+debugprint a
+debugprint b
+
+var swap = makeSwap()
+a, b = swap()
+debugprint a
+debugprint b
+
+var resultPair = new ResultPair
+a, b = resultPair.values()
+debugprint a
+debugprint b
+)").parse_program();
+
+    VM vm;
+    Compiler compiler(vm);
+    compiler.compile(program);
+    compiler.finish();
+    vm.run();
+
+    assert(vm.error.empty());
+    const std::vector<std::string> expected = {
+        "type=int 2", "type=int 1",                  // overlap-safe swap
+        "type=int 10", "type=int 20",               // expanded final call
+        "type=int 10",                               // extra return ignored
+        "type=int 10", "type=int 20", "type=null null",
+        "type=int 1", "type=int 2",                 // extra expression ignored
+        "type=int 7", "type=null null", "type=null null",
+        "type=int 1", "type=int 10", "type=int 20",// final call fills remainder
+        "type=int 10", "type=int 99",               // non-final call is one value
+        "type=int 42", "type=int 2",                // discarded RHS still executes
+        "type=null null", "type=null null",          // zero returns are padded
+        "type=string \"right\"", "type=string \"left\"", // upvalue swap
+        "type=int 30", "type=int 40",               // method multi-return
+    };
+    assert(vm.debug_output == expected);
+}
+
 static void test_lua_style_closures_and_multilevel_upvalues() {
     auto program = Parser(R"(
 fun callWhileOpen(start) {
@@ -792,6 +952,8 @@ int main() {
     test_function_definition_and_call();
     test_recursive_function();
     test_function_implicit_return_and_call_statement();
+    test_anonymous_functions();
+    test_multiple_assignment_and_returns();
     test_lua_style_closures_and_multilevel_upvalues();
     test_string_members();
     test_class_and_object_runtime();

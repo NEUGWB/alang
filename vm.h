@@ -65,8 +65,9 @@ enum class Op : uint8_t {
     SetUpvalue, // iABC  A,B    : current_closure.upvalues[A] = local[B]
     Call,       // iABx  A,Bx   : 调用指令下标 Bx 处的代码块，A=参数个数
     CallValue,  // iABC  A,B,C  : 调用 local[B]，参数在 local[A..A+C)，结果返回 local[A]
+    AdjustResults,// iABC A,B   : 将 local[A] 开始的上次调用结果调整为 B 个
     Ret,        // iABC  A      : 从当前调用返回，A=返回值个数（取自 local[0..A-1]）
-    ReturnValue,// iABC  A      : 返回 local[A]，关闭 upvalue 后写回调用位置
+    ReturnValue,// iABC  A,B    : 返回 local[A..A+B)，关闭 upvalue 后写回调用位置
     Halt,       // iABC         : 停止执行
 };
 
@@ -160,8 +161,14 @@ inline Instruction iCall(int nargs, int target) { return makeABx(Op::Call, nargs
 inline Instruction iCallValue(int base, int function, int nargs) {
     return makeABC(Op::CallValue, base, function, nargs);
 }
+inline Instruction iAdjustResults(int base, int count) {
+    return makeABC(Op::AdjustResults, base, count, 0);
+}
 inline Instruction iRet(int nret)            { return makeABC(Op::Ret, nret, 0, 0); }
-inline Instruction iReturnValue(int src)      { return makeABC(Op::ReturnValue, src, 0, 0); }
+inline Instruction iReturnValues(int src, int count) {
+    return makeABC(Op::ReturnValue, src, count, 0);
+}
+inline Instruction iReturnValue(int src)      { return iReturnValues(src, 1); }
 inline Instruction iHalt()                         { return makeABC(Op::Halt, 0, 0, 0); }
 
 // ============================================================================
@@ -980,6 +987,7 @@ struct VM {
                     }
                     stack.set_local(base, result);
                     result.release();
+                    stack.truncate(stack.fp + base + 1);
                     ++ip;
                     break;
                 }
@@ -1173,6 +1181,25 @@ struct VM {
                     break;
                 }
 
+                case Op::AdjustResults: {
+                    const int base = GET_A(ins);
+                    const int expected = GET_B(ins);
+                    const int result_start = stack.fp + base;
+                    const int actual = stack.size() - result_start;
+                    if (actual < 0) {
+                        error = "ip=" + std::to_string(ip) +
+                            ": invalid call result base";
+                        return;
+                    }
+                    if (actual > expected) {
+                        stack.truncate(result_start + expected);
+                    } else if (actual < expected) {
+                        stack.ensure(result_start + expected - 1);
+                    }
+                    ++ip;
+                    break;
+                }
+
                 case Op::Ret: {
                     int nret = GET_A(ins);
                     if (call_stack.empty()) {
@@ -1207,6 +1234,7 @@ struct VM {
 
                 case Op::ReturnValue: {
                     const int source = GET_A(ins);
+                    const int count = GET_B(ins);
                     if (call_stack.empty()) {
                         char buf[128];
                         std::snprintf(
@@ -1216,15 +1244,23 @@ struct VM {
                         return;
                     }
 
-                    // 先保留结果，再关闭 upvalue。返回槽可以与帧起点不同：
+                    // 先保留全部结果，再关闭 upvalue。返回槽可以与帧起点不同：
                     // 字段函数从 receiver 后建帧，但仍把结果写回 receiver 槽。
-                    Value result = stack.local(source).retain_copy();
+                    std::vector<Value> results;
+                    results.reserve(static_cast<std::size_t>(count));
+                    for (int i = 0; i < count; ++i) {
+                        results.push_back(stack.local(source + i).retain_copy());
+                    }
                     const int frame_base = stack.fp;
                     FrameInfo fi = call_stack.back();
                     close_upvalues(static_cast<std::size_t>(frame_base));
-                    stack.set_at(fi.return_slot, result);
-                    stack.truncate(fi.return_slot + 1);
-                    result.release();
+                    for (int i = 0; i < count; ++i) {
+                        stack.set_at(
+                            fi.return_slot + i,
+                            results[static_cast<std::size_t>(i)]);
+                        results[static_cast<std::size_t>(i)].release();
+                    }
+                    stack.truncate(fi.return_slot + count);
 
                     call_stack.pop_back();
                     if (current_closure != nullptr) current_closure->release();
@@ -1282,6 +1318,7 @@ inline const char* op_name(Op op) {
         case Op::SetUpvalue: return "SetUpvalue";
         case Op::Call:       return "Call";
         case Op::CallValue:  return "CallValue";
+        case Op::AdjustResults:return "AdjustResults";
         case Op::Ret:        return "Ret";
         case Op::ReturnValue:return "ReturnValue";
         case Op::Halt:       return "Halt";
@@ -1431,11 +1468,14 @@ inline void dump_bytecode(const VM& vm, std::FILE* output = stdout) {
             case Op::CallValue:
                 std::fprintf(output, "base=r%d, function=r%d, nargs=%d", a, b, c);
                 break;
+            case Op::AdjustResults:
+                std::fprintf(output, "base=r%d, count=%d", a, b);
+                break;
             case Op::Ret:
                 std::fprintf(output, "nret=%d", a);
                 break;
             case Op::ReturnValue:
-                std::fprintf(output, "r%d", a);
+                std::fprintf(output, "base=r%d, count=%d", a, b);
                 break;
             case Op::Halt:
                 break;

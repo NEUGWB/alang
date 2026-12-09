@@ -115,10 +115,23 @@ static void test_assignment() {
     assert(statement->type == StatementType::Assign);
 
     const auto& assignment = static_cast<const AssignStatement&>(*statement);
-    assert(assignment.name == "total");
-    const BinaryExpr& add = binary(*assignment.value, "+");
+    assert(assignment.names.size() == 1);
+    assert(assignment.names[0] == "total");
+    assert(assignment.values.size() == 1);
+    const BinaryExpr& add = binary(*assignment.values[0], "+");
     (void)identifier(*add.left, "total");
     assert(std::get<std::int64_t>(literal(*add.right).value) == 1);
+
+    const std::unique_ptr<Statement> multiple =
+        Parser("left, right = right, left").parse_statement();
+    assert(multiple->type == StatementType::Assign);
+    const auto& swap = static_cast<const AssignStatement&>(*multiple);
+    assert(swap.names.size() == 2);
+    assert(swap.names[0] == "left");
+    assert(swap.names[1] == "right");
+    assert(swap.values.size() == 2);
+    (void)identifier(*swap.values[0], "right");
+    (void)identifier(*swap.values[1], "left");
 }
 
 static void test_debugprint_and_program() {
@@ -229,10 +242,13 @@ fun add(left, right) {
 }
 )").parse_statement();
 
-    assert(definition->type == StatementType::FunctionDefinition);
+    assert(definition->type == StatementType::VarDecl);
+    const auto& declaration =
+        static_cast<const VarDeclStatement&>(*definition);
+    assert(declaration.name == "add");
+    assert(declaration.initializer->type == ExprType::Function);
     const auto& function =
-        static_cast<const FunctionDefinitionStatement&>(*definition);
-    assert(function.name == "add");
+        static_cast<const FunctionExpr&>(*declaration.initializer);
     assert(function.parameters.size() == 2);
     assert(function.parameters[0] == "left");
     assert(function.parameters[1] == "right");
@@ -241,7 +257,8 @@ fun add(left, right) {
     assert(function.body[1]->type == StatementType::Return);
     const auto& return_statement =
         static_cast<const ReturnStatement&>(*function.body[1]);
-    (void)identifier(*return_statement.expression, "result");
+    assert(return_statement.values.size() == 1);
+    (void)identifier(*return_statement.values[0], "result");
 
     const std::unique_ptr<Statement> print =
         Parser("debugprint add(1, 2 * 3)").parse_statement();
@@ -259,12 +276,51 @@ fun add(left, right) {
 
     const std::unique_ptr<Statement> empty =
         Parser("fun noop( ) { return }").parse_statement();
+    const auto& noop_declaration =
+        static_cast<const VarDeclStatement&>(*empty);
     const auto& noop =
-        static_cast<const FunctionDefinitionStatement&>(*empty);
+        static_cast<const FunctionExpr&>(*noop_declaration.initializer);
     assert(noop.parameters.empty());
     const auto& empty_return =
         static_cast<const ReturnStatement&>(*noop.body[0]);
-    assert(!empty_return.expression);
+    assert(empty_return.values.empty());
+
+    const std::unique_ptr<Statement> multiple_return =
+        Parser("fun pair(left, right) { return left, right }").parse_statement();
+    const auto& pair_declaration =
+        static_cast<const VarDeclStatement&>(*multiple_return);
+    const auto& pair =
+        static_cast<const FunctionExpr&>(*pair_declaration.initializer);
+    const auto& pair_return =
+        static_cast<const ReturnStatement&>(*pair.body[0]);
+    assert(pair_return.values.size() == 2);
+    (void)identifier(*pair_return.values[0], "left");
+    (void)identifier(*pair_return.values[1], "right");
+
+    const std::unique_ptr<Statement> anonymous_declaration = Parser(R"(
+var add = fun(left, right) {
+    var result = left + right
+    return result
+}
+)").parse_statement();
+    assert(anonymous_declaration->type == StatementType::VarDecl);
+    const auto& anonymous_var =
+        static_cast<const VarDeclStatement&>(*anonymous_declaration);
+    assert(anonymous_var.name == declaration.name);
+    assert(anonymous_var.initializer->type == declaration.initializer->type);
+    const auto& anonymous =
+        static_cast<const FunctionExpr&>(*anonymous_var.initializer);
+    assert(anonymous.parameters == function.parameters);
+    assert(anonymous.body.size() == function.body.size());
+
+    const auto immediate =
+        Parser("fun(value) { return value }(42)").parse_exp();
+    const CallExpr& anonymous_call = call(*immediate, 1);
+    assert(anonymous_call.callee->type == ExprType::Function);
+    const auto& callee =
+        static_cast<const FunctionExpr&>(*anonymous_call.callee);
+    assert(callee.parameters.size() == 1);
+    assert(callee.parameters[0] == "value");
 }
 
 static void test_member_access_and_call() {

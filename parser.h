@@ -54,6 +54,7 @@ enum class ExprType {
     Literal,
     Identifier,
     New,
+    Function,
     Unary,
     Binary,
     Member,
@@ -154,7 +155,6 @@ enum class StatementType {
     While,
     Break,
     Continue,
-    FunctionDefinition,
     ClassDefinition,
     Return,
     Expression,
@@ -181,13 +181,15 @@ struct VarDeclStatement final : Statement {
 };
 
 struct AssignStatement final : Statement {
-    AssignStatement(std::string name, std::unique_ptr<Expr> value)
+    AssignStatement(
+        std::vector<std::string> names,
+        std::vector<std::unique_ptr<Expr>> values)
         : Statement(StatementType::Assign),
-          name(std::move(name)),
-          value(std::move(value)) {}
+          names(std::move(names)),
+          values(std::move(values)) {}
 
-    std::string name;
-    std::unique_ptr<Expr> value;
+    std::vector<std::string> names;
+    std::vector<std::unique_ptr<Expr>> values;
 };
 
 struct MemberAssignStatement final : Statement {
@@ -252,21 +254,6 @@ struct ContinueStatement final : Statement {
     ContinueStatement() : Statement(StatementType::Continue) {}
 };
 
-struct FunctionDefinitionStatement final : Statement {
-    FunctionDefinitionStatement(
-        std::string name,
-        std::vector<std::string> parameters,
-        StatementList body)
-        : Statement(StatementType::FunctionDefinition),
-          name(std::move(name)),
-          parameters(std::move(parameters)),
-          body(std::move(body)) {}
-
-    std::string name;
-    std::vector<std::string> parameters;
-    StatementList body;
-};
-
 struct ClassMethod {
     ClassMethod(
         std::string name,
@@ -294,11 +281,11 @@ struct ClassDefinitionStatement final : Statement {
 };
 
 struct ReturnStatement final : Statement {
-    explicit ReturnStatement(std::unique_ptr<Expr> expression)
+    explicit ReturnStatement(std::vector<std::unique_ptr<Expr>> values)
         : Statement(StatementType::Return),
-          expression(std::move(expression)) {}
+          values(std::move(values)) {}
 
-    std::unique_ptr<Expr> expression;
+    std::vector<std::unique_ptr<Expr>> values;
 };
 
 struct ExpressionStatement final : Statement {
@@ -307,6 +294,18 @@ struct ExpressionStatement final : Statement {
           expression(std::move(expression)) {}
 
     std::unique_ptr<Expr> expression;
+};
+
+struct FunctionExpr final : Expr {
+    FunctionExpr(
+        std::vector<std::string> parameters,
+        StatementList body)
+        : Expr(ExprType::Function),
+          parameters(std::move(parameters)),
+          body(std::move(body)) {}
+
+    std::vector<std::string> parameters;
+    StatementList body;
 };
 
 // 表达式使用 Lua 风格的优先级爬升算法；语句等更高层语法仍可使用递归下降。
@@ -511,18 +510,39 @@ private:
     std::unique_ptr<Statement> parse_assignment_or_expression_statement() {
         const Token start = tokens_.get();
         std::unique_ptr<Expr> target = parse_subexpr(0);
+        if (is_op(",")) {
+            if (target->type != ExprType::Identifier) {
+                throw ParseError(
+                    start.line,
+                    start.column,
+                    "multiple assignment targets must be variables");
+            }
+
+            std::vector<std::string> names;
+            names.push_back(std::move(
+                static_cast<IdentifierExpr&>(*target).name));
+            while (take_op(",")) {
+                names.push_back(
+                    expect_type(TokenType::Id, "assignment target").text);
+            }
+            expect_op("=");
+            return std::make_unique<AssignStatement>(
+                std::move(names), parse_expression_list());
+        }
         if (take_op("=")) {
-            std::unique_ptr<Expr> value = parse_subexpr(0);
             if (target->type == ExprType::Identifier) {
                 std::string name = std::move(
                     static_cast<IdentifierExpr&>(*target).name);
+                std::vector<std::string> names;
+                names.push_back(std::move(name));
                 return std::make_unique<AssignStatement>(
-                    std::move(name), std::move(value));
+                    std::move(names), parse_expression_list());
             }
             if (target->type == ExprType::Member) {
                 auto& member = static_cast<MemberExpr&>(*target);
                 std::unique_ptr<Expr> object = std::move(member.object);
                 std::string name = std::move(member.name);
+                std::unique_ptr<Expr> value = parse_subexpr(0);
                 return std::make_unique<MemberAssignStatement>(
                     std::move(object), std::move(name), std::move(value));
             }
@@ -541,6 +561,15 @@ private:
                 "only a function call can be used as an expression statement");
         }
         return std::make_unique<ExpressionStatement>(std::move(target));
+    }
+
+    std::vector<std::unique_ptr<Expr>> parse_expression_list() {
+        std::vector<std::unique_ptr<Expr>> values;
+        values.push_back(parse_subexpr(0));
+        while (take_op(",")) {
+            values.push_back(parse_subexpr(0));
+        }
+        return values;
     }
 
     std::unique_ptr<Statement> parse_debug_print() {
@@ -625,13 +654,20 @@ private:
     std::unique_ptr<Statement> parse_function_definition() {
         tokens_.next(); // fun
         std::string name = expect_type(TokenType::Id, "function name").text;
-        std::vector<std::string> parameters = parse_parameter_list();
+        return std::make_unique<VarDeclStatement>(
+            std::move(name), parse_function_after_keyword());
+    }
 
+    std::unique_ptr<Expr> parse_function_after_keyword() {
+        std::vector<std::string> parameters = parse_parameter_list();
         consume_newlines();
-        return std::make_unique<FunctionDefinitionStatement>(
-            std::move(name),
-            std::move(parameters),
-            parse_block());
+        return std::make_unique<FunctionExpr>(
+            std::move(parameters), parse_block());
+    }
+
+    std::unique_ptr<Expr> parse_function_expression() {
+        tokens_.next(); // fun
+        return parse_function_after_keyword();
     }
 
     ClassMethod parse_class_method() {
@@ -676,9 +712,10 @@ private:
     std::unique_ptr<Statement> parse_return_statement() {
         tokens_.next(); // return
         if (tokens_.done() || is_newline() || is_op(";") || is_op("}")) {
-            return std::make_unique<ReturnStatement>(nullptr);
+            return std::make_unique<ReturnStatement>(
+                std::vector<std::unique_ptr<Expr>>{});
         }
-        return std::make_unique<ReturnStatement>(parse_subexpr(0));
+        return std::make_unique<ReturnStatement>(parse_expression_list());
     }
 
     const BinaryPriority* current_binary_priority() const noexcept {
@@ -773,6 +810,9 @@ private:
             tokens_.next();
             return std::make_unique<NewExpr>(
                 expect_type(TokenType::Id, "class variable").text);
+        }
+        if (is_key("fun")) {
+            return parse_function_expression();
         }
         if (is_type(TokenType::Id)) {
             return std::make_unique<IdentifierExpr>(tokens_.consume().text);

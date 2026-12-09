@@ -222,8 +222,10 @@ CallExpression = Primary, { MemberAccess | CallArguments }, CallArguments ;
 Primary        = Literal
                | Identifier
                | NewExpression
+               | FunctionExpression
                | "(", Exp, ")" ;
 NewExpression  = "new", Identifier ;
+FunctionExpression = "fun", "(", [ ParameterList ], ")", Block ;
 Literal        = Number | String | "null" | "true" | "false" ;
 ```
 
@@ -316,7 +318,9 @@ Statement      = VarDecl | Assign | MemberAssign | DebugPrint | IfStatement
                | FunctionDefinition | ClassDefinition | ReturnStatement
                | ExpressionStatement ;
 VarDecl        = "var", Identifier, "=", Exp ;
-Assign         = Identifier, "=", Exp ;
+Assign         = IdentifierList, "=", ExpressionList ;
+IdentifierList = Identifier, { ",", Identifier } ;
+ExpressionList = Exp, { ",", Exp } ;
 MemberAssign   = MemberTarget, "=", Exp ;
 MemberTarget   = Primary, { MemberAccess | CallArguments }, MemberAccess ;
 DebugPrint     = "debugprint", Exp ;
@@ -333,7 +337,7 @@ ClassDefinition = "class", Identifier, "{", { Separator },
 ClassMember    = ClassMethod ;
 ClassMethod    = "fun", Identifier, "(", [ ParameterList ], ")", Block ;
 ParameterList  = Identifier, { ",", Identifier } ;
-ReturnStatement = "return", [ Exp ] ;
+ReturnStatement = "return", [ ExpressionList ] ;
 ExpressionStatement = CallExpression ;
 Block          = "{", { Separator }, [ StatementList ],
                  { Separator }, "}" ;
@@ -346,6 +350,11 @@ Identifier     = IdentifierStart, { IdentifierBody } ;
 var total = 1 + 2 * 3
 total = total + 1
 debugprint total
+
+# 所有右值先求值再写回，因此可以直接交换
+var left = 1
+var right = 2
+left, right = right, left
 
 # 多条语句也可以使用分号分隔
 var value = 1; value = value + 2; debugprint value
@@ -371,6 +380,17 @@ while ( value < 10 ) {
 fun add(left, right) {
     return left + right
 }
+
+fun pair() {
+    return left, right
+}
+
+left, right = pair()
+
+var addOne = fun(value) {
+    return value + 1
+}
+debugprint addOne(41)
 
 var operation = add
 debugprint operation(20, 22)
@@ -405,7 +425,11 @@ StatementList program = Parser(source).parse_program();
 
 `while` 的条件必须使用小括号，循环体必须使用大括号，两者都不能省略。条件在每轮开始前求值；结果为假时结束循环。`continue` 跳过本轮剩余语句并重新求值条件，`break` 直接跳到循环之后。二者可以出现在嵌套的 `if` 中，并始终作用于最近一层 `while`；在循环外使用会产生编译错误。
 
-函数使用 `fun name(parameters) { statements }` 定义。参数按位置传递且数量必须完全一致；函数体可使用 `return Exp` 返回一个值，裸 `return` 和执行到函数体末尾都返回 `null`。函数调用本身是表达式，也允许单独作为语句使用，此时返回值被忽略。`return` 出现在函数外会产生编译错误。
+普通变量赋值支持逗号分隔的目标和值，例如 `a, b = b, a`。右侧表达式严格从左到右完整求值并保存，然后才从左到右写入目标，因此目标和右值变量重合不会提前覆盖。非最后一个右侧表达式各提供一个值；最后一个表达式若是函数或方法调用，则展开以填充尚未赋值的目标。左侧较少时仍会执行所有右侧表达式及其副作用，只丢弃多余结果；左侧较多时用 `null` 补齐。当前多重赋值目标只支持普通变量，成员赋值仍是单独的 `object.name = Exp`。
+
+匿名函数表达式使用 `fun(parameters) { statements }`，求值时创建普通 `Function` Value，可以作为变量初始值、赋值右侧、参数、返回值或调用目标，例如 `var add = fun(a, b) { return a + b }`。`fun name(parameters) { statements }` 只是 `var name = fun(parameters) { statements }` 的语法糖；解析器对两者都生成 `VarDeclStatement(name, FunctionExpr)`，不存在单独的命名函数 AST 节点。函数变量会在函数体编译前进入当前作用域，因此两种写法都支持通过变量名自递归。
+
+函数参数按位置传递且数量必须完全一致；函数体可使用 `return Exp, ...` 返回零个、一个或多个值。裸 `return` 和执行到函数体末尾产生零个返回值，在要求单值或多个值的调用位置会按上述规则补成 `null`。函数调用本身是表达式，也允许单独作为语句使用，此时返回值被忽略。普通单值表达式上下文只取函数的第一个返回值；`return` 出现在函数外会产生编译错误。
 
 函数定义执行后，函数名对应一个普通 `Function` Value，因此可以赋给其他变量再间接调用。当前支持自递归、嵌套函数以及闭包；嵌套函数可以读取和修改任意层祖先函数中的局部变量。名称仍按定义顺序解析，因此尚不支持引用后面才声明的函数或变量。
 
@@ -430,6 +454,7 @@ Expr
 ├── LiteralExpr  原始常量对应的 C++ 值
 ├── IdentifierExpr 变量名
 ├── NewExpr      保存 Class Value 的变量名
+├── FunctionExpr 形参数组 + 函数体
 ├── UnaryExpr    运算符 + 一个操作数
 ├── BinaryExpr   运算符 + 左右操作数
 ├── MemberExpr   接收表达式 + 成员名
@@ -444,7 +469,6 @@ Statement
 ├── WhileStatement      条件表达式 + 循环体语句列表
 ├── BreakStatement      结束最近一层循环
 ├── ContinueStatement   继续最近一层循环的下一轮
-├── FunctionDefinitionStatement 函数名 + 形参数组 + 函数体
 ├── ClassDefinitionStatement 类名 + 方法数组
 ├── ReturnStatement     可选返回值表达式
 └── ExpressionStatement 单独执行的调用表达式
@@ -454,7 +478,7 @@ Statement
 
 `WhileStatement` 保存条件表达式和一个 `StatementList`。`BreakStatement` 与 `ContinueStatement` 不保存额外数据；它们所属的循环由编译器遍历 AST 时维护的循环上下文栈决定。
 
-`MemberExpr` 保存任意接收表达式和成员名；`CallExpr` 的被调用者本身也是 `Expr`，因此普通调用和成员方法调用共用同一种后缀语法。`NewExpr` 只保存一个类值变量名。`FunctionDefinitionStatement` 保存函数名、形参名称和函数体；`ClassDefinitionStatement` 保存 `ClassMethod` 数组。重复参数、重复方法等语义错误由编译器检查。
+`MemberExpr` 保存任意接收表达式和成员名；`CallExpr` 的被调用者本身也是 `Expr`，因此普通调用和成员方法调用共用同一种后缀语法。`NewExpr` 只保存一个类值变量名。`FunctionExpr` 保存形参名称和函数体，命名函数语法糖使用普通 `VarDeclStatement` 保存名称；`ClassDefinitionStatement` 保存 `ClassMethod` 数组。重复参数、重复方法等语义错误由编译器检查。
 
 解析器只建立 AST，不执行类型检查或算术计算。因此类似 `'a' * false` 当前可以形成 AST，是否合法应由后续语义分析阶段判断。
 
@@ -476,7 +500,9 @@ vm.run();
 
 `while` 在条件代码之前记录循环起点，条件同样先生成 `ToBool`，再以 `JumpIfFalse` 跳到循环末尾。循环体正常执行完成或遇到 `continue` 时，以 `Jump` 回到条件起点；`break` 生成待回填的 `Jump`，循环体编译完成后统一回填到循环末尾。编译器使用循环上下文栈保存这些目标，因此嵌套循环中的 `break` 和 `continue` 只影响最内层循环。
 
-函数体字节码放在定义语句的跳转之后，顶层顺序执行时先跳过函数体，再由 `MakeClosure` 根据函数原型创建闭包并写入函数名对应的 local。调用表达式把实参复制到连续 local 槽，并使用 `CallValue` 创建新调用帧；参数成为新帧的 `local[0..n)`。编译器生成的 `ReturnValue` 会先保存结果并关闭当前帧的 open upvalue，再把一个返回值放回调用者的调用基址。
+函数表达式的函数体字节码放在创建闭包的代码之前，并由一条跳转在正常求值路径中跳过；随后 `MakeClosure` 根据函数原型创建闭包并写入表达式结果 local。命名语法糖和显式匿名函数变量初始化共用这条编译路径。调用表达式把实参复制到连续 local 槽，并使用 `CallValue` 创建新调用帧；参数成为新帧的 `local[0..n)`。编译器生成的 `ReturnValue` 会先保存一段连续结果并关闭当前帧的 open upvalue，再把结果写回调用者的调用基址。调用后的 `AdjustResults` 按当前上下文所需数量截断多余结果或用 `null` 补齐不足结果。
+
+多重赋值编译时先解析全部目标，再把每个保留的右值复制到新的临时 local，最后统一写入目标 local 或 upvalue。这保证 `a, b = b, a` 以及闭包变量之间的交换都不会受到写入顺序影响。右侧最后一次调用会按剩余目标数预留连续返回槽；非最后一次调用处于单值上下文，只保留第一个结果。
 
 `ClassPrototype` 记录类名以及每个方法对应的函数原型；`MakeClass` 根据函数原型创建 `ClosureObject` 并存入 Class 的方法哈希表。Class method 与普通函数复用相同的入口、arity、upvalue 和引用计数实现。`NewObject` 检查操作数确实是 Class，再创建空字段哈希表并让 Object 保留该 Class。成员读取、赋值和调用分别使用 `GetMember`、`SetMember` 和 `CallMember`。
 
