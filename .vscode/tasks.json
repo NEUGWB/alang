@@ -29,7 +29,7 @@
             "args": [
                 "/d",
                 "/c",
-                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && (if not exist \"${workspaceFolder}\\build\" mkdir \"${workspaceFolder}\\build\") && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\" /c \"${workspaceFolder}\\token.cpp\" \"${workspaceFolder}\\parser.cpp\" \"${workspaceFolder}\\compiler.cpp\" \"${workspaceFolder}\\value.cpp\" \"${workspaceFolder}\\vm.cpp\" \"${workspaceFolder}\\array.cpp\" && lib.exe /nologo /OUT:alang.lib token.obj parser.obj compiler.obj value.obj vm.obj array.obj"
+                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && (if not exist \"${workspaceFolder}\\build\" mkdir \"${workspaceFolder}\\build\") && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\" /c \"${workspaceFolder}\\token.cpp\" \"${workspaceFolder}\\parser.cpp\" \"${workspaceFolder}\\compiler.cpp\" \"${workspaceFolder}\\value.cpp\" \"${workspaceFolder}\\gc.cpp\" \"${workspaceFolder}\\vm.cpp\" \"${workspaceFolder}\\array.cpp\" && lib.exe /nologo /OUT:alang.lib token.obj parser.obj compiler.obj value.obj gc.obj vm.obj array.obj"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
@@ -47,7 +47,7 @@
             "args": [
                 "/d",
                 "/c",
-                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && (if not exist \"${workspaceFolder}\\build\" mkdir \"${workspaceFolder}\\build\") && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /O2 /DNDEBUG /W4 /I\"${workspaceFolder}\" /c \"${workspaceFolder}\\token.cpp\" \"${workspaceFolder}\\parser.cpp\" \"${workspaceFolder}\\compiler.cpp\" \"${workspaceFolder}\\value.cpp\" \"${workspaceFolder}\\vm.cpp\" \"${workspaceFolder}\\array.cpp\" && lib.exe /nologo /OUT:alang_release.lib token.obj parser.obj compiler.obj value.obj vm.obj array.obj"
+                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && (if not exist \"${workspaceFolder}\\build\" mkdir \"${workspaceFolder}\\build\") && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /O2 /DNDEBUG /W4 /I\"${workspaceFolder}\" /c \"${workspaceFolder}\\token.cpp\" \"${workspaceFolder}\\parser.cpp\" \"${workspaceFolder}\\compiler.cpp\" \"${workspaceFolder}\\value.cpp\" \"${workspaceFolder}\\gc.cpp\" \"${workspaceFolder}\\vm.cpp\" \"${workspaceFolder}\\array.cpp\" && lib.exe /nologo /OUT:alang_release.lib token.obj parser.obj compiler.obj value.obj gc.obj vm.obj array.obj"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"

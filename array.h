@@ -16,8 +16,6 @@ struct ArrayObject final : ObjectInstance {
 
     explicit ArrayObject(ClassObject* source) : ObjectInstance(source) {}
 
-    ~ArrayObject() override;
-
     void push(const Value& value);
 
     void set(std::size_t index, const Value& value);
@@ -25,6 +23,8 @@ struct ArrayObject final : ObjectInstance {
     void resize(std::size_t size);
 
     void clear() noexcept;
+
+    void trace(GarbageCollector& collector) override;
 };
 
 void register_array(VM& vm);

@@ -141,18 +141,18 @@ struct Token {
 class ParseError : public std::runtime_error {
 public:
     ParseError(std::size_t line, std::size_t column, std::string message)
-        : std::runtime_error(make_message(line, column, message)), line_(line), column_(column) {}
+        : std::runtime_error(make_message(line, column, message)), line_number(line), column_number(column) {}
 
-    std::size_t line() const noexcept { return line_; }
-    std::size_t column() const noexcept { return column_; }
+    std::size_t line() const noexcept { return line_number; }
+    std::size_t column() const noexcept { return column_number; }
 
 private:
     static std::string make_message(std::size_t line, std::size_t column, const std::string& message) {
         return "line " + std::to_string(line) + ", column " + std::to_string(column) + ": " + message;
     }
 
-    std::size_t line_;
-    std::size_t column_;
+    std::size_t line_number;
+    std::size_t column_number;
 };
 
 // 惰性 Token 流：内存中始终只保留当前 Token。
@@ -161,13 +161,13 @@ private:
 // consume() 返回当前 Token，并推进到下一个 Token。
 class TokenStream {
 public:
-    explicit TokenStream(std::string_view source) : source_(source) { next(); }
+    explicit TokenStream(std::string_view source) : source(source) { next(); }
 
-    bool done() const noexcept { return !has_current_; }
+    bool done() const noexcept { return !has_current; }
 
-    std::size_t line() const noexcept { return done() ? line_ : current_.line; }
+    std::size_t line() const noexcept { return done() ? line_number : current.line; }
 
-    std::size_t column() const noexcept { return done() ? column_ : current_.column; }
+    std::size_t column() const noexcept { return done() ? column_number : current.column; }
 
     const Token& get() const;
 
@@ -196,11 +196,11 @@ private:
     };
 
     char peek_char(std::size_t lookahead = 0) const noexcept {
-        const std::size_t index = offset_ + lookahead;
-        return index < source_.size() ? source_[index] : '\0';
+        const std::size_t index = offset + lookahead;
+        return index < source.size() ? source[index] : '\0';
     }
 
-    bool at_end() const noexcept { return offset_ >= source_.size(); }
+    bool at_end() const noexcept { return offset >= source.size(); }
 
     char read_char() noexcept;
 
@@ -228,12 +228,12 @@ private:
 
     void read_operator();
 
-    std::string source_;
-    std::size_t offset_ = 0;
-    std::size_t line_ = 1;
-    std::size_t column_ = 1;
-    Token current_{TokenType::Op, "", 0, 0};
-    bool has_current_ = false;
+    std::string source;
+    std::size_t offset = 0;
+    std::size_t line_number = 1;
+    std::size_t column_number = 1;
+    Token current{TokenType::Op, "", 0, 0};
+    bool has_current = false;
 };
 
 } // namespace alang

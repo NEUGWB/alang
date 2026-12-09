@@ -591,46 +591,19 @@ void dump_bytecode(const VM& vm, std::FILE* output) {
     std::fputc('\n', output);
 }
 
-VM::VM() {
-    Value version = Value::from_string(version_string());
-    Value print = Value::from_c_function(builtin_print, 1);
-    try {
-        define_global(VERSION_GLOBAL_NAME, version);
-        define_global(PRINT_GLOBAL_NAME, print);
-    } catch (...) {
-        version.release();
-        print.release();
-        release_value_fields(globals);
-        throw;
-    }
-    version.release();
-    print.release();
+VM::VM() : gc(*this) {
+    define_global(VERSION_GLOBAL_NAME, make_string(version_string()));
+    define_global(PRINT_GLOBAL_NAME, make_c_function(builtin_print, 1));
 }
 
-VM::~VM() {
-    if (current_closure != nullptr) {
-        current_closure->release();
-    }
-    for (const FrameInfo& frame : call_stack) {
-        if (frame.old_closure != nullptr) {
-            frame.old_closure->release();
-        }
-    }
-    for (auto& item : open_upvalues) {
-        item.second->release(); // open_upvalues 持有一个引用
-    }
-    for (Value& value : constants) {
-        value.release();
-    }
-    release_value_fields(globals);
-}
+VM::~VM() = default;
 
 UpvalueObject* VM::capture_upvalue(std::size_t stack_index) {
     const auto found = open_upvalues.find(stack_index);
     if (found != open_upvalues.end()) {
         return found->second;
     }
-    UpvalueObject* upvalue = new UpvalueObject(stack_index);
+    UpvalueObject* upvalue = allocate<UpvalueObject>(stack_index);
     open_upvalues.emplace(stack_index, upvalue);
     return upvalue;
 }
@@ -644,7 +617,6 @@ void VM::close_upvalues(std::size_t first_stack_index) {
         }
         upvalue->close(stack.at(static_cast<int>(it->first)));
         it = open_upvalues.erase(it);
-        upvalue->release(); // 释放 open_upvalues 的 owning 引用
     }
 }
 
@@ -654,7 +626,8 @@ ClosureObject* VM::instantiate_closure(const FunctionPrototype& prototype, const
         return nullptr;
     }
 
-    ClosureObject* closure = new ClosureObject(prototype.entry, prototype.arity);
+    ClosureObject* closure = allocate<ClosureObject>(prototype.entry, prototype.arity);
+    auto root = gc.root(closure);
     for (const UpvalueDescriptor& descriptor : prototype.upvalues) {
         UpvalueObject* upvalue = nullptr;
         if (descriptor.from_local) {
@@ -662,7 +635,6 @@ ClosureObject* VM::instantiate_closure(const FunctionPrototype& prototype, const
         } else if (current_closure != nullptr && descriptor.index < current_closure->upvalues.size()) {
             upvalue = current_closure->upvalues[descriptor.index];
         } else {
-            closure->release();
             error = "ip=" + std::to_string(ip) + ": invalid " + kind + " upvalue descriptor";
             return nullptr;
         }
@@ -691,12 +663,10 @@ bool VM::begin_code_call(int base, int return_slot, std::uint64_t target, std::s
         return false;
     }
 
-    // current_closure 的 ownership 移入 FrameInfo；新调用的闭包由 VM
-    // 单独 retain。普通函数和 Class 方法共用 ClosureObject。
+    // current_closure 移入 FrameInfo；两者都会由 GC 作为根扫描。
+    // 普通函数和 Class 方法共用 ClosureObject。
     const int caller_fp = stack.fp;
     call_stack.push_back({ip + 1, caller_fp, caller_fp + return_slot, current_closure});
-    if (closure != nullptr)
-        closure->retain();
     stack.fp = caller_fp + base;
     current_closure = closure;
     ip = static_cast<int>(target);
@@ -723,7 +693,6 @@ bool VM::begin_c_function_call(int base, int return_slot, ClosureObject* closure
     const int caller_ip = ip;
     const int original_stack_size = stack.size();
     ClosureObject* caller_closure = current_closure;
-    closure->retain();
     stack.fp = caller_fp + base;
     current_closure = closure;
 
@@ -734,7 +703,6 @@ bool VM::begin_c_function_call(int base, int return_slot, ClosureObject* closure
         stack.truncate(original_stack_size);
         stack.fp = caller_fp;
         current_closure = caller_closure;
-        closure->release();
         throw;
     }
 
@@ -742,7 +710,6 @@ bool VM::begin_c_function_call(int base, int return_slot, ClosureObject* closure
         stack.truncate(original_stack_size);
         stack.fp = caller_fp;
         current_closure = caller_closure;
-        closure->release();
         return false;
     }
     if (result_count < 0 || result_count > stack.size() - stack.fp) {
@@ -750,23 +717,20 @@ bool VM::begin_c_function_call(int base, int return_slot, ClosureObject* closure
         stack.truncate(original_stack_size);
         stack.fp = caller_fp;
         current_closure = caller_closure;
-        closure->release();
         return false;
     }
 
     std::vector<Value> results;
     results.reserve(static_cast<std::size_t>(result_count));
     for (int i = 0; i < result_count; ++i) {
-        results.push_back(stack.local(i).retain_copy());
+        results.push_back(stack.local(i));
     }
 
     stack.fp = caller_fp;
     current_closure = caller_closure;
-    closure->release();
     const int absolute_return_slot = caller_fp + return_slot;
     for (int i = 0; i < result_count; ++i) {
         stack.set_at(absolute_return_slot + i, results[static_cast<std::size_t>(i)]);
-        results[static_cast<std::size_t>(i)].release();
     }
     stack.truncate(absolute_return_slot + result_count);
     ip = caller_ip + 1;
@@ -799,15 +763,9 @@ int VM::push_closure(std::uint64_t entry, std::size_t arity) {
     if (entry >= code.size()) {
         throw std::out_of_range("closure entry is outside VM code");
     }
-    Value closure = Value::from_function(entry, arity);
+    Value closure = make_function(entry, arity);
     const int slot = stack.size();
-    try {
-        stack.push(closure);
-    } catch (...) {
-        closure.release();
-        throw;
-    }
-    closure.release();
+    stack.push(closure);
     return slot;
 }
 
@@ -958,9 +916,8 @@ void VM::run() {
                 joined.reserve(left.as_string_view().size() + right.as_string_view().size());
                 joined.append(left.as_string_view());
                 joined.append(right.as_string_view());
-                Value result = Value::from_string(joined);
+                Value result = make_string(joined);
                 stack.set_local(a, result);
-                result.release();
                 ++ip;
                 break;
             }
@@ -1054,14 +1011,12 @@ void VM::run() {
                 }
 
                 const char* member_error = nullptr;
-                Value result = field->function(receiver, member_error);
+                Value result = field->function(*this, receiver, member_error);
                 if (member_error != nullptr) {
                     error = "ip=" + std::to_string(ip) + ": " + member_error;
-                    result.release();
                     return;
                 }
                 stack.set_local(destination, result);
-                result.release();
                 ++ip;
                 break;
             }
@@ -1116,10 +1071,9 @@ void VM::run() {
                     const Value* field = instance->find_field(site.name);
                     ClosureObject* method = instance->find_method(site.name);
                     if (field != nullptr) {
-                        Value callee = field->retain_copy();
+                        Value callee = *field;
                         if (!callee.is_function()) {
                             error = "ip=" + std::to_string(ip) + ": member '" + site.name + "' is not callable";
-                            callee.release();
                             return;
                         }
                         bool called = false;
@@ -1133,7 +1087,6 @@ void VM::run() {
                             // 不对应方法槽的函数字段仍是普通 callback，不注入 this。
                             called = begin_value_call(base + 1, base, callee, static_cast<int>(site.argument_count));
                         }
-                        callee.release();
                         if (!called)
                             return;
                         break;
@@ -1159,14 +1112,12 @@ void VM::run() {
                         return;
                     }
 
-                    Value callee = field->retain_copy();
+                    Value callee = *field;
                     if (!callee.is_function()) {
                         error = "ip=" + std::to_string(ip) + ": member '" + site.name + "' is not callable";
-                        callee.release();
                         return;
                     }
                     const bool called = begin_value_call(base + 1, base, callee, static_cast<int>(site.argument_count));
-                    callee.release();
                     if (!called)
                         return;
                     break;
@@ -1178,20 +1129,17 @@ void VM::run() {
                 const FieldDefinition* field = find_field(definition, site.name);
                 if (field != nullptr) {
                     const char* member_error = nullptr;
-                    Value callee = field->function(receiver, member_error);
+                    Value callee = field->function(*this, receiver, member_error);
                     if (member_error != nullptr) {
                         error = "ip=" + std::to_string(ip) + ": " + member_error;
-                        callee.release();
                         return;
                     }
                     if (!callee.is_function()) {
                         error = "ip=" + std::to_string(ip) + ": member '" + site.name + "' is not callable";
-                        callee.release();
                         return;
                     }
 
                     const bool called = begin_value_call(base + 1, base, callee, static_cast<int>(site.argument_count));
-                    callee.release();
                     if (!called) {
                         return;
                     }
@@ -1207,14 +1155,12 @@ void VM::run() {
 
                 const Value* arguments = site.argument_count == 0 ? nullptr : &stack.local(base + 1);
                 const char* member_error = nullptr;
-                Value result = method->function(receiver, arguments, site.argument_count, member_error);
+                Value result = method->function(*this, receiver, arguments, site.argument_count, member_error);
                 if (member_error != nullptr) {
                     error = "ip=" + std::to_string(ip) + ": " + member_error;
-                    result.release();
                     return;
                 }
                 stack.set_local(base, result);
-                result.release();
                 stack.truncate(stack.fp + base + 1);
                 ++ip;
                 break;
@@ -1282,7 +1228,6 @@ void VM::run() {
 
                 Value value = Value::from_function(closure);
                 stack.set_local(destination, value);
-                value.release();
                 ++ip;
                 break;
             }
@@ -1296,26 +1241,23 @@ void VM::run() {
                 }
 
                 const ClassPrototype& prototype = class_prototypes[prototype_index];
-                ClassObject* class_object = new ClassObject(prototype.name);
+                ClassObject* class_object = allocate<ClassObject>(prototype.name);
+                auto root = gc.root(class_object);
                 for (const ClassMethodPrototype& method : prototype.methods) {
                     if (method.function_prototype >= function_prototypes.size()) {
-                        class_object->release();
                         error = "ip=" + std::to_string(ip) + ": invalid method prototype";
                         return;
                     }
                     ClosureObject* closure =
                         instantiate_closure(function_prototypes[method.function_prototype], "method closure");
                     if (closure == nullptr) {
-                        class_object->release();
                         return;
                     }
                     class_object->add_method(method.name, closure);
-                    closure->release();
                 }
 
                 Value value = Value::from_class(class_object);
                 stack.set_local(destination, value);
-                value.release();
                 ++ip;
                 break;
             }
@@ -1333,9 +1275,8 @@ void VM::run() {
                             " cannot be used with new";
                     return;
                 }
-                Value value = Value::from_instance(new ObjectInstance(class_value.as_class()));
+                Value value = Value::from_instance(allocate<ObjectInstance>(class_value.as_class()));
                 stack.set_local(destination, value);
-                value.release();
                 ++ip;
                 break;
             }
@@ -1439,19 +1380,16 @@ void VM::run() {
                 std::vector<Value> results;
                 results.reserve(static_cast<std::size_t>(nret));
                 for (int i = 0; i < nret; ++i) {
-                    results.push_back(stack.local(i).retain_copy());
+                    results.push_back(stack.local(i));
                 }
 
                 // 必须在覆盖返回槽和截断栈之前关闭当前帧的 open upvalue。
                 close_upvalues(static_cast<std::size_t>(stack.fp));
                 for (int i = 0; i < nret; ++i) {
                     stack.set_at(fi.return_slot + i, results[static_cast<std::size_t>(i)]);
-                    results[static_cast<std::size_t>(i)].release();
                 }
                 stack.truncate(fi.return_slot + nret);
                 call_stack.pop_back();
-                if (current_closure != nullptr)
-                    current_closure->release();
                 stack.fp = fi.old_fp;
                 current_closure = fi.old_closure;
                 ip = fi.ret_ip;
@@ -1473,20 +1411,17 @@ void VM::run() {
                 std::vector<Value> results;
                 results.reserve(static_cast<std::size_t>(count));
                 for (int i = 0; i < count; ++i) {
-                    results.push_back(stack.local(source + i).retain_copy());
+                    results.push_back(stack.local(source + i));
                 }
                 const int frame_base = stack.fp;
                 FrameInfo fi = call_stack.back();
                 close_upvalues(static_cast<std::size_t>(frame_base));
                 for (int i = 0; i < count; ++i) {
                     stack.set_at(fi.return_slot + i, results[static_cast<std::size_t>(i)]);
-                    results[static_cast<std::size_t>(i)].release();
                 }
                 stack.truncate(fi.return_slot + count);
 
                 call_stack.pop_back();
-                if (current_closure != nullptr)
-                    current_closure->release();
                 stack.fp = fi.old_fp;
                 current_closure = fi.old_closure;
                 ip = fi.ret_ip;

@@ -22,7 +22,7 @@ public:
 
 class Compiler {
 public:
-    explicit Compiler(VM& vm) : vm_(vm) {}
+    explicit Compiler(VM& vm) : vm(vm) {}
 
     // 每次编译产生一个独立的零参数 chunk closure，并将其压到 VM 栈顶。
     // 返回值是 closure 的绝对栈位置；Compiler 可以继续编译后续 chunk。
@@ -75,21 +75,21 @@ private:
     void rollback(const CompileCheckpoint& saved) noexcept;
 
     template <typename EmitBody> int compile_chunk(EmitBody emit_body) {
-        if (context_ != nullptr) {
+        if (active_context != nullptr) {
             throw CompileError("compiler is already compiling a chunk");
         }
 
         const CompileCheckpoint saved = checkpoint();
-        const std::uint64_t entry = static_cast<std::uint64_t>(vm_.code.size());
+        const std::uint64_t entry = static_cast<std::uint64_t>(vm.code.size());
         FunctionContext root(nullptr, true);
-        context_ = &root;
+        active_context = &root;
         try {
             emit_body();
             emit_null_return();
-            context_ = nullptr;
-            return vm_.push_closure(entry, 0);
+            active_context = nullptr;
+            return vm.push_closure(entry, 0);
         } catch (...) {
-            context_ = nullptr;
+            active_context = nullptr;
             rollback(saved);
             throw;
         }
@@ -167,8 +167,8 @@ private:
 
     void compile_class_definition(const ClassDefinitionStatement& statement);
 
-    VM& vm_;
-    FunctionContext* context_{nullptr};
+    VM& vm;
+    FunctionContext* active_context{nullptr};
 };
 
 } // namespace alang

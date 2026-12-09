@@ -252,7 +252,7 @@ struct FunctionExpr final : Expr {
 // 表达式使用 Lua 风格的优先级爬升算法；语句等更高层语法仍可使用递归下降。
 class Parser {
 public:
-    explicit Parser(std::string_view source) : tokens_(source) {}
+    explicit Parser(std::string_view source) : tokens(source) {}
 
     std::unique_ptr<Expr> parse_exp();
 
@@ -265,12 +265,12 @@ private:
 
     void expect_end(std::string_view construct) const;
 
-    bool is_type(TokenType type) const noexcept { return !tokens_.done() && tokens_.get().type == type; }
+    bool is_type(TokenType type) const noexcept { return !tokens.done() && tokens.get().type == type; }
 
-    bool is_key(std::string_view key) const noexcept { return is_type(TokenType::Key) && tokens_.get().text == key; }
+    bool is_key(std::string_view key) const noexcept { return is_type(TokenType::Key) && tokens.get().text == key; }
 
     bool is_op(std::string_view op) const noexcept {
-        return !tokens_.done() && tokens_.get().type == TokenType::Op && tokens_.get().text == op;
+        return !tokens.done() && tokens.get().type == TokenType::Op && tokens.get().text == op;
     }
 
     bool take_op(std::string_view op);
@@ -286,11 +286,11 @@ private:
     bool is_unary_op() const noexcept;
 
     [[noreturn]] void expected(std::string_view description) const {
-        if (tokens_.done()) {
-            throw ParseError(tokens_.line(), tokens_.column(),
+        if (tokens.done()) {
+            throw ParseError(tokens.line(), tokens.column(),
                 "expected " + std::string(description) + ", reached end of input");
         }
-        const Token& token = tokens_.get();
+        const Token& token = tokens.get();
         throw ParseError(token.line, token.column,
             "expected " + std::string(description) + ", got '" + token.text + "'");
     }
@@ -345,7 +345,7 @@ private:
 
     static std::string parse_string(const Token& token);
 
-    TokenStream tokens_;
+    TokenStream tokens;
 };
 
 } // namespace alang

@@ -6,10 +6,10 @@ const Token& TokenStream::get() const {
     if (done()) {
         throw std::out_of_range("token generator is exhausted");
     }
-    return current_;
+    return current;
 }
 
-void TokenStream::next() { has_current_ = read_next(current_); }
+void TokenStream::next() { has_current = read_next(current); }
 
 Token TokenStream::consume() {
     Token token = get();
@@ -22,12 +22,12 @@ char TokenStream::read_char() noexcept {
         return '\0';
     }
 
-    const char ch = source_[offset_++];
+    const char ch = source[offset++];
     if (ch == '\n') {
-        ++line_;
-        column_ = 1;
+        ++line_number;
+        column_number = 1;
     } else {
-        ++column_;
+        ++column_number;
     }
     return ch;
 }
@@ -97,9 +97,9 @@ bool TokenStream::read_next(Token& output) {
         return false;
     }
 
-    const std::size_t start_offset = offset_;
-    const std::size_t start_line = line_;
-    const std::size_t start_column = column_;
+    const std::size_t start_offset = offset;
+    const std::size_t start_line = line_number;
+    const std::size_t start_column = column_number;
 
     if (is_newline(peek_char())) {
         if (peek_char() == '\r') {
@@ -107,8 +107,8 @@ bool TokenStream::read_next(Token& output) {
             if (peek_char() == '\n') {
                 read_char();
             } else {
-                ++line_;
-                column_ = 1;
+                ++line_number;
+                column_number = 1;
             }
         } else {
             read_char();
@@ -209,7 +209,7 @@ bool TokenStream::read_next(Token& output) {
                     read_char();
                     state = ScanState::StringBody;
                 } else {
-                    throw ParseError(line_, column_, "unsupported string escape");
+                    throw ParseError(line_number, column_number, "unsupported string escape");
                 }
                 break;
 
@@ -218,7 +218,7 @@ bool TokenStream::read_next(Token& output) {
         }
     }
 
-    std::string text = source_.substr(start_offset, offset_ - start_offset);
+    std::string text = source.substr(start_offset, offset - start_offset);
     if (type == TokenType::Id) {
         if (is_keyword_operator(text)) {
             type = TokenType::Op;
@@ -231,15 +231,15 @@ bool TokenStream::read_next(Token& output) {
 }
 
 void TokenStream::read_operator() {
-    const std::size_t start_line = line_;
-    const std::size_t start_column = column_;
+    const std::size_t start_line = line_number;
+    const std::size_t start_column = column_number;
 
     if (!is_operator_char(peek_char())) {
         throw ParseError(start_line, start_column, "unexpected character '" + std::string(1, peek_char()) + "'");
     }
 
     std::string_view matched;
-    const std::string_view remaining(source_.data() + offset_, source_.size() - offset_);
+    const std::string_view remaining(source.data() + offset, source.size() - offset);
     for (const std::string_view op : OPERATORS) {
         if (op.size() > matched.size() && remaining.size() >= op.size() && remaining.substr(0, op.size()) == op) {
             matched = op;

@@ -1,11 +1,14 @@
 #pragma once
 
+#include "gc.h"
 #include "stack.h"
 #include "value.h"
 
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -192,7 +195,7 @@ struct FrameInfo {
     int ret_ip;                 // 返回地址（调用指令的下一条）
     int old_fp;                 // 调用者的帧指针
     int return_slot;            // 返回值在整个值栈中的绝对下标
-    ClosureObject* old_closure; // 暂存调用者对当前闭包的 owning 引用
+    ClosureObject* old_closure; // 调用者闭包；call_stack 是 GC 根之一
 };
 
 struct UpvalueDescriptor {
@@ -234,6 +237,8 @@ struct MemberSite {
 struct VM {
     using MemberResolver = const MemberDefinition& (*)(ValueType);
 
+    // Declared before every root container so it is destroyed last.
+    GarbageCollector gc;
     std::vector<Instruction> code;
     std::vector<Value> constants;
     std::vector<FunctionPrototype> function_prototypes;
@@ -246,7 +251,7 @@ struct VM {
     std::string error;
     int ip = 0;
     Stack stack;
-    ClosureObject* current_closure = nullptr; // VM 持有当前调用闭包的一个引用
+    ClosureObject* current_closure = nullptr; // 当前调用闭包；是 GC 根之一
     MemberResolver resolve_members = member_definition;
 
     VM();
@@ -254,6 +259,21 @@ struct VM {
     VM& operator=(const VM&) = delete;
 
     ~VM();
+
+    template <typename T, typename... Args>
+    typename std::enable_if<std::is_base_of<Object, T>::value, T*>::type allocate(Args&&... args) {
+        return gc.allocate<T>(std::forward<Args>(args)...);
+    }
+
+    Value make_string(std::string_view string);
+
+    Value make_function(std::uint64_t entry, std::size_t arity = 0) {
+        return Value::from_function(allocate<ClosureObject>(entry, arity));
+    }
+
+    Value make_c_function(CFunction function, std::size_t arity = 0) {
+        return Value::from_function(allocate<ClosureObject>(function, arity));
+    }
 
     const Value* find_global(const std::string& name) const { return find_value_field(globals, name); }
 

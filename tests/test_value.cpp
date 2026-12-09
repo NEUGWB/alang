@@ -1,4 +1,4 @@
-#include "value.h"
+#include "vm.h"
 #include <cstdio>
 
 using namespace alang;
@@ -44,17 +44,18 @@ static void print_value(const Value& v) {
 }
 
 int main() {
-    // ---- 基本值；Function 内部持有引用计数闭包对象 ----
+    VM vm;
+    // ---- 基本值；Function 指向 GC 管理的闭包对象 ----
     Value v_null = Value::null();
     Value v_bool = Value(true);
     Value v_int = Value((int64_t)42);
     Value v_flo = Value(3.14159);
-    Value v_fun = Value::from_function(123);
-    Value v_cfun = Value::from_c_function(noop_c_function, 1);
-    Value v_empty = Value::from_string("");
-    Value v_short = Value::from_string("12345678901234");
-    Value v_long = Value::from_string("123456789012345");
-    Value v_embedded_null = Value::from_string(std::string_view("a\0b", 3));
+    Value v_fun = vm.make_function(123);
+    Value v_cfun = vm.make_c_function(noop_c_function, 1);
+    Value v_empty = vm.make_string("");
+    Value v_short = vm.make_string("12345678901234");
+    Value v_long = vm.make_string("123456789012345");
+    Value v_embedded_null = vm.make_string(std::string_view("a\0b", 3));
 
     print_value(v_null);
     print_value(v_bool);
@@ -82,67 +83,54 @@ int main() {
     assert(v_embedded_null.type == ValueType::String);
     assert(v_embedded_null.as_string_view() == std::string_view("a\0b", 3));
 
-    // ---- 堆对象类型（需要引用计数） ----
-    StringObject* s = new StringObject("hello alang");
+    // ---- GC 堆对象类型 ----
+    StringObject* s = vm.allocate<StringObject>("hello alang");
     Value v_str = Value::from_string(s);
     print_value(v_str);
 
-    BytesObject* b = new BytesObject();
+    BytesObject* b = vm.allocate<BytesObject>();
     b->data = {0x01, 0x02, 0x03, 0x04};
     Value v_bytes = Value::from_bytes(b);
     print_value(v_bytes);
 
-    ClassObject* c = new ClassObject("Player");
+    ClassObject* c = vm.allocate<ClassObject>("Player");
     Value v_class = Value::from_class(c);
     print_value(v_class);
 
-    Value static_name = Value::from_string("player-class-long");
-    StringObject* static_name_object = static_name.as_string();
+    Value static_name = vm.make_string("player-class-long");
     c->set_field("name", static_name);
-    assert(static_name_object->refcount == 2);
-    static_name.release();
-    assert(static_name_object->refcount == 1);
     assert(c->find_field("name") != nullptr);
     assert(c->find_field("name")->as_string_view() == "player-class-long");
 
-    Value static_function = Value::from_function(456, 2);
-    ClosureObject* static_closure = static_function.as_closure();
+    Value static_function = vm.make_function(456, 2);
     c->set_field("combine", static_function);
-    assert(static_closure->refcount == 2);
-    static_function.release();
-    assert(static_closure->refcount == 1);
     assert(c->find_field("combine") != nullptr);
     assert(c->find_field("combine")->is_function());
 
-    c->set_field("name", Value::from_string("Player"));
+    c->set_field("name", vm.make_string("Player"));
     assert(c->find_field("name")->as_string_view() == "Player");
 
-    Value v_instance = Value::from_instance(new ObjectInstance(c));
+    Value v_instance = Value::from_instance(vm.allocate<ObjectInstance>(c));
     v_instance.as_instance()->set_field("score", Value((int64_t)0));
     print_value(v_instance);
     assert(v_instance.as_instance()->find_field("score") != nullptr);
 
-    // ---- 引用计数验证 ----
-    printf("\n--- refcount test ---\n");
-    printf("string refcount before copy = %d\n", s->refcount);
-    Value v_str2 = v_str.retain_copy();
-    printf("string refcount after copy  = %d\n", s->refcount);
-    v_str2.release();
-    printf("string refcount after release = %d\n", s->refcount);
+    VM gc_vm;
+    const std::size_t permanent_roots = gc_vm.gc.object_count();
+    ClassObject* cycle_class = gc_vm.allocate<ClassObject>("Cycle");
+    {
+        auto class_root = gc_vm.gc.root(cycle_class);
+        gc_vm.gc.set_next_collection(0);
+        ObjectInstance* cycle_instance = gc_vm.allocate<ObjectInstance>(cycle_class);
+        cycle_class->set_field("instance", Value::from_instance(cycle_instance));
+        assert(gc_vm.gc.object_count() == permanent_roots + 2);
+        gc_vm.gc.collect();
+        assert(gc_vm.gc.object_count() == permanent_roots + 2);
+    }
+    gc_vm.gc.collect();
+    assert(gc_vm.gc.object_count() == permanent_roots);
 
-    // ---- 释放所有堆对象 ----
-    v_str.release();
-    v_bytes.release();
-    v_class.release();
-    v_instance.release();
-    v_fun.release();
-    v_cfun.release();
-    v_empty.release();
-    v_short.release();
-    v_long.release();
-    v_embedded_null.release();
-
-    printf("\nall values released OK\n");
+    printf("\ntrace GC cycle collection OK\n");
     printf("sizeof(Value) = %zu bytes\n", sizeof(Value));
     return 0;
 }

@@ -31,11 +31,7 @@ struct Stack {
     Stack(const Stack&) = delete;
     Stack& operator=(const Stack&) = delete;
 
-    ~Stack() {
-        for (Value& value : slots) {
-            value.release();
-        }
-    }
+    ~Stack() = default;
 
     // 确保下标 idx 可达，不足部分补 null
     void ensure(int idx) {
@@ -51,14 +47,11 @@ struct Stack {
         return slots[idx];
     }
 
-    // 安全赋值：先释放旧值，再保留新值（自动处理堆对象引用计数）
-    // 对自赋值（local[n] = local[n]）也安全：先 retain 新值再 release 旧值
+    // 安全赋值：扩容前先复制输入，避免输入引用因 vector 扩容而失效。
     void set_local(int n, const Value& v) {
-        Value copy = v.retain_copy(); // 新值引用计数 +1
         // 扩容可能导致 v 所引用的 slots 元素失效，因此必须先复制。
-        Value& slot = local(n);
-        slot.release(); // 旧值引用计数 -1（可能销毁）
-        slot = copy;    // 位拷贝
+        Value copy = v;
+        local(n) = copy;
     }
 
     // 原始下标访问（用于读写帧头里的返回地址/旧帧指针）
@@ -68,32 +61,16 @@ struct Stack {
     }
 
     void set_at(int idx, const Value& v) {
-        Value copy = v.retain_copy();
-        Value& slot = at(idx);
-        slot.release();
-        slot = copy;
+        Value copy = v;
+        at(idx) = copy;
     }
 
-    void push(const Value& v) {
-        Value copy = v.retain_copy();
-        try {
-            slots.push_back(copy);
-        } catch (...) {
-            copy.release();
-            throw;
-        }
-    }
+    void push(const Value& v) { slots.push_back(v); }
 
     int size() const { return (int)slots.size(); }
 
     // 截断到指定大小（RET 时弹出整个被调帧）
-    void truncate(int sz) {
-        // 释放被丢弃槽位持有的堆对象引用
-        for (int i = sz; i < (int)slots.size(); ++i) {
-            slots[i].release();
-        }
-        slots.resize(sz);
-    }
+    void truncate(int sz) { slots.resize(sz); }
 };
 
 } // namespace alang

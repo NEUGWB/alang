@@ -13,6 +13,7 @@
 namespace alang {
 
 struct VM;
+class GarbageCollector;
 struct ClosureObject;
 struct UpvalueObject;
 struct ClassObject;
@@ -38,12 +39,13 @@ enum class ValueType : uint8_t {
 };
 
 // ============================================================================
-// 堆对象基类：带引用计数
+// 堆对象基类：由每个 VM 自己的追踪式 GC 管理
 // Function / CFunction / String / Bytes / Class 都继承自它，Value 里只存指针。
 // ============================================================================
 struct Object {
-    // 单线程运行，引用计数用普通整型即可，无需原子操作
-    int32_t refcount{1};
+    // GC 内部使用的对象大小和标记位。
+    std::size_t gc_size{0};
+    bool gc_marked{false};
 
     Object() = default;
     virtual ~Object() = default;
@@ -51,16 +53,7 @@ struct Object {
     Object(const Object&) = delete;
     Object& operator=(const Object&) = delete;
 
-    void retain() noexcept { ++refcount; }
-
-    // 返回 true 表示对象已被销毁
-    bool release() noexcept {
-        if (--refcount == 0) {
-            delete this;
-            return true;
-        }
-        return false;
-    }
+    virtual void trace(GarbageCollector&) {}
 };
 
 // 字符串对象
@@ -127,10 +120,8 @@ public:
     static Value null() noexcept { return Value{}; }
 
     static Value from_function(ClosureObject* closure) noexcept;
-    static Value from_function(std::uint64_t entry, std::size_t arity = 0);
-    static Value from_c_function(CFunction function, std::size_t arity = 0);
 
-    // 从堆对象构造（不增加引用计数，直接接管指针）
+    // 从 GC 堆对象构造；这里只包装指针，不触发分配或收集。
     static Value from_object(Object* obj, ValueType t) noexcept {
         Value v;
         v.type = t;
@@ -139,8 +130,6 @@ public:
     }
 
     static Value from_string(StringObject* s) noexcept;
-
-    static Value from_string(std::string_view string);
 
     static Value from_bytes(BytesObject* b) noexcept { return from_object(b, ValueType::Bytes); }
 
@@ -161,7 +150,7 @@ public:
     bool is_class() const noexcept { return type == ValueType::Class; }
     bool is_instance() const noexcept { return type == ValueType::Object; }
 
-    // 是否是堆对象类型（需要引用计数管理）
+    // 是否是 GC 堆对象类型
     bool is_object() const noexcept {
         return type == ValueType::Function || type == ValueType::CFunction || type == ValueType::String ||
                type == ValueType::Bytes || type == ValueType::Class || type == ValueType::Object;
@@ -206,24 +195,6 @@ public:
         assert(is_object());
         return read_payload<Object*>();
     }
-
-    // ---- 引用计数 ----
-    // 复制一个 Value（堆对象增加引用计数）
-    Value retain_copy() const noexcept {
-        if (is_object()) {
-            as_object()->retain();
-        }
-        return *this;
-    }
-
-    // 释放持有的堆对象引用
-    void release() noexcept {
-        if (is_object()) {
-            as_object()->release();
-            type = ValueType::Null;
-            std::memset(payload, 0, sizeof(payload));
-        }
-    }
 };
 
 static_assert(sizeof(Value) == 16, "Value must remain 16 bytes");
@@ -244,8 +215,6 @@ inline const Value* find_value_field(const ValueFields& fields, const std::strin
 
 void set_value_field(ValueFields& fields, const std::string& name, const Value& value);
 
-void release_value_fields(ValueFields& fields) noexcept;
-
 // Class 是可赋值的运行时值，保存共享的方法表和动态静态字段。
 struct ClassObject final : Object {
     std::string class_name;
@@ -255,7 +224,7 @@ struct ClassObject final : Object {
 
     explicit ClassObject(std::string name, bool can_use_new = true)
         : class_name(std::move(name)), newable(can_use_new) {}
-    ~ClassObject() override;
+    void trace(GarbageCollector& collector) override;
 
     void add_method(std::string name, ClosureObject* closure);
     ClosureObject* find_method(const std::string& name) const;
@@ -269,12 +238,9 @@ struct ObjectInstance : Object {
     ClassObject* class_value;
     ValueFields fields;
 
-    explicit ObjectInstance(ClassObject* source) : class_value(source) {
-        assert(class_value != nullptr);
-        class_value->retain();
-    }
+    explicit ObjectInstance(ClassObject* source) : class_value(source) { assert(class_value != nullptr); }
 
-    ~ObjectInstance() override;
+    void trace(GarbageCollector& collector) override;
 
     Value* find_field(const std::string& name) { return find_value_field(fields, name); }
 
@@ -309,8 +275,8 @@ inline ObjectInstance* Value::as_instance() const noexcept {
 // 每种 ValueType 都可以提供一份 MemberDefinition，包括 Int/Bool 等非对象类型。
 // 字段和方法分别存放：字段可返回任意 Value（包括 Function），方法额外接收 receiver。
 // ============================================================================
-using FieldFunction = Value (*)(const Value& receiver, const char*& out_error);
-using MethodFunction = Value (*)(const Value& receiver, const Value* arguments, std::size_t argument_count,
+using FieldFunction = Value (*)(VM& vm, const Value& receiver, const char*& out_error);
+using MethodFunction = Value (*)(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
     const char*& out_error);
 
 struct FieldDefinition {
@@ -330,9 +296,9 @@ struct MemberDefinition {
     std::size_t method_count;
 };
 
-Value string_size_member(const Value& receiver, const char*& out_error);
+Value string_size_member(VM& vm, const Value& receiver, const char*& out_error);
 
-Value string_sub_member(const Value& receiver, const Value* arguments, std::size_t argument_count,
+Value string_sub_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
     const char*& out_error);
 
 inline constexpr FieldDefinition STRING_FIELDS[] = {
@@ -378,6 +344,8 @@ struct UpvalueObject final : Object {
 
     ~UpvalueObject() override;
 
+    void trace(GarbageCollector& collector) override;
+
     bool is_open() const noexcept { return state == State::Open; }
 
     void close(const Value& value);
@@ -409,7 +377,7 @@ struct ClosureObject final : Object {
     bool is_bytecode() const noexcept { return kind == Kind::Bytecode; }
     bool is_c_function() const noexcept { return kind == Kind::CFunction; }
 
-    ~ClosureObject() override;
+    void trace(GarbageCollector& collector) override;
 
     void add_upvalue(UpvalueObject* upvalue);
 };

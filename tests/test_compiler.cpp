@@ -137,25 +137,23 @@ static void test_number_cannot_convert_to_bool() {
 }
 
 static void test_object_boolean_conversion() {
+    VM vm;
     const char* error = nullptr;
 
-    Value empty_bytes = Value::from_bytes(new BytesObject());
+    Value empty_bytes = Value::from_bytes(vm.allocate<BytesObject>());
     Value empty_result = bool_eval(empty_bytes, error);
     assert(error == nullptr);
     assert(empty_result.is_bool() && !empty_result.as_bool());
-    empty_bytes.release();
 
-    Value bytes = Value::from_bytes(new BytesObject({1, 2, 3}));
+    Value bytes = Value::from_bytes(vm.allocate<BytesObject>(std::vector<std::uint8_t>{1, 2, 3}));
     Value bytes_result = bool_eval(bytes, error);
     assert(error == nullptr);
     assert(bytes_result.is_bool() && bytes_result.as_bool());
-    bytes.release();
 
-    Value object = Value::from_class(new ClassObject("Example"));
+    Value object = Value::from_class(vm.allocate<ClassObject>("Example"));
     Value object_result = bool_eval(object, error);
     assert(error == nullptr);
     assert(object_result.is_bool() && object_result.as_bool());
-    object.release();
 }
 
 static void test_if_statement() {
@@ -1032,9 +1030,8 @@ print(print)
                               }));
 
     vm.stack.push(*print);
-    Value bytes = Value::from_bytes(new BytesObject({1, 2, 3}));
+    Value bytes = Value::from_bytes(vm.allocate<BytesObject>(std::vector<std::uint8_t>{1, 2, 3}));
     vm.stack.push(bytes);
-    bytes.release();
     assert(vm.call(0, 1));
     assert(vm.stack.size() == 0);
     assert(output.lines().back() == "[3 bytes]");
@@ -1100,12 +1097,31 @@ print(values.size())
                               }));
 }
 
+static void test_class_temporary_root_during_method_allocation() {
+    VM vm;
+    StdoutCapture output;
+    auto program = Parser(R"(
+class Counter {
+    fun value() { return 42 }
+}
+var counter = new Counter
+print(counter.value())
+)")
+                       .parse_program();
+
+    Compiler compiler(vm);
+    const int chunk_slot = compiler.compile(program);
+    vm.gc.set_next_collection(vm.gc.allocated_bytes() + sizeof(ClassObject));
+    assert(vm.call(chunk_slot));
+    assert(vm.error.empty());
+    assert((output.lines() == std::vector<std::string>{"42"}));
+}
+
 static void test_c_function_method_override() {
     VM vm;
     StdoutCapture output;
-    Value native = Value::from_c_function(native_method_echo, 2);
+    Value native = vm.make_c_function(native_method_echo, 2);
     vm.define_global("nativeEcho", native);
-    native.release();
 
     auto program = Parser(R"(
 class Printer {
@@ -1209,6 +1225,7 @@ int main() {
     test_vm_globals();
     test_builtin_print();
     test_builtin_array();
+    test_class_temporary_root_during_method_allocation();
     test_c_function_method_override();
     assert_bool_runtime_error("if ( 1 ) { print(true) }");
     assert_bool_runtime_error("while ( 1 ) { break }");

@@ -11,18 +11,18 @@ namespace alang::test {
 // process-global, so output-producing tests that use it must run serially.
 class StdoutCapture {
 public:
-    StdoutCapture() : previous_buffer_(std::cout.rdbuf(buffer_.rdbuf())) {}
+    StdoutCapture() : previous_buffer(std::cout.rdbuf(buffer.rdbuf())) {}
 
     StdoutCapture(const StdoutCapture&) = delete;
     StdoutCapture& operator=(const StdoutCapture&) = delete;
 
-    ~StdoutCapture() { std::cout.rdbuf(previous_buffer_); }
+    ~StdoutCapture() { std::cout.rdbuf(previous_buffer); }
 
-    std::string str() const { return buffer_.str(); }
+    std::string str() const { return buffer.str(); }
 
     std::vector<std::string> lines() const {
         std::vector<std::string> result;
-        std::istringstream input(buffer_.str());
+        std::istringstream input(buffer.str());
         std::string line;
         while (std::getline(input, line)) {
             result.push_back(line);
@@ -31,8 +31,8 @@ public:
     }
 
 private:
-    std::ostringstream buffer_;
-    std::streambuf* previous_buffer_;
+    std::ostringstream buffer;
+    std::streambuf* previous_buffer;
 };
 
 } // namespace alang::test

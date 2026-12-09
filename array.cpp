@@ -6,38 +6,22 @@
 
 namespace alang {
 
-ArrayObject::~ArrayObject() { clear(); }
-
-void ArrayObject::push(const Value& value) {
-    Value copy = value.retain_copy();
-    try {
-        elements.push_back(copy);
-    } catch (...) {
-        copy.release();
-        throw;
-    }
-}
+void ArrayObject::push(const Value& value) { elements.push_back(value); }
 
 void ArrayObject::set(std::size_t index, const Value& value) {
     assert(index < elements.size());
-    Value copy = value.retain_copy();
-    elements[index].release();
-    elements[index] = copy;
+    elements[index] = value;
 }
 
-void ArrayObject::resize(std::size_t size) {
-    if (size < elements.size()) {
-        for (std::size_t i = size; i < elements.size(); ++i) {
-            elements[i].release();
-        }
+void ArrayObject::resize(std::size_t size) { elements.resize(size, Value::null()); }
+
+void ArrayObject::clear() noexcept { elements.clear(); }
+
+void ArrayObject::trace(GarbageCollector& collector) {
+    ObjectInstance::trace(collector);
+    for (const Value& element : elements) {
+        collector.mark(element);
     }
-    elements.resize(size, Value::null());
-}
-
-void ArrayObject::clear() noexcept {
-    for (Value& element : elements)
-        element.release();
-    elements.clear();
 }
 
 namespace {
@@ -46,20 +30,14 @@ void array_runtime_error(VM& vm, const std::string& message) {
     vm.error = "ip=" + std::to_string(vm.ip) + ": " + message;
 }
 
-void add_native_class_member(ClassObject& class_value, const char* name, CFunction function, std::size_t arity,
+void add_native_class_member(VM& vm, ClassObject& class_value, const char* name, CFunction function, std::size_t arity,
     bool is_method) {
-    Value callable = Value::from_c_function(function, arity);
-    try {
-        if (is_method) {
-            class_value.add_method(name, callable.as_closure());
-        } else {
-            class_value.set_field(name, callable);
-        }
-    } catch (...) {
-        callable.release();
-        throw;
+    Value callable = vm.make_c_function(function, arity);
+    if (is_method) {
+        class_value.add_method(name, callable.as_closure());
+    } else {
+        class_value.set_field(name, callable);
     }
-    callable.release();
 }
 
 ArrayObject* array_receiver(VM& vm, const char* method_name) {
@@ -110,9 +88,8 @@ int builtin_array_create(VM& vm) {
         array_runtime_error(vm, "array class is not registered");
         return 0;
     }
-    Value result = Value::from_instance(new ArrayObject(array_class->as_class()));
+    Value result = Value::from_instance(vm.allocate<ArrayObject>(array_class->as_class()));
     vm.stack.set_local(0, result);
-    result.release();
     return 1;
 }
 
@@ -182,21 +159,16 @@ int builtin_array_clear(VM& vm) {
 } // namespace
 
 void register_array(VM& vm) {
-    Value array_class = Value::from_class(new ClassObject(ARRAY_GLOBAL_NAME, false));
-    try {
-        ClassObject& class_value = *array_class.as_class();
-        add_native_class_member(class_value, "create", builtin_array_create, 0, false);
-        add_native_class_member(class_value, "push", builtin_array_push, 2, true);
-        add_native_class_member(class_value, "set", builtin_array_set, 3, true);
-        add_native_class_member(class_value, "get", builtin_array_get, 2, true);
-        add_native_class_member(class_value, "size", builtin_array_size, 1, true);
-        add_native_class_member(class_value, "resize", builtin_array_resize, 2, true);
-        add_native_class_member(class_value, "clear", builtin_array_clear, 1, true);
-        vm.define_global(ARRAY_GLOBAL_NAME, array_class);
-    } catch (...) {
-        array_class.release();
-        throw;
-    }
-    array_class.release();
+    Value array_class = Value::from_class(vm.allocate<ClassObject>(ARRAY_GLOBAL_NAME, false));
+    auto root = vm.gc.root(array_class);
+    ClassObject& class_value = *array_class.as_class();
+    add_native_class_member(vm, class_value, "create", builtin_array_create, 0, false);
+    add_native_class_member(vm, class_value, "push", builtin_array_push, 2, true);
+    add_native_class_member(vm, class_value, "set", builtin_array_set, 3, true);
+    add_native_class_member(vm, class_value, "get", builtin_array_get, 2, true);
+    add_native_class_member(vm, class_value, "size", builtin_array_size, 1, true);
+    add_native_class_member(vm, class_value, "resize", builtin_array_resize, 2, true);
+    add_native_class_member(vm, class_value, "clear", builtin_array_clear, 1, true);
+    vm.define_global(ARRAY_GLOBAL_NAME, array_class);
 }
 } // namespace alang

@@ -1,14 +1,17 @@
 #include "value.h"
 
+#include "gc.h"
+#include "vm.h"
+
 #include <limits>
 
 namespace alang {
 
 Value Value::from_string(StringObject* s) noexcept { return from_object(s, ValueType::String); }
 
-Value Value::from_string(std::string_view string) {
+Value VM::make_string(std::string_view string) {
     // '\0' 是短字符串的长度终止符；包含内嵌零字节时仍使用堆字符串。
-    if (string.size() <= SHORT_STRING_CAPACITY && string.find('\0') == std::string_view::npos) {
+    if (string.size() <= Value::SHORT_STRING_CAPACITY && string.find('\0') == std::string_view::npos) {
         Value value;
         value.type = ValueType::ShortString;
         std::memset(value.payload, 0, sizeof(value.payload));
@@ -17,7 +20,7 @@ Value Value::from_string(std::string_view string) {
         }
         return value;
     }
-    return from_string(new StringObject(std::string(string)));
+    return Value::from_string(allocate<StringObject>(std::string(string)));
 }
 
 std::string_view Value::as_string_view() const noexcept {
@@ -28,59 +31,51 @@ std::string_view Value::as_string_view() const noexcept {
     return as_string()->data;
 }
 
-ObjectInstance::~ObjectInstance() {
-    release_value_fields(fields);
-    class_value->release();
+void ObjectInstance::trace(GarbageCollector& collector) {
+    collector.mark(class_value);
+    collector.mark(fields);
 }
 
 UpvalueObject::~UpvalueObject() {
     if (state == State::Closed) {
-        closed.release();
         closed.~Value();
+    }
+}
+
+void UpvalueObject::trace(GarbageCollector& collector) {
+    if (!is_open()) {
+        collector.mark(closed);
     }
 }
 
 void UpvalueObject::close(const Value& value) {
     assert(is_open());
-    Value copy = value.retain_copy();
-    new (&closed) Value(copy);
+    new (&closed) Value(value);
     state = State::Closed;
 }
 
 void UpvalueObject::set_closed(const Value& value) {
     assert(!is_open());
-    Value copy = value.retain_copy();
-    closed.release();
-    closed = copy;
+    closed = value;
 }
 
-ClosureObject::~ClosureObject() {
+void ClosureObject::trace(GarbageCollector& collector) {
     for (UpvalueObject* upvalue : upvalues) {
-        upvalue->release();
+        collector.mark(upvalue);
     }
 }
 
-void ClosureObject::add_upvalue(UpvalueObject* upvalue) {
-    upvalue->retain();
-    upvalues.push_back(upvalue);
-}
+void ClosureObject::add_upvalue(UpvalueObject* upvalue) { upvalues.push_back(upvalue); }
 
 void set_value_field(ValueFields& fields, const std::string& name, const Value& value) {
     if (Value* field = find_value_field(fields, name)) {
-        Value copy = value.retain_copy();
-        field->release();
-        *field = copy;
+        *field = value;
         return;
     }
-    fields.emplace(name, value.retain_copy());
+    fields.emplace(name, value);
 }
 
-void release_value_fields(ValueFields& fields) noexcept {
-    for (auto& field : fields)
-        field.second.release();
-}
-
-Value string_size_member(const Value& receiver, const char*& out_error) {
+Value string_size_member(VM&, const Value& receiver, const char*& out_error) {
     out_error = nullptr;
     const std::size_t size = receiver.as_string_view().size();
     if (size > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) {
@@ -90,7 +85,7 @@ Value string_size_member(const Value& receiver, const char*& out_error) {
     return Value(static_cast<std::int64_t>(size));
 }
 
-Value string_sub_member(const Value& receiver, const Value* arguments, std::size_t argument_count,
+Value string_sub_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
     const char*& out_error) {
     if (argument_count < 1 || argument_count > 2) {
         out_error = "string.sub expects 1 or 2 arguments";
@@ -118,11 +113,11 @@ Value string_sub_member(const Value& receiver, const Value* arguments, std::size
 
     out_error = nullptr;
     if (first > last || last < 0 || first >= length) {
-        return Value::from_string("");
+        return vm.make_string("");
     }
     const std::size_t offset = static_cast<std::size_t>(first);
     const std::size_t count = static_cast<std::size_t>(last - first + 1);
-    return Value::from_string(string.substr(offset, count));
+    return vm.make_string(string.substr(offset, count));
 }
 
 const MemberDefinition& member_definition(ValueType type) noexcept {
@@ -189,19 +184,17 @@ const char* type_name(ValueType t) noexcept {
     return "unknown";
 }
 
-ClassObject::~ClassObject() {
-    release_value_fields(fields);
+void ClassObject::trace(GarbageCollector& collector) {
+    collector.mark(fields);
     for (auto& method : methods) {
-        method.second->release();
+        collector.mark(method.second);
     }
 }
 
 void ClassObject::add_method(std::string name, ClosureObject* closure) {
     assert(closure != nullptr);
-    closure->retain();
     const auto result = methods.emplace(std::move(name), closure);
     if (!result.second) {
-        result.first->second->release();
         result.first->second = closure;
     }
 }
@@ -221,14 +214,6 @@ Value Value::from_function(ClosureObject* closure) noexcept {
     assert(closure != nullptr);
     const ValueType type = closure->is_c_function() ? ValueType::CFunction : ValueType::Function;
     return from_object(static_cast<Object*>(closure), type);
-}
-
-Value Value::from_function(std::uint64_t entry, std::size_t arity) {
-    return from_function(new ClosureObject(entry, arity));
-}
-
-Value Value::from_c_function(CFunction function, std::size_t arity) {
-    return from_function(new ClosureObject(function, arity));
 }
 
 ClosureObject* Value::as_closure() const noexcept {

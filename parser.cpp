@@ -10,7 +10,7 @@ std::unique_ptr<Expr> Parser::parse_exp() {
 
 std::unique_ptr<Statement> Parser::parse_statement() {
     consume_statement_separators();
-    if (tokens_.done()) {
+    if (tokens.done()) {
         expected("statement");
     }
     std::unique_ptr<Statement> statement = parse_statement_body();
@@ -22,9 +22,9 @@ std::unique_ptr<Statement> Parser::parse_statement() {
 StatementList Parser::parse_program() {
     StatementList statements;
     consume_statement_separators();
-    while (!tokens_.done()) {
+    while (!tokens.done()) {
         statements.push_back(parse_statement_body());
-        if (tokens_.done()) {
+        if (tokens.done()) {
             break;
         }
         if (consume_statement_separators() == 0) {
@@ -54,11 +54,11 @@ std::unique_ptr<Statement> Parser::parse_statement_body() {
         return parse_return_statement();
     }
     if (is_key("break")) {
-        tokens_.next();
+        tokens.next();
         return std::make_unique<BreakStatement>();
     }
     if (is_key("continue")) {
-        tokens_.next();
+        tokens.next();
         return std::make_unique<ContinueStatement>();
     }
     if (is_type(TokenType::Id)) {
@@ -68,8 +68,8 @@ std::unique_ptr<Statement> Parser::parse_statement_body() {
 }
 
 void Parser::expect_end(std::string_view construct) const {
-    if (!tokens_.done()) {
-        const Token& token = tokens_.get();
+    if (!tokens.done()) {
+        const Token& token = tokens.get();
         throw ParseError(token.line, token.column,
             "unexpected token '" + token.text + "' after " + std::string(construct));
     }
@@ -79,14 +79,14 @@ bool Parser::take_op(std::string_view op) {
     if (!is_op(op)) {
         return false;
     }
-    tokens_.next();
+    tokens.next();
     return true;
 }
 
 std::size_t Parser::consume_statement_separators() {
     std::size_t count = 0;
     while (is_newline() || is_op(";")) {
-        tokens_.next();
+        tokens.next();
         ++count;
     }
     return count;
@@ -94,20 +94,20 @@ std::size_t Parser::consume_statement_separators() {
 
 void Parser::consume_newlines() {
     while (is_newline()) {
-        tokens_.next();
+        tokens.next();
     }
 }
 
 bool Parser::take_branch_keyword(std::string_view keyword) {
     if (is_key(keyword)) {
-        tokens_.next();
+        tokens.next();
         return true;
     }
     if (!is_newline()) {
         return false;
     }
 
-    TokenStream lookahead = tokens_;
+    TokenStream lookahead = tokens;
     while (!lookahead.done() && lookahead.get().type == TokenType::Newline) {
         lookahead.next();
     }
@@ -116,16 +116,16 @@ bool Parser::take_branch_keyword(std::string_view keyword) {
     }
 
     consume_newlines();
-    tokens_.next();
+    tokens.next();
     return true;
 }
 
 bool Parser::is_unary_op() const noexcept {
-    if (tokens_.done() || tokens_.get().type != TokenType::Op) {
+    if (tokens.done() || tokens.get().type != TokenType::Op) {
         return false;
     }
     for (const std::string_view op : UNARY_OPERATORS) {
-        if (tokens_.get().text == op) {
+        if (tokens.get().text == op) {
             return true;
         }
     }
@@ -136,7 +136,7 @@ Token Parser::expect_type(TokenType type, std::string_view description) {
     if (!is_type(type)) {
         expected(description);
     }
-    return tokens_.consume();
+    return tokens.consume();
 }
 
 void Parser::expect_op(std::string_view op) {
@@ -146,14 +146,14 @@ void Parser::expect_op(std::string_view op) {
 }
 
 std::unique_ptr<Statement> Parser::parse_var_decl() {
-    tokens_.next(); // var
+    tokens.next(); // var
     std::string name = expect_type(TokenType::Id, "identifier").text;
     expect_op("=");
     return std::make_unique<VarDeclStatement>(std::move(name), parse_subexpr(0));
 }
 
 std::unique_ptr<Statement> Parser::parse_assignment_or_expression_statement() {
-    const Token start = tokens_.get();
+    const Token start = tokens.get();
     std::unique_ptr<Expr> target = parse_subexpr(0);
     if (is_op(",")) {
         if (target->type != ExprType::Identifier) {
@@ -215,7 +215,7 @@ StatementList Parser::parse_block() {
     StatementList statements;
     consume_statement_separators();
     while (!take_op("}")) {
-        if (tokens_.done()) {
+        if (tokens.done()) {
             expected("statement or '}'");
         }
         statements.push_back(parse_statement_body());
@@ -230,7 +230,7 @@ StatementList Parser::parse_block() {
 }
 
 std::unique_ptr<Statement> Parser::parse_if_statement() {
-    tokens_.next(); // if
+    tokens.next(); // if
 
     std::vector<IfBranch> branches;
     branches.push_back(parse_if_branch());
@@ -248,7 +248,7 @@ std::unique_ptr<Statement> Parser::parse_if_statement() {
 }
 
 std::unique_ptr<Statement> Parser::parse_while_statement() {
-    tokens_.next(); // while
+    tokens.next(); // while
     expect_op("(");
     std::unique_ptr<Expr> condition = parse_subexpr(0);
     expect_op(")");
@@ -272,7 +272,7 @@ std::vector<std::string> Parser::parse_parameter_list() {
 }
 
 std::unique_ptr<Statement> Parser::parse_function_definition() {
-    tokens_.next(); // fun
+    tokens.next(); // fun
     std::string name = expect_type(TokenType::Id, "function name").text;
     return std::make_unique<VarDeclStatement>(std::move(name), parse_function_after_keyword());
 }
@@ -284,12 +284,12 @@ std::unique_ptr<Expr> Parser::parse_function_after_keyword() {
 }
 
 std::unique_ptr<Expr> Parser::parse_function_expression() {
-    tokens_.next(); // fun
+    tokens.next(); // fun
     return parse_function_after_keyword();
 }
 
 ClassMethod Parser::parse_class_method() {
-    tokens_.next(); // fun
+    tokens.next(); // fun
     std::string name = expect_type(TokenType::Id, "method name").text;
     std::vector<std::string> parameters = parse_parameter_list();
     consume_newlines();
@@ -297,7 +297,7 @@ ClassMethod Parser::parse_class_method() {
 }
 
 std::unique_ptr<Statement> Parser::parse_class_definition() {
-    tokens_.next(); // class
+    tokens.next(); // class
     std::string name = expect_type(TokenType::Id, "class name").text;
     consume_newlines();
     expect_op("{");
@@ -305,7 +305,7 @@ std::unique_ptr<Statement> Parser::parse_class_definition() {
     std::vector<ClassMethod> methods;
     consume_statement_separators();
     while (!take_op("}")) {
-        if (tokens_.done()) {
+        if (tokens.done()) {
             expected("class member or '}'");
         }
         if (is_key("fun")) {
@@ -326,20 +326,20 @@ std::unique_ptr<Statement> Parser::parse_class_definition() {
 }
 
 std::unique_ptr<Statement> Parser::parse_return_statement() {
-    tokens_.next(); // return
-    if (tokens_.done() || is_newline() || is_op(";") || is_op("}")) {
+    tokens.next(); // return
+    if (tokens.done() || is_newline() || is_op(";") || is_op("}")) {
         return std::make_unique<ReturnStatement>(std::vector<std::unique_ptr<Expr>>{});
     }
     return std::make_unique<ReturnStatement>(parse_expression_list());
 }
 
 const BinaryPriority* Parser::current_binary_priority() const noexcept {
-    if (tokens_.done() || tokens_.get().type != TokenType::Op) {
+    if (tokens.done() || tokens.get().type != TokenType::Op) {
         return nullptr;
     }
 
     for (const BinaryPriority& priority : BINARY_PRIORITIES) {
-        if (tokens_.get().text == priority.op) {
+        if (tokens.get().text == priority.op) {
             return &priority;
         }
     }
@@ -351,7 +351,7 @@ std::unique_ptr<Expr> Parser::parse_subexpr(std::uint8_t limit) {
 
     // 对应 Lua 的 getunopr + subexpr(UNARY_PRIORITY)。
     if (is_unary_op()) {
-        std::string op = tokens_.consume().text;
+        std::string op = tokens.consume().text;
         left = std::make_unique<UnaryExpr>(std::move(op), parse_subexpr(UNARY_PRIORITY));
     } else {
         left = parse_priority_primary();
@@ -360,7 +360,7 @@ std::unique_ptr<Expr> Parser::parse_subexpr(std::uint8_t limit) {
     // 当前运算符的左绑定强度必须严格高于调用者给出的下限。
     const BinaryPriority* priority = current_binary_priority();
     while (priority != nullptr && priority->left > limit) {
-        std::string op = tokens_.consume().text;
+        std::string op = tokens.consume().text;
         std::unique_ptr<Expr> right = parse_subexpr(priority->right);
         left = std::make_unique<BinaryExpr>(std::move(op), std::move(left), std::move(right));
         priority = current_binary_priority();
@@ -372,7 +372,7 @@ std::unique_ptr<Expr> Parser::parse_subexpr(std::uint8_t limit) {
 std::unique_ptr<Expr> Parser::parse_priority_primary() {
     std::unique_ptr<Expr> expression = parse_primary_atom();
     if (expression->type == ExprType::New && is_op("(")) {
-        const Token& token = tokens_.get();
+        const Token& token = tokens.get();
         throw ParseError(token.line, token.column, "new does not take arguments or parentheses");
     }
     while (true) {
@@ -409,24 +409,24 @@ std::unique_ptr<Expr> Parser::parse_primary_atom() {
         return expression;
     }
     if (is_key("new")) {
-        tokens_.next();
+        tokens.next();
         return std::make_unique<NewExpr>(expect_type(TokenType::Id, "class variable").text);
     }
     if (is_key("fun")) {
         return parse_function_expression();
     }
     if (is_type(TokenType::Id)) {
-        return std::make_unique<IdentifierExpr>(tokens_.consume().text);
+        return std::make_unique<IdentifierExpr>(tokens.consume().text);
     }
     return parse_literal();
 }
 
 std::unique_ptr<Expr> Parser::parse_literal() {
-    if (tokens_.done()) {
+    if (tokens.done()) {
         expected("literal");
     }
 
-    const Token token = tokens_.consume();
+    const Token token = tokens.consume();
     switch (token.type) {
         case TokenType::Int:
             return std::make_unique<LiteralExpr>(parse_int(token));

@@ -511,13 +511,13 @@ VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任�
 
 多重赋值编译时先解析全部目标，再把每个保留的右值复制到新的临时 local，最后统一写入目标 local 或 upvalue。这保证 `a, b = b, a` 以及闭包变量之间的交换都不会受到写入顺序影响。右侧最后一次调用会按剩余目标数预留连续返回槽；非最后一次调用处于单值上下文，只保留第一个结果。
 
-`ClassPrototype` 记录类名以及每个方法对应的函数原型；`MakeClass` 根据函数原型创建 `ClosureObject` 并存入 Class 的方法哈希表。Class method 与普通函数复用相同的入口、arity、upvalue 和引用计数实现。`NewObject` 检查操作数确实是 Class，再创建空字段哈希表并让 Object 保留该 Class。成员读取、赋值和调用分别使用 `GetMember`、`SetMember` 和 `CallMember`。
+`ClassPrototype` 记录类名以及每个方法对应的函数原型；`MakeClass` 根据函数原型创建 `ClosureObject` 并存入 Class 的方法哈希表。Class method 与普通函数复用相同的入口、arity、upvalue 和 GC 对象实现。`NewObject` 检查操作数确实是 Class，再创建空字段哈希表并让 Object 引用该 Class。成员读取、赋值和调用分别使用 `GetMember`、`SetMember` 和 `CallMember`。
 
 编译成员调用时会直接生成固定布局：调用基址 `base` 保存 receiver，并同时作为返回值槽；显式实参依次放在 `base+1` 开始的位置。命中 Object method 后，`CallMember` 直接以 `base` 建立 VM 帧，因此方法看到的 `local[0]` 是 `this`，源码第一个显式形参是 `local[1]`，不需要在运行时移动参数。方法的运行时 arity 等于“显式形参数量 + 1”，隐藏参数仍由调用 ABI 提供，不需要用户显式填写。
 
 如果同名 Object field 是 Function，VM 会继续查询 Class 是否存在同名 method。存在时字段闭包作为 method override 从 `base` 建帧并接收 receiver；不存在时作为普通 callback 从 `base+1` 建帧，只接收源码中写出的显式参数。调用帧会单独记录返回槽，所以两者的返回值都写回 `base`，且都不需要搬移参数。
 
-`Function` 与 `CFunction` 是不同的 `ValueType`，但都是可调用值，payload 开头都保存 `ClosureObject*`。`ClosureObject` 使用 `Kind` 标记实现类型，并以 union 互斥保存 64 位字节码入口或 `int (*)(VM&)` C/C++ 函数指针；参数数量、引用计数和可调用性检查由两类函数共享。字节码 closure 还使用 `UpvalueObject*` 数组，CFunction 当前不捕获 upvalue。函数复制和赋值共享同一个 closure，函数相等比较采用 closure 对象身份。
+`Function` 与 `CFunction` 是不同的 `ValueType`，但都是可调用值，payload 开头都保存 `ClosureObject*`。`ClosureObject` 使用 `Kind` 标记实现类型，并以 union 互斥保存 64 位字节码入口或 `int (*)(VM&)` C/C++ 函数指针；参数数量、GC 追踪和可调用性检查由两类函数共享。字节码 closure 还使用 `UpvalueObject*` 数组，CFunction 当前不捕获 upvalue。函数复制和赋值共享同一个 closure，函数相等比较采用 closure 对象身份。
 
 CFunction 同步执行并遵守与字节码函数一致的帧布局：参数位于当前帧 `local[0..arity)`；宿主函数把结果写入 `local[0..result_count)`，其 C++ 返回值表示结果数量。VM 随后把结果写回调用基址，调用点之后仍统一使用 `AdjustResults` 处理结果数量不匹配。CFunction 因此可以返回零个、一个或多个值，且普通调用、成员字段 callback、method override 和 `VM::call` 都走同一套分派。
 
@@ -561,7 +561,7 @@ fun outer(start) {
 
 不能在保持纯标准布局的同时直接使用 `union { char bytes[15]; uint64_t data; }`：union 必须满足 `uint64_t` 的对齐要求，其 15 字节大小会向上补齐为 16 字节，再加独立的类型字段后，整个 `Value` 通常会成为 24 字节。
 
-`ShortString` 最多内联保存 14 字节，剩余 1 字节保存结尾 `\0`；15 字节以上的字符串使用引用计数的 `StringObject`。包含内嵌 `\0` 的字符串即使不超过 14 字节也使用 `StringObject`，从而保留完整长度。两种表示在语言层都属于 `string`，打印、布尔转换、比较和连接统一通过 `as_string_view()` 访问。短字符串不属于堆对象，因此复制和释放时不参与引用计数。
+`ShortString` 最多内联保存 14 字节，剩余 1 字节保存结尾 `\0`；15 字节以上的字符串使用 GC 管理的 `StringObject`。包含内嵌 `\0` 的字符串即使不超过 14 字节也使用 `StringObject`，从而保留完整长度。两种表示在语言层都属于 `string`，打印、布尔转换、比较和连接统一通过 `as_string_view()` 访问。短字符串不属于堆对象，因此不参与 GC。
 
 ### 12.3 内置成员协议
 
@@ -581,7 +581,7 @@ print(Counter.combine(20, 22))
 
 静态成员可以保存任意 Value，包括函数。Class 函数字段按普通函数调用，不隐式传入 Class 或 `this`；Class 的方法表仍只用于 Object 实例的方法分派。Class 别名指向同一个 `ClassObject`，因此共享静态成员。Class 静态成员与 Object 实例字段彼此隔离，实例读取不会自动回退到 Class 静态成员。
 
-`ClassObject` 与 `ObjectInstance` 是并列的运行时对象，而不是继承关系。`ObjectInstance` 必须持有其 `class_value`，并具有隐式 `this` 的方法调用约定；Class 自身不满足这两项语义。二者只共享 `ValueFields` 容器及字段查找、赋值和释放辅助函数。Object 析构时释放实例字段并释放所持 Class，Class 析构时释放静态字段和 method closure。
+`ClassObject` 与 `ObjectInstance` 是并列的运行时对象，而不是继承关系。`ObjectInstance` 必须引用其 `class_value`，并具有隐式 `this` 的方法调用约定；Class 自身不满足这两项语义。二者只共享 `ValueFields` 容器及字段查找、赋值辅助函数。它们之间的引用由追踪式 GC 扫描，不再要求析构函数逐项释放。
 
 字段读取函数只接收对象并返回字段 `Value`，字段值可以是任意类型。字段与方法同名时字段优先；若这个字段是 `Function`，它会作为 method override 调用并隐式传入 `obj`。不与 method 同名的函数字段是普通 callback，不隐式传入 `obj`。两种路径都检查各自包含或不包含隐藏 receiver 后的参数数量。
 
@@ -623,6 +623,16 @@ print(Counter.combine(20, 22))
 - 编译器报告变量重复声明和未声明变量；
 - VM 运行错误写入 `vm.error`；内置 `print` 通过标准 C++ `std::cout` 将值的普通文本写入标准输出，不附加类型前缀。VM 不保存输出副本；测试在 VM 外部临时替换 `std::cout` 的 `streambuf`，直接检查 `print` 实际产生的输出。该捕获方式仅使用标准 C++ I/O API，不依赖平台文件描述符。
 
+### 追踪式 GC
+
+每个 `VM` 拥有一个独立的 `GarbageCollector`。所有 `Object` 及其派生类必须通过 `vm.allocate<T>(...)` 创建；模板在 C++17 中用 `std::enable_if<std::is_base_of<Object, T>::value>` 限制 `T`，不允许普通 C++ 类型进入 GC 对象表。若以后启用 C++20，同一约束可以写成 `template<std::derived_from<Object> T>`。
+
+`allocate<T>` 在申请对象内存之前检查阈值并按需执行 mark-sweep，然后构造对象并将完整对象指针加入 GC 的 `vector`。对象地址不随 `vector` 扩容而改变；若登记指针时分配失败，刚构造的对象会立即释放。GC 对象的构造函数不得再分配其他 GC 对象，从而避免扫描半构造对象。`from_instance`、`from_class`、`from_function` 等函数只把已经分配完成的指针包装成 `Value`，不会分配或触发 GC。sweep 使用 `remove_if` 删除未标记对象并压紧指针表，存活对象的标记同时清零以供下一轮收集。
+
+GC 根包括 VM 值栈、常量表、全局表、当前 closure、调用帧保存的 closure、open upvalue，以及显式 `RootGuard`。Class 追踪静态字段和方法 closure，Object 追踪 Class 与实例字段，closure 追踪 upvalue，closed upvalue 追踪保存的值，原生 Array 还追踪全部元素。因此 Class/Object、对象字段、数组和 closure 形成的循环引用都可以回收。
+
+单对象分配返回后若立即写入栈或全局表，不需要临时根。一个尚未进入 VM 根的对象创建完成后，如果还要继续分配其他 GC 对象，则必须在整个构建事务中使用 `auto root = vm.gc.root(object)`。closure 捕获多个 upvalue、Class 创建多个 method closure，以及原生 Class 注册都遵循这个规则。宿主持有跨分配存活的裸 `Object*` 或 `Value` 时也应使用同一 guard。
+
 ## 13. 尚未实现
 
 当前暂未实现：
@@ -641,9 +651,10 @@ print(Counter.combine(20, 22))
 - `parser.h/.cpp`：AST 定义与语法分析；
 - `compiler.h/.cpp`：AST 到 VM 字节码的编译；
 - `value.h/.cpp`：Value、闭包、对象和成员协议；
+- `gc.h/.cpp`：对象分配、临时根与 mark-sweep；
 - `vm.h/.cpp`：指令格式、运行时接口和 VM 执行；
 - `array.h/.cpp`：独立的原生数组扩展及其注册入口；
 - `stack.h`：只包含较短的运行时栈操作，继续采用头文件实现。
 
-VS Code 的 `C/C++: 构建 alang 库` 任务会先把六个核心 `.cpp` 编译成 `build/alang.lib`；各测试只编译自己的源文件并链接该库。`C/C++: 构建 benchmark_fibonacci` 使用单独的优化版 `build/alang_release.lib`。手工构建其他宿主程序时也需要链接全部核心 `.cpp`，或链接由它们生成的静态库。
+VS Code 的 `C/C++: 构建 alang 库` 任务会先把核心 `.cpp`（包括 `gc.cpp`）编译成 `build/alang.lib`；各测试只编译自己的源文件并链接该库。`C/C++: 构建 benchmark_fibonacci` 使用单独的优化版 `build/alang_release.lib`。手工构建其他宿主程序时也需要链接全部核心 `.cpp`，或链接由它们生成的静态库。
 

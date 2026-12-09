@@ -61,84 +61,80 @@ void Compiler::compile_statements(const StatementList& statements) {
 
 Compiler::CompileCheckpoint Compiler::checkpoint() const noexcept {
     return {
-        vm_.code.size(),
-        vm_.constants.size(),
-        vm_.function_prototypes.size(),
-        vm_.class_prototypes.size(),
-        vm_.member_sites.size(),
-        vm_.global_names.size(),
+        vm.code.size(),
+        vm.constants.size(),
+        vm.function_prototypes.size(),
+        vm.class_prototypes.size(),
+        vm.member_sites.size(),
+        vm.global_names.size(),
     };
 }
 
 void Compiler::rollback(const CompileCheckpoint& saved) noexcept {
-    for (std::size_t i = saved.constants; i < vm_.constants.size(); ++i) {
-        vm_.constants[i].release();
-    }
-    vm_.code.resize(saved.code);
-    vm_.constants.resize(saved.constants);
-    vm_.function_prototypes.resize(saved.functions);
-    vm_.class_prototypes.resize(saved.classes);
-    vm_.member_sites.resize(saved.member_sites);
-    vm_.global_names.resize(saved.global_names);
+    vm.code.resize(saved.code);
+    vm.constants.resize(saved.constants);
+    vm.function_prototypes.resize(saved.functions);
+    vm.class_prototypes.resize(saved.classes);
+    vm.member_sites.resize(saved.member_sites);
+    vm.global_names.resize(saved.global_names);
 }
 
 int Compiler::allocate_register() {
-    if (context_->next_register > static_cast<int>(MASK_A)) {
+    if (active_context->next_register > static_cast<int>(MASK_A)) {
         throw CompileError("too many VM local registers");
     }
-    return context_->next_register++;
+    return active_context->next_register++;
 }
 
 int Compiler::add_constant(Value value) {
-    if (vm_.constants.size() > MASK_Bx) {
-        value.release();
+    if (vm.constants.size() > MASK_Bx) {
         throw CompileError("too many constants");
     }
-    vm_.constants.push_back(value);
-    return static_cast<int>(vm_.constants.size() - 1);
+    vm.constants.push_back(value);
+    return static_cast<int>(vm.constants.size() - 1);
 }
 
 int Compiler::add_member_site(std::string_view name, std::size_t argument_count) {
-    for (std::size_t i = 0; i < vm_.member_sites.size(); ++i) {
-        const MemberSite& site = vm_.member_sites[i];
+    for (std::size_t i = 0; i < vm.member_sites.size(); ++i) {
+        const MemberSite& site = vm.member_sites[i];
         if (site.name == name && site.argument_count == argument_count) {
             return static_cast<int>(i);
         }
     }
-    if (vm_.member_sites.size() > MASK_C) {
+    if (vm.member_sites.size() > MASK_C) {
         throw CompileError("too many member access sites");
     }
-    vm_.member_sites.push_back({std::string(name), argument_count});
-    return static_cast<int>(vm_.member_sites.size() - 1);
+    vm.member_sites.push_back({std::string(name), argument_count});
+    return static_cast<int>(vm.member_sites.size() - 1);
 }
 
 int Compiler::add_global_name(std::string_view name) {
-    for (std::size_t i = 0; i < vm_.global_names.size(); ++i) {
-        if (vm_.global_names[i] == name)
+    for (std::size_t i = 0; i < vm.global_names.size(); ++i) {
+        if (vm.global_names[i] == name)
             return static_cast<int>(i);
     }
-    if (vm_.global_names.size() > MASK_Bx) {
+    if (vm.global_names.size() > MASK_Bx) {
         throw CompileError("too many global references");
     }
-    vm_.global_names.emplace_back(name);
-    return static_cast<int>(vm_.global_names.size() - 1);
+    vm.global_names.emplace_back(name);
+    return static_cast<int>(vm.global_names.size() - 1);
 }
 
 std::size_t Compiler::emit(Instruction instruction) {
-    vm_.code.push_back(instruction);
-    return vm_.code.size() - 1;
+    vm.code.push_back(instruction);
+    return vm.code.size() - 1;
 }
 
 void Compiler::patch_jump(std::size_t position, Op op, int source, std::size_t target) {
     if (target > MASK_Bx)
         throw CompileError("jump target is too large");
-    vm_.code[position] = makeABx(op, source, static_cast<int>(target));
+    vm.code[position] = makeABx(op, source, static_cast<int>(target));
 }
 
 void Compiler::patch_jump(std::size_t position, std::size_t target) {
     if (target > MASK_Bx)
         throw CompileError("jump target is too large");
-    vm_.code[position] = iJump(static_cast<int>(target));
+    vm.code[position] = iJump(static_cast<int>(target));
 }
 
 int Compiler::add_upvalue(FunctionContext& context, bool from_local, int index) {
@@ -170,17 +166,17 @@ int Compiler::resolve_upvalue(FunctionContext& context, std::string_view name) {
 }
 
 std::optional<Compiler::VariableRef> Compiler::resolve_variable(std::string_view name) {
-    const auto local = context_->locals.find(std::string(name));
-    if (local != context_->locals.end()) {
+    const auto local = active_context->locals.find(std::string(name));
+    if (local != active_context->locals.end()) {
         return VariableRef{VariableKind::Local, local->second};
     }
-    if (context_->is_function) {
-        const int upvalue = resolve_upvalue(*context_, name);
+    if (active_context->is_function) {
+        const int upvalue = resolve_upvalue(*active_context, name);
         if (upvalue >= 0) {
             return VariableRef{VariableKind::Upvalue, upvalue};
         }
     }
-    if (vm_.find_global(std::string(name)) != nullptr) {
+    if (vm.find_global(std::string(name)) != nullptr) {
         return VariableRef{VariableKind::Global, add_global_name(name)};
     }
     return std::nullopt;
@@ -217,7 +213,7 @@ int Compiler::compile_literal(const LiteralExpr& expression) {
     } else if (std::holds_alternative<double>(expression.value)) {
         value = Value(std::get<double>(expression.value));
     } else if (std::holds_alternative<std::string>(expression.value)) {
-        value = Value::from_string(std::get<std::string>(expression.value));
+        value = vm.make_string(std::get<std::string>(expression.value));
     }
     const int destination = allocate_register();
     emit(iLoadConst(destination, add_constant(value)));
@@ -320,7 +316,7 @@ int Compiler::compile_logical(const BinaryExpr& expression) {
     const std::size_t jump = emit(makeABx(jump_op, destination, 0));
     const int right = compile_expr(*expression.right);
     emit(iToBool(destination, right));
-    patch_jump(jump, jump_op, destination, vm_.code.size());
+    patch_jump(jump, jump_op, destination, vm.code.size());
     return destination;
 }
 
@@ -420,7 +416,7 @@ std::vector<int> Compiler::compile_value_list(const std::vector<std::unique_ptr<
 }
 
 void Compiler::compile_var_decl(const VarDeclStatement& statement) {
-    if (context_->locals.find(statement.name) != context_->locals.end()) {
+    if (active_context->locals.find(statement.name) != active_context->locals.end()) {
         throw CompileError("variable '" + statement.name + "' is already declared");
     }
     const int variable = allocate_register();
@@ -428,7 +424,7 @@ void Compiler::compile_var_decl(const VarDeclStatement& statement) {
     if (statement.initializer->type == ExprType::Function) {
         // 函数变量先进入当前作用域，使命名语法糖与显式匿名函数赋值
         // 使用同一种 AST，同时仍能在函数体中递归引用自身。
-        context_->locals.emplace(statement.name, variable);
+        active_context->locals.emplace(statement.name, variable);
         const auto& function = static_cast<const FunctionExpr&>(*statement.initializer);
         compile_closure_into(variable, function.parameters, function.body);
         return;
@@ -436,7 +432,7 @@ void Compiler::compile_var_decl(const VarDeclStatement& statement) {
 
     const int initializer = compile_expr(*statement.initializer);
     emit(iMove(variable, initializer));
-    context_->locals.emplace(statement.name, variable);
+    active_context->locals.emplace(statement.name, variable);
 }
 
 void Compiler::compile_assignment(const AssignStatement& statement) {
@@ -478,56 +474,56 @@ void Compiler::compile_if(const IfStatement& statement) {
         const std::size_t next_branch = emit(iJumpIfFalse(boolean, 0));
         compile_statements(branch.body);
         exit_jumps.push_back(emit(iJump(0)));
-        patch_jump(next_branch, Op::JumpIfFalse, boolean, vm_.code.size());
+        patch_jump(next_branch, Op::JumpIfFalse, boolean, vm.code.size());
     }
     if (statement.else_body)
         compile_statements(*statement.else_body);
     for (const std::size_t jump : exit_jumps)
-        patch_jump(jump, vm_.code.size());
+        patch_jump(jump, vm.code.size());
 }
 
 void Compiler::compile_while(const WhileStatement& statement) {
-    const std::size_t condition_start = vm_.code.size();
+    const std::size_t condition_start = vm.code.size();
     const int condition = compile_expr(*statement.condition);
     const int boolean = allocate_register();
     emit(iToBool(boolean, condition));
     const std::size_t exit_jump = emit(iJumpIfFalse(boolean, 0));
-    context_->loops.push_back({condition_start, {}});
+    active_context->loops.push_back({condition_start, {}});
     try {
         compile_statements(statement.body);
     } catch (...) {
-        context_->loops.pop_back();
+        active_context->loops.pop_back();
         throw;
     }
     const std::size_t continue_jump = emit(iJump(0));
     patch_jump(continue_jump, condition_start);
-    const std::size_t loop_end = vm_.code.size();
+    const std::size_t loop_end = vm.code.size();
     patch_jump(exit_jump, Op::JumpIfFalse, boolean, loop_end);
-    for (const std::size_t jump : context_->loops.back().break_jumps) {
+    for (const std::size_t jump : active_context->loops.back().break_jumps) {
         patch_jump(jump, loop_end);
     }
-    context_->loops.pop_back();
+    active_context->loops.pop_back();
 }
 
 void Compiler::compile_break() {
-    if (context_->loops.empty()) {
+    if (active_context->loops.empty()) {
         throw CompileError("'break' can only be used inside a while loop");
     }
-    context_->loops.back().break_jumps.push_back(emit(iJump(0)));
+    active_context->loops.back().break_jumps.push_back(emit(iJump(0)));
 }
 
 void Compiler::compile_continue() {
-    if (context_->loops.empty()) {
+    if (active_context->loops.empty()) {
         throw CompileError("'continue' can only be used inside a while loop");
     }
     const std::size_t jump = emit(iJump(0));
-    patch_jump(jump, context_->loops.back().continue_target);
+    patch_jump(jump, active_context->loops.back().continue_target);
 }
 
 void Compiler::emit_null_return() { emit(iReturnValues(0, 0)); }
 
 void Compiler::compile_return(const ReturnStatement& statement) {
-    if (!context_->is_function) {
+    if (!active_context->is_function) {
         throw CompileError("'return' can only be used inside a function");
     }
     const std::vector<int> values = compile_value_list(statement.values, statement.values.size());
@@ -551,33 +547,33 @@ void Compiler::compile_closure_into(int destination, const std::vector<std::stri
     if (arity > MASK_C) {
         throw CompileError("too many function parameters");
     }
-    if (vm_.function_prototypes.size() > MASK_Bx) {
+    if (vm.function_prototypes.size() > MASK_Bx) {
         throw CompileError("too many function prototypes");
     }
 
     const std::size_t skip_body = emit(iJump(0));
-    const std::size_t entry = vm_.code.size();
-    const std::size_t prototype_index = vm_.function_prototypes.size();
-    vm_.function_prototypes.push_back(FunctionPrototype{static_cast<std::uint64_t>(entry), arity, {}});
-    FunctionContext child(context_, true);
-    FunctionContext* outer = context_;
-    context_ = &child;
+    const std::size_t entry = vm.code.size();
+    const std::size_t prototype_index = vm.function_prototypes.size();
+    vm.function_prototypes.push_back(FunctionPrototype{static_cast<std::uint64_t>(entry), arity, {}});
+    FunctionContext child(active_context, true);
+    FunctionContext* outer = active_context;
+    active_context = &child;
     try {
         for (const std::string& parameter : parameters) {
-            if (context_->locals.find(parameter) != context_->locals.end()) {
+            if (active_context->locals.find(parameter) != active_context->locals.end()) {
                 throw CompileError("duplicate function parameter '" + parameter + "'");
             }
-            context_->locals.emplace(parameter, allocate_register());
+            active_context->locals.emplace(parameter, allocate_register());
         }
         compile_statements(body);
         emit_null_return();
     } catch (...) {
-        context_ = outer;
+        active_context = outer;
         throw;
     }
-    context_ = outer;
-    vm_.function_prototypes[prototype_index].upvalues = std::move(child.upvalues);
-    patch_jump(skip_body, vm_.code.size());
+    active_context = outer;
+    vm.function_prototypes[prototype_index].upvalues = std::move(child.upvalues);
+    patch_jump(skip_body, vm.code.size());
     emit(iMakeClosure(destination, static_cast<int>(prototype_index)));
 }
 
@@ -592,42 +588,42 @@ ClassMethodPrototype Compiler::compile_class_method(const ClassMethod& method) {
     if (arity > MASK_C) {
         throw CompileError("too many method parameters");
     }
-    if (vm_.function_prototypes.size() > MASK_Bx) {
+    if (vm.function_prototypes.size() > MASK_Bx) {
         throw CompileError("too many function prototypes");
     }
 
     const std::size_t skip_body = emit(iJump(0));
-    const std::uint64_t entry = static_cast<std::uint64_t>(vm_.code.size());
-    const std::size_t prototype_index = vm_.function_prototypes.size();
-    vm_.function_prototypes.push_back(FunctionPrototype{entry, arity, {}});
-    FunctionContext child(context_, true);
-    FunctionContext* outer = context_;
-    context_ = &child;
+    const std::uint64_t entry = static_cast<std::uint64_t>(vm.code.size());
+    const std::size_t prototype_index = vm.function_prototypes.size();
+    vm.function_prototypes.push_back(FunctionPrototype{entry, arity, {}});
+    FunctionContext child(active_context, true);
+    FunctionContext* outer = active_context;
+    active_context = &child;
     try {
-        context_->locals.emplace("this", allocate_register());
+        active_context->locals.emplace("this", allocate_register());
         for (const std::string& parameter : method.parameters) {
-            if (context_->locals.find(parameter) != context_->locals.end()) {
+            if (active_context->locals.find(parameter) != active_context->locals.end()) {
                 throw CompileError("duplicate method parameter '" + parameter + "'");
             }
-            context_->locals.emplace(parameter, allocate_register());
+            active_context->locals.emplace(parameter, allocate_register());
         }
         compile_statements(method.body);
         emit_null_return();
     } catch (...) {
-        context_ = outer;
+        active_context = outer;
         throw;
     }
-    context_ = outer;
-    vm_.function_prototypes[prototype_index].upvalues = std::move(child.upvalues);
-    patch_jump(skip_body, vm_.code.size());
+    active_context = outer;
+    vm.function_prototypes[prototype_index].upvalues = std::move(child.upvalues);
+    patch_jump(skip_body, vm.code.size());
     return ClassMethodPrototype{method.name, prototype_index};
 }
 
 void Compiler::compile_class_definition(const ClassDefinitionStatement& statement) {
-    if (context_->locals.find(statement.name) != context_->locals.end()) {
+    if (active_context->locals.find(statement.name) != active_context->locals.end()) {
         throw CompileError("variable '" + statement.name + "' is already declared");
     }
-    if (vm_.class_prototypes.size() > MASK_Bx) {
+    if (vm.class_prototypes.size() > MASK_Bx) {
         throw CompileError("too many class prototypes");
     }
 
@@ -647,10 +643,10 @@ void Compiler::compile_class_definition(const ClassDefinitionStatement& statemen
         prototype.methods.push_back(compile_class_method(method));
     }
 
-    const std::size_t prototype_index = vm_.class_prototypes.size();
-    vm_.class_prototypes.push_back(std::move(prototype));
+    const std::size_t prototype_index = vm.class_prototypes.size();
+    vm.class_prototypes.push_back(std::move(prototype));
     emit(iMakeClass(destination, static_cast<int>(prototype_index)));
-    context_->locals.emplace(statement.name, destination);
+    active_context->locals.emplace(statement.name, destination);
 }
 
 } // namespace alang

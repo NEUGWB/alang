@@ -64,7 +64,7 @@ static void test_call_multi_ret() {
 static void test_call_function_value() {
     VM vm;
     vm.constants = {
-        Value::from_function(5, 1),
+        vm.make_function(5, 1),
         Value((int64_t)41),
         Value((int64_t)1),
     };
@@ -85,14 +85,14 @@ static void test_call_function_value() {
     assert(vm.stack.local(2).as_int() == 42);
 }
 
-static Value function_field(const Value& receiver, const char*& out_error) {
+static Value function_field(VM& vm, const Value& receiver, const char*& out_error) {
     assert(receiver.is_int());
     assert(receiver.as_int() == 40);
     out_error = nullptr;
-    return Value::from_function(9, 1);
+    return vm.make_function(9, 1);
 }
 
-static Value add_method(const Value& receiver, const Value* arguments, std::size_t argument_count,
+static Value add_method(VM&, const Value& receiver, const Value* arguments, std::size_t argument_count,
     const char*& out_error) {
     assert(receiver.is_int());
     assert(argument_count == 1);
@@ -185,14 +185,13 @@ static void test_host_call_requires_return() {
 
 static void test_c_function_call_paths() {
     VM vm;
-    Value function = Value::from_c_function(c_increment_pair, 1);
+    Value function = vm.make_c_function(c_increment_pair, 1);
     ClosureObject* closure = function.as_closure();
     assert(function.type == ValueType::CFunction);
     assert(closure->is_c_function());
     assert(closure->c_function == c_increment_pair);
 
     vm.stack.push(function);
-    function.release();
     vm.stack.push(Value((int64_t)41));
     assert(vm.call(0, 1));
     assert(vm.error.empty());
@@ -202,7 +201,7 @@ static void test_c_function_call_paths() {
 
     VM bytecode_vm;
     bytecode_vm.constants = {
-        Value::from_c_function(c_increment_pair, 1),
+        bytecode_vm.make_c_function(c_increment_pair, 1),
         Value((int64_t)7),
     };
     bytecode_vm.code = {
@@ -219,6 +218,27 @@ static void test_c_function_call_paths() {
     assert(bytecode_vm.stack.local(3).as_int() == 8);
 }
 
+static void test_closure_temporary_root_during_upvalue_allocation() {
+    VM vm;
+    vm.code = {iHalt()};
+    vm.stack.push(Value(static_cast<std::int64_t>(42)));
+
+    FunctionPrototype prototype;
+    prototype.entry = 0;
+    prototype.upvalues.push_back({true, 0});
+
+    vm.gc.set_next_collection(vm.gc.allocated_bytes() + sizeof(ClosureObject));
+    ClosureObject* closure = vm.instantiate_closure(prototype, "test closure");
+    assert(closure != nullptr);
+    assert(vm.error.empty());
+    assert(closure->upvalues.size() == 1);
+
+    vm.stack.push(Value::from_function(closure));
+    vm.gc.collect();
+    assert(vm.stack.at(1).as_closure() == closure);
+    assert(closure->upvalues[0]->is_open());
+}
+
 int main() {
     test_call_add();
     test_call_multi_ret();
@@ -227,5 +247,6 @@ int main() {
     test_host_call_api();
     test_host_call_requires_return();
     test_c_function_call_paths();
+    test_closure_temporary_root_during_upvalue_allocation();
     return 0;
 }
