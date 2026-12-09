@@ -1,0 +1,542 @@
+#include "parser.h"
+
+#include <cassert>
+#include <cmath>
+#include <cstdint>
+#include <memory>
+#include <string>
+
+using namespace alang;
+
+static const LiteralExpr& literal(const Expr& expr) {
+    assert(expr.type == ExprType::Literal);
+    return static_cast<const LiteralExpr&>(expr);
+}
+
+static const IdentifierExpr& identifier(const Expr& expr, const char* name) {
+    assert(expr.type == ExprType::Identifier);
+    const auto& result = static_cast<const IdentifierExpr&>(expr);
+    assert(result.name == name);
+    return result;
+}
+
+static const UnaryExpr& unary(const Expr& expr, const char* op) {
+    assert(expr.type == ExprType::Unary);
+    const auto& result = static_cast<const UnaryExpr&>(expr);
+    assert(result.op == op);
+    return result;
+}
+
+static const BinaryExpr& binary(const Expr& expr, const char* op) {
+    assert(expr.type == ExprType::Binary);
+    const auto& result = static_cast<const BinaryExpr&>(expr);
+    assert(result.op == op);
+    return result;
+}
+
+static const MemberExpr& member(const Expr& expr, const char* name) {
+    assert(expr.type == ExprType::Member);
+    const auto& result = static_cast<const MemberExpr&>(expr);
+    assert(result.name == name);
+    return result;
+}
+
+static const CallExpr& call(const Expr& expr, std::size_t argument_count) {
+    assert(expr.type == ExprType::Call);
+    const auto& result = static_cast<const CallExpr&>(expr);
+    assert(result.arguments.size() == argument_count);
+    return result;
+}
+
+static void test_precedence() {
+    const std::unique_ptr<Expr> expr = Parser("1 + 2 * 3 - 4 / 2").parse_exp();
+
+    const BinaryExpr& subtract = binary(*expr, "-");
+    const BinaryExpr& add = binary(*subtract.left, "+");
+    const BinaryExpr& multiply = binary(*add.right, "*");
+    const BinaryExpr& divide = binary(*subtract.right, "/");
+
+    assert(std::get<std::int64_t>(literal(*add.left).value) == 1);
+    assert(std::get<std::int64_t>(literal(*multiply.left).value) == 2);
+    assert(std::get<std::int64_t>(literal(*multiply.right).value) == 3);
+    assert(std::get<std::int64_t>(literal(*divide.left).value) == 4);
+    assert(std::get<std::int64_t>(literal(*divide.right).value) == 2);
+}
+
+static void test_parentheses_unary_and_number_conversion() {
+    const std::unique_ptr<Expr> expr = Parser("( 1_000 + 2 ) * -3.5").parse_exp();
+    const BinaryExpr& multiply = binary(*expr, "*");
+    const BinaryExpr& add = binary(*multiply.left, "+");
+    const UnaryExpr& negative = unary(*multiply.right, "-");
+
+    assert(std::get<std::int64_t>(literal(*add.left).value) == 1000);
+    assert(std::get<std::int64_t>(literal(*add.right).value) == 2);
+    assert(std::fabs(std::get<double>(literal(*negative.operand).value) - 3.5) < 1e-12);
+}
+
+static void test_literals() {
+    const auto string_expr = Parser("'it\\'s'").parse_exp();
+    assert(std::get<std::string>(literal(*string_expr).value) == "it's");
+
+    const auto null_expr = Parser("null").parse_exp();
+    assert(std::holds_alternative<std::nullptr_t>(literal(*null_expr).value));
+
+    const auto true_expr = Parser("true").parse_exp();
+    assert(std::get<bool>(literal(*true_expr).value));
+
+    const auto false_expr = Parser("false").parse_exp();
+    assert(!std::get<bool>(literal(*false_expr).value));
+}
+
+static void test_identifier_expression() {
+    const auto expr = Parser("value + 1").parse_exp();
+    const BinaryExpr& add = binary(*expr, "+");
+    (void)identifier(*add.left, "value");
+    assert(std::get<std::int64_t>(literal(*add.right).value) == 1);
+}
+
+static void test_variable_declaration() {
+    const std::unique_ptr<Statement> statement =
+        Parser("var total = 1 + 2 * 3").parse_statement();
+    assert(statement->type == StatementType::VarDecl);
+
+    const auto& declaration = static_cast<const VarDeclStatement&>(*statement);
+    assert(declaration.name == "total");
+    const BinaryExpr& add = binary(*declaration.initializer, "+");
+    const BinaryExpr& multiply = binary(*add.right, "*");
+    assert(std::get<std::int64_t>(literal(*add.left).value) == 1);
+    assert(std::get<std::int64_t>(literal(*multiply.left).value) == 2);
+    assert(std::get<std::int64_t>(literal(*multiply.right).value) == 3);
+}
+
+static void test_assignment() {
+    const std::unique_ptr<Statement> statement =
+        Parser("total = total + 1").parse_statement();
+    assert(statement->type == StatementType::Assign);
+
+    const auto& assignment = static_cast<const AssignStatement&>(*statement);
+    assert(assignment.name == "total");
+    const BinaryExpr& add = binary(*assignment.value, "+");
+    (void)identifier(*add.left, "total");
+    assert(std::get<std::int64_t>(literal(*add.right).value) == 1);
+}
+
+static void test_debugprint_and_program() {
+    const std::unique_ptr<Statement> print =
+        Parser("debugprint total + 1").parse_statement();
+    assert(print->type == StatementType::DebugPrint);
+    const auto& debug = static_cast<const DebugPrintStatement&>(*print);
+    const BinaryExpr& add = binary(*debug.expression, "+");
+    (void)identifier(*add.left, "total");
+
+    StatementList program = Parser(
+        "\nvar total = 1 + 2\n"
+        "\n"
+        "total = total * 3;\n"
+        "debugprint total\n"
+    ).parse_program();
+    assert(program.size() == 3);
+    assert(program[0]->type == StatementType::VarDecl);
+    assert(program[1]->type == StatementType::Assign);
+    assert(program[2]->type == StatementType::DebugPrint);
+}
+
+static void test_if_statement() {
+    const std::unique_ptr<Statement> statement = Parser(R"(
+if ( false ) {
+    debugprint 1
+}
+elseif ( value > 1 ) {
+    value = 2
+    debugprint value
+}
+elseif ( true ) {
+}
+else {
+    debugprint 3
+}
+)").parse_statement();
+
+    assert(statement->type == StatementType::If);
+    const auto& if_statement = static_cast<const IfStatement&>(*statement);
+    assert(if_statement.branches.size() == 3);
+    assert(!std::get<bool>(literal(*if_statement.branches[0].condition).value));
+    assert(if_statement.branches[0].body.size() == 1);
+    (void)binary(*if_statement.branches[1].condition, ">");
+    assert(if_statement.branches[1].body.size() == 2);
+    assert(std::get<bool>(literal(*if_statement.branches[2].condition).value));
+    assert(if_statement.branches[2].body.empty());
+    assert(if_statement.else_body.has_value());
+    assert(if_statement.else_body->size() == 1);
+
+    const auto nested = Parser(R"(
+if ( true ) {
+    if ( false ) {
+        debugprint 1
+    }
+    else {
+        debugprint 2
+    }
+}
+)").parse_statement();
+    const auto& outer = static_cast<const IfStatement&>(*nested);
+    assert(outer.branches[0].body.size() == 1);
+    assert(outer.branches[0].body[0]->type == StatementType::If);
+}
+
+static void test_while_statement() {
+    const std::unique_ptr<Statement> statement = Parser(R"(
+while ( value < 10 ) {
+    value = value + 1
+    if ( value == 5 ) {
+        continue
+    }
+    break
+}
+)").parse_statement();
+
+    assert(statement->type == StatementType::While);
+    const auto& loop = static_cast<const WhileStatement&>(*statement);
+    (void)binary(*loop.condition, "<");
+    assert(loop.body.size() == 3);
+    assert(loop.body[0]->type == StatementType::Assign);
+    assert(loop.body[1]->type == StatementType::If);
+    assert(loop.body[2]->type == StatementType::Break);
+
+    const auto& conditional = static_cast<const IfStatement&>(*loop.body[1]);
+    assert(conditional.branches[0].body.size() == 1);
+    assert(conditional.branches[0].body[0]->type == StatementType::Continue);
+
+    const std::unique_ptr<Statement> nested = Parser(R"(
+while ( true ) {
+    while ( false ) {
+        break
+    }
+    continue
+}
+)").parse_statement();
+    const auto& outer = static_cast<const WhileStatement&>(*nested);
+    assert(outer.body.size() == 2);
+    assert(outer.body[0]->type == StatementType::While);
+    assert(outer.body[1]->type == StatementType::Continue);
+}
+
+static void test_function_definition_and_call() {
+    const std::unique_ptr<Statement> definition = Parser(R"(
+fun add(left, right) {
+    var result = left + right
+    return result
+}
+)").parse_statement();
+
+    assert(definition->type == StatementType::FunctionDefinition);
+    const auto& function =
+        static_cast<const FunctionDefinitionStatement&>(*definition);
+    assert(function.name == "add");
+    assert(function.parameters.size() == 2);
+    assert(function.parameters[0] == "left");
+    assert(function.parameters[1] == "right");
+    assert(function.body.size() == 2);
+    assert(function.body[0]->type == StatementType::VarDecl);
+    assert(function.body[1]->type == StatementType::Return);
+    const auto& return_statement =
+        static_cast<const ReturnStatement&>(*function.body[1]);
+    (void)identifier(*return_statement.expression, "result");
+
+    const std::unique_ptr<Statement> print =
+        Parser("debugprint add(1, 2 * 3)").parse_statement();
+    const auto& debug = static_cast<const DebugPrintStatement&>(*print);
+    const CallExpr& invocation = call(*debug.expression, 2);
+    (void)identifier(*invocation.callee, "add");
+    (void)binary(*invocation.arguments[1], "*");
+
+    const std::unique_ptr<Statement> invocation_statement =
+        Parser("add(41, 1)").parse_statement();
+    assert(invocation_statement->type == StatementType::Expression);
+    (void)call(
+        *static_cast<const ExpressionStatement&>(*invocation_statement).expression,
+        2);
+
+    const std::unique_ptr<Statement> empty =
+        Parser("fun noop( ) { return }").parse_statement();
+    const auto& noop =
+        static_cast<const FunctionDefinitionStatement&>(*empty);
+    assert(noop.parameters.empty());
+    const auto& empty_return =
+        static_cast<const ReturnStatement&>(*noop.body[0]);
+    assert(!empty_return.expression);
+}
+
+static void test_member_access_and_call() {
+    const auto field = Parser("'hello'.size").parse_exp();
+    const MemberExpr& size = member(*field, "size");
+    assert(std::get<std::string>(literal(*size.object).value) == "hello");
+
+    const auto method = Parser("text.sub(0, 1)").parse_exp();
+    const CallExpr& invocation = call(*method, 2);
+    const MemberExpr& sub = member(*invocation.callee, "sub");
+    (void)identifier(*sub.object, "text");
+    assert(std::get<std::int64_t>(literal(*invocation.arguments[0]).value) == 0);
+    assert(std::get<std::int64_t>(literal(*invocation.arguments[1]).value) == 1);
+
+    const auto chain = Parser("make().value.size").parse_exp();
+    const MemberExpr& chain_size = member(*chain, "size");
+    const MemberExpr& value = member(*chain_size.object, "value");
+    (void)call(*value.object, 0);
+
+    const auto statement = Parser("text.sub(2)").parse_statement();
+    assert(statement->type == StatementType::Expression);
+    (void)call(
+        *static_cast<const ExpressionStatement&>(*statement).expression,
+        1);
+}
+
+static void test_class_new_and_member_assignment() {
+    const auto definition = Parser(R"(
+class Counter {
+    fun add(step) {
+        this.value = this.value + step
+        return this.value
+    }
+}
+)").parse_statement();
+    assert(definition->type == StatementType::ClassDefinition);
+    const auto& counter =
+        static_cast<const ClassDefinitionStatement&>(*definition);
+    assert(counter.name == "Counter");
+    assert(counter.methods.size() == 1);
+    assert(counter.methods[0].name == "add");
+    assert(counter.methods[0].parameters.size() == 1);
+    assert(counter.methods[0].parameters[0] == "step");
+    assert(counter.methods[0].body.size() == 2);
+    assert(counter.methods[0].body[0]->type == StatementType::MemberAssign);
+
+    const auto& assignment = static_cast<const MemberAssignStatement&>(
+        *counter.methods[0].body[0]);
+    assert(assignment.name == "value");
+    (void)identifier(*assignment.object, "this");
+    (void)binary(*assignment.value, "+");
+
+    const auto construction = Parser("new Alias").parse_exp();
+    assert(construction->type == ExprType::New);
+    assert(static_cast<const NewExpr&>(*construction).class_variable == "Alias");
+
+    const auto field_assignment =
+        Parser("object.value = 42").parse_statement();
+    assert(field_assignment->type == StatementType::MemberAssign);
+    const auto& member_assignment =
+        static_cast<const MemberAssignStatement&>(*field_assignment);
+    assert(member_assignment.name == "value");
+    (void)identifier(*member_assignment.object, "object");
+    assert(std::get<std::int64_t>(literal(*member_assignment.value).value) == 42);
+}
+
+static void test_lua_operator_precedence() {
+    const auto logical = Parser("true or false and true").parse_exp();
+    const BinaryExpr& logical_or = binary(*logical, "or");
+    const BinaryExpr& logical_and = binary(*logical_or.right, "and");
+    assert(std::get<bool>(literal(*logical_or.left).value));
+    assert(!std::get<bool>(literal(*logical_and.left).value));
+    assert(std::get<bool>(literal(*logical_and.right).value));
+
+    const auto precedence =
+        Parser("1 == 2 | 3 ~ 4 & 5 << 6 + 7 * 8").parse_exp();
+    const BinaryExpr& equal = binary(*precedence, "==");
+    const BinaryExpr& bit_or = binary(*equal.right, "|");
+    const BinaryExpr& bit_xor = binary(*bit_or.right, "~");
+    const BinaryExpr& bit_and = binary(*bit_xor.right, "&");
+    const BinaryExpr& shift = binary(*bit_and.right, "<<");
+    const BinaryExpr& add = binary(*shift.right, "+");
+    const BinaryExpr& multiply = binary(*add.right, "*");
+    assert(std::get<std::int64_t>(literal(*equal.left).value) == 1);
+    assert(std::get<std::int64_t>(literal(*bit_or.left).value) == 2);
+    assert(std::get<std::int64_t>(literal(*bit_xor.left).value) == 3);
+    assert(std::get<std::int64_t>(literal(*bit_and.left).value) == 4);
+    assert(std::get<std::int64_t>(literal(*shift.left).value) == 5);
+    assert(std::get<std::int64_t>(literal(*add.left).value) == 6);
+    assert(std::get<std::int64_t>(literal(*multiply.left).value) == 7);
+    assert(std::get<std::int64_t>(literal(*multiply.right).value) == 8);
+}
+
+static void test_associativity_and_unary() {
+    const auto concatenate = Parser("1 .. 2 .. 3").parse_exp();
+    const BinaryExpr& first_concat = binary(*concatenate, "..");
+    const BinaryExpr& second_concat = binary(*first_concat.right, "..");
+    assert(std::get<std::int64_t>(literal(*first_concat.left).value) == 1);
+    assert(std::get<std::int64_t>(literal(*second_concat.left).value) == 2);
+    assert(std::get<std::int64_t>(literal(*second_concat.right).value) == 3);
+
+    const auto floor_divide = Parser("16 // 4 // 2").parse_exp();
+    const BinaryExpr& outer_divide = binary(*floor_divide, "//");
+    const BinaryExpr& inner_divide = binary(*outer_divide.left, "//");
+    assert(std::get<std::int64_t>(literal(*inner_divide.left).value) == 16);
+    assert(std::get<std::int64_t>(literal(*inner_divide.right).value) == 4);
+    assert(std::get<std::int64_t>(literal(*outer_divide.right).value) == 2);
+
+    const auto bit_not = Parser("~ 1 & 2").parse_exp();
+    const BinaryExpr& bit_and = binary(*bit_not, "&");
+    const UnaryExpr& complement = unary(*bit_and.left, "~");
+    assert(std::get<std::int64_t>(literal(*complement.operand).value) == 1);
+
+    const auto unary_ops = Parser("! ~ - + false and true").parse_exp();
+    const BinaryExpr& logical_and = binary(*unary_ops, "and");
+    const UnaryExpr& logical_not = unary(*logical_and.left, "!");
+    const UnaryExpr& complement_nested = unary(*logical_not.operand, "~");
+    const UnaryExpr& negative = unary(*complement_nested.operand, "-");
+    const UnaryExpr& positive = unary(*negative.operand, "+");
+    assert(!std::get<bool>(literal(*positive.operand).value));
+    assert(std::get<bool>(literal(*logical_and.right).value));
+
+    const auto not_equal = Parser("1 != 2").parse_exp();
+    (void)binary(*not_equal, "!=");
+}
+
+static void test_errors() {
+    bool missing_declaration_name = false;
+    try {
+        (void)Parser("var = 1").parse_statement();
+    } catch (const ParseError& error) {
+        missing_declaration_name = error.line() == 1 && error.column() == 5;
+    }
+    assert(missing_declaration_name);
+
+    bool missing_assignment = false;
+    try {
+        (void)Parser("value 1").parse_statement();
+    } catch (const ParseError& error) {
+        missing_assignment = error.line() == 1 && error.column() == 7;
+    }
+    assert(missing_assignment);
+
+    bool invalid_statement = false;
+    try {
+        (void)Parser("true = 1").parse_statement();
+    } catch (const ParseError& error) {
+        invalid_statement = error.line() == 1 && error.column() == 1;
+    }
+    assert(invalid_statement);
+
+    bool missing_parenthesis = false;
+    try {
+        (void)Parser("( 1 + 2").parse_exp();
+    } catch (const ParseError&) {
+        missing_parenthesis = true;
+    }
+    assert(missing_parenthesis);
+
+    bool trailing_token = false;
+    try {
+        (void)Parser("1 true").parse_exp();
+    } catch (const ParseError& error) {
+        trailing_token = error.line() == 1 && error.column() == 3;
+    }
+    assert(trailing_token);
+
+    bool power_rejected = false;
+    try {
+        (void)Parser("2 ^ 3").parse_exp();
+    } catch (const ParseError& error) {
+        power_rejected = error.line() == 1 && error.column() == 3;
+    }
+    assert(power_rejected);
+
+    bool missing_if_parentheses = false;
+    try {
+        (void)Parser("if true { debugprint 1 }").parse_statement();
+    } catch (const ParseError&) {
+        missing_if_parentheses = true;
+    }
+    assert(missing_if_parentheses);
+
+    bool missing_if_braces = false;
+    try {
+        (void)Parser("if ( true ) debugprint 1").parse_statement();
+    } catch (const ParseError&) {
+        missing_if_braces = true;
+    }
+    assert(missing_if_braces);
+
+    bool missing_closing_brace = false;
+    try {
+        (void)Parser("if ( true ) { debugprint 1").parse_statement();
+    } catch (const ParseError&) {
+        missing_closing_brace = true;
+    }
+    assert(missing_closing_brace);
+
+    bool missing_while_parentheses = false;
+    try {
+        (void)Parser("while true { break }").parse_statement();
+    } catch (const ParseError&) {
+        missing_while_parentheses = true;
+    }
+    assert(missing_while_parentheses);
+
+    bool missing_while_braces = false;
+    try {
+        (void)Parser("while ( true ) break").parse_statement();
+    } catch (const ParseError&) {
+        missing_while_braces = true;
+    }
+    assert(missing_while_braces);
+
+    bool missing_statement_separator = false;
+    try {
+        (void)Parser("var first = 1 var second = 2").parse_program();
+    } catch (const ParseError&) {
+        missing_statement_separator = true;
+    }
+    assert(missing_statement_separator);
+
+    bool missing_function_body = false;
+    try {
+        (void)Parser("fun add(value) return value").parse_statement();
+    } catch (const ParseError&) {
+        missing_function_body = true;
+    }
+    assert(missing_function_body);
+
+    bool missing_parameter_comma = false;
+    try {
+        (void)Parser("fun add(left right) { return left }").parse_statement();
+    } catch (const ParseError&) {
+        missing_parameter_comma = true;
+    }
+    assert(missing_parameter_comma);
+
+    bool new_parentheses_rejected = false;
+    try {
+        (void)Parser("new Counter()").parse_exp();
+    } catch (const ParseError& error) {
+        new_parentheses_rejected =
+            std::string(error.what()).find("does not take") != std::string::npos;
+    }
+    assert(new_parentheses_rejected);
+
+    bool invalid_class_member = false;
+    try {
+        (void)Parser("class Bad { var value = 1 }").parse_statement();
+    } catch (const ParseError&) {
+        invalid_class_member = true;
+    }
+    assert(invalid_class_member);
+}
+
+int main() {
+    test_precedence();
+    test_parentheses_unary_and_number_conversion();
+    test_literals();
+    test_identifier_expression();
+    test_variable_declaration();
+    test_assignment();
+    test_debugprint_and_program();
+    test_if_statement();
+    test_while_statement();
+    test_function_definition_and_call();
+    test_member_access_and_call();
+    test_class_new_and_member_assignment();
+    test_lua_operator_precedence();
+    test_associativity_and_unary();
+    test_errors();
+    return 0;
+}

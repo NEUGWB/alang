@@ -1,0 +1,21 @@
+{
+    "C_Cpp.default.compilerPath": "C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/cl.exe",
+    "C_Cpp.default.intelliSenseMode": "windows-msvc-x64",
+    "C_Cpp.default.cppStandard": "c++17",
+    "files.associations": {
+        "*.h": "cpp"
+    },
+    "files.encoding": "utf8",
+    "terminal.integrated.profiles.windows": {
+        "VS 2022 Command Prompt": {
+            "path": "C:\\Windows\\System32\\cmd.exe",
+            "args": [
+                "/k",
+                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul"
+            ]
+        }
+    },
+    "terminal.integrated.defaultProfile.windows": "VS 2022 Command Prompt",
+    "terminal.integrated.cwd": "${workspaceFolder}",
+    "terminal.external.windowsExec": "C:\\Users\\Admin\\AppData\\Local\\Microsoft\\WindowsApps\\wt.exe"
+}

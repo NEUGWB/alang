@@ -1,0 +1,582 @@
+# alang 语法实现记录
+
+本文档记录当前词法器与表达式解析器已经实现的规则。代码实现以
+[`token.h`](../token.h) 和 [`parser.h`](../parser.h) 为准；修改语法时，应同步更新代码、测试和本文档。
+
+## 1. 处理流程
+
+源码按以下顺序处理：
+
+```text
+source text
+    ↓
+TokenStream（逐字符状态机、惰性生成 Token）
+    ↓
+Parser（按优先级解析表达式）
+    ↓
+Expr AST
+    ↓
+Compiler（AST 生成 VM 字节码）
+    ↓
+VM
+```
+
+`TokenStream` 不预先生成完整 Token 数组，只保存当前位置和当前 Token：
+
+```cpp
+TokenStream tokens(source);
+
+tokens.get();      // 读取当前 Token，不推进
+tokens.next();     // 推进到下一个 Token
+tokens.consume();  // 返回当前 Token，然后推进
+tokens.done();     // 是否到达源码末尾
+```
+
+## 2. Token 类型
+
+当前共有七类 Token：
+
+| 类型 | 含义 | 示例 |
+| --- | --- | --- |
+| `Id` | 标识符 | `name`、`value_1` |
+| `Key` | 关键字 | `fun`、`return`、`null` |
+| `Op` | 运算符或分隔符 | `+`、`>=`、`(` |
+| `Int` | 整数字面量 | `42`、`1_000` |
+| `Float` | 浮点字面量 | `3.14`、`1_234.56` |
+| `String` | 字符串字面量 | `'hello'` |
+| `Newline` | 语句换行分隔符 | `\n`、`\r\n` |
+
+每个 Token 同时保存原始文本、起始行号和起始列号。行列号从 `1` 开始。
+
+## 3. 空白和注释
+
+空格和制表符只用于分隔 Token，本身不生成 Token。换行会生成一个规范化为 `"\n"` 的 `Newline` Token，供解析器分隔语句；Windows 的 `\r\n` 只生成一个换行 Token，单独的 `\r` 也按换行处理。
+
+注释以 `#` 开始，持续到当前行末尾：
+
+```alang
+1 + 2 # 这一部分是注释
+```
+
+换行不属于注释内容，行尾注释之后仍会生成 `Newline` Token，因此注释不会吞掉两条语句之间的分隔。当前不支持 `//` 或 `/* ... */` 注释。
+
+## 4. 标识符和关键字
+
+标识符规则：
+
+```ebnf
+Letter          = "A" ... "Z" | "a" ... "z" ;
+Digit           = "0" ... "9" ;
+IdentifierStart = Letter | "_" ;
+IdentifierBody  = Letter | Digit | "_" ;
+Identifier      = IdentifierStart, { IdentifierBody } ;
+```
+
+即：
+
+- 必须由英文字母或下划线开头；
+- 后续可以包含英文字母、数字和下划线；
+- `?` 和 `!` 不属于标识符，它们始终按照运算符处理；
+- 当前不支持中文等 Unicode 标识符。
+
+扫描出标识符后，按以下顺序查询 `token.h` 文件顶部的表：
+
+1. 存在于 `KEYWORD_OPERATORS` 时生成 `Op`；
+2. 否则，存在于 `KEYWORDS` 时生成 `Key`；
+3. 两张表都不存在时生成 `Id`。
+
+当前 `KEYWORD_OPERATORS` 包含 `and` 和 `or`。它们仍采用标识符的字符规则扫描，但进入解析器时与符号运算符一样都是 `Op`。这样解析器只需处理一种运算符 Token，以后也可以直接向该表添加其他关键字运算符。
+
+当前关键字如下：
+
+```text
+and break class const continue debugprint
+else elseif false fn for fun if
+let new not null or
+return true var while yield
+```
+
+## 5. 数字字面量
+
+数字必须以数字开头并以数字结尾。数字中可以使用下划线分隔，并且最多包含一个小数点。
+
+```ebnf
+DigitPart = Digit, { Digit | ("_", Digit) } ;
+Integer   = DigitPart ;
+Float     = DigitPart, ".", DigitPart ;
+Number    = Float | Integer ;
+```
+
+额外约束：
+
+- `.` 和 `_` 后面必须紧跟数字；
+- `.` 与 `_` 不能彼此连续；
+- 一个数字 Token 中最多有一个小数点；
+- 只有下划线、没有小数点时生成 `Int`；
+- 包含小数点时生成 `Float`；
+- 解析 Literal 时会移除下划线，再转换为 `int64_t` 或 `double`。
+
+示例：
+
+| 源码 | Token 结果 |
+| --- | --- |
+| `42` | `Int("42")` |
+| `1_000` | `Int("1_000")`，AST 值为 `1000` |
+| `12.34` | `Float("12.34")` |
+| `1_234.56` | `Float("1_234.56")`，AST 值为 `1234.56` |
+| `7.` | `Int("7")`、`Op(".")` |
+| `1.2.3` | `Float("1.2")`、`Op(".")`、`Int("3")` |
+
+当前没有规定下划线分组必须为三位，因此 `1_2` 也是合法整数。逗号只作为运算符处理。
+
+## 6. 字符串字面量
+
+字符串使用单引号开头和结尾：
+
+```ebnf
+String       = "'", { StringChar | EscapedQuote }, "'" ;
+EscapedQuote = "\\'" ;
+```
+
+当前唯一支持的转义是 `\'`：
+
+```alang
+'it\'s'
+```
+
+该 Token 保留原始文本 `'it\'s'`，解析成 Literal AST 后的值为 `it's`。
+
+其他反斜杠转义会报错。换行或源码结束前没有遇到闭合单引号，也会报未闭合字符串错误。词法状态机和 Literal 解码函数都已保留扩展其他转义的入口。
+
+## 7. 运算符
+
+运算符采用“最长合法前缀”的规则：
+
+1. 当前字符必须属于 `OPERATOR_CHARS`；
+2. 在 `OPERATORS` 表中查找当前位置能够匹配的最长运算符；
+3. 生成一个 `Op` Token，并从匹配末尾继续扫描。
+
+当前运算符字符集合为：
+
+```text
++ - * / % = < > ! & | ~ ? : . , ; ( ) [ ] { } @
+```
+
+当前合法运算符表为：
+
+```text
+... <<= >>= **= ??= &&= ||= ::=
+== != <= >= && || ++ -- += -=
+*= /= %= -> => :: << >> &= |=
+?? ?. ** .. //
++ - * / % = < > ! & | ~ ? : . , ;
+( ) [ ] { } @
+```
+
+复合运算符优先于其较短前缀，同时允许独立标点直接相邻。例如：
+
+```text
+a>=b  → Id("a"), Op(">="), Id("b")
+a+++b → Id("a"), Op("++"), Op("+"), Id("b")
+()    → Op("("), Op(")")
+).    → Op(")"), Op(".")
+```
+
+## 8. Literal 语法
+
+解析器目前接受以下 Literal：
+
+```ebnf
+Literal = Number | String | "null" | "true" | "false" ;
+```
+
+Literal AST 使用以下 C++ 类型保存值：
+
+| 语法 | AST 值类型 |
+| --- | --- |
+| 整数 | `int64_t` |
+| 浮点数 | `double` |
+| 字符串 | `std::string` |
+| `null` | `std::nullptr_t` |
+| `true` / `false` | `bool` |
+
+普通 `Id` 可以作为表达式的 primary，生成 `IdentifierExpr`。解析阶段只记录变量名；名称是否已声明以及变量值的类型由后续语义分析处理。
+
+## 9. 表达式
+
+当前表达式语法为：
+
+```ebnf
+Exp            = Subexpr ;
+Subexpr        = UnaryOp, Subexpr
+               | Postfix, { BinaryOp, Subexpr } ;
+UnaryOp        = "+" | "-" | "~" | "!" ;
+BinaryOp       = "+" | "-" | "*" | "/" | "//" | "%"
+               | "&" | "|" | "~" | "<<" | ">>" | ".."
+               | "==" | "!=" | "<" | "<=" | ">" | ">="
+               | "and" | "or" ;
+Postfix        = Primary, { MemberAccess | CallArguments } ;
+MemberAccess   = ".", Identifier ;
+CallArguments  = "(", [ Exp, { ",", Exp } ], ")" ;
+CallExpression = Primary, { MemberAccess | CallArguments }, CallArguments ;
+Primary        = Literal
+               | Identifier
+               | NewExpression
+               | "(", Exp, ")" ;
+NewExpression  = "new", Identifier ;
+Literal        = Number | String | "null" | "true" | "false" ;
+```
+
+函数调用和成员访问属于最高优先级的后缀表达式，可以任意连续组合，例如 `factory().value.size`、`text.sub(0, 2)` 和 `add(1, 2) * 3`。普通调用目标在运行时必须求值得到 `Function` Value；成员方法调用由接收值的成员表分派。
+
+`new` 后面只接受保存 Class Value 的变量名，例如 `new Counter` 或 `new Alias`。当前没有构造函数，也不接受参数和括号；`new Counter()` 会在解析阶段报错。创建结果是一个 Object Value，仍可继续使用成员后缀，例如 `(new Counter).value`。
+
+`Subexpr` 的具体分组由 Lua 风格的左右绑定强度表决定：
+
+| 优先级（高到低） | 运算符 | 结合性 | `(left, right)` |
+| --- | --- | --- | --- |
+| 一元 | `+ - ~ !` | 前缀 | `UNARY_PRIORITY = 12` |
+| 11 | `* / // %` | 左 | `(11, 11)` |
+| 10 | `+ -` | 左 | `(10, 10)` |
+| 9 | `..` | 右 | `(9, 8)` |
+| 7 | `<< >>` | 左 | `(7, 7)` |
+| 6 | `&` | 左 | `(6, 6)` |
+| 5 | `~` | 左 | `(5, 5)` |
+| 4 | `|` | 左 | `(4, 4)` |
+| 3 | `== != < <= > >=` | 左 | `(3, 3)` |
+| 2 | `and` | 左 | `(2, 2)` |
+| 1 | `or` | 左 | `(1, 1)` |
+
+这里没有幂运算符 `^`；不等于运算符使用 `!=`，不使用 Lua 的 `~=`。一元 `+`、`-`、`~`、`!` 分别表示正、负、按位取反和逻辑非。`~` 同时可作二元按位异或，具体形式由它出现的位置决定。
+
+例如：
+
+```text
+1 + 2 * 3 - 4 / 2
+```
+
+生成的结构等价于：
+
+```text
+(-
+  (+ 1 (* 2 3))
+  (/ 4 2))
+```
+
+解析入口：
+
+```cpp
+std::unique_ptr<Expr> expression = Parser(source).parse_exp();
+```
+
+该入口要求整个输入恰好是一条表达式；表达式结束后仍有 Token 会报告错误。
+
+### 9.1 Lua 风格优先级爬升
+
+`parse_exp()` 使用 Lua 风格的优先级爬升算法。每个二元运算符在 `BINARY_PRIORITIES` 表中具有两个绑定强度：
+
+```cpp
+struct BinaryPriority {
+    string_view op;
+    uint8_t left;
+    uint8_t right;
+};
+```
+
+核心规则为：
+
+```text
+subexpr(limit):
+    left = unary subexpr(UNARY_PRIORITY) 或 primary
+    while 当前二元运算符.left > limit:
+        op = 当前运算符
+        right = subexpr(op.right)
+        left = Binary(op, left, right)
+    return left
+```
+
+- `left == right` 时，同优先级运算符不会进入右侧递归，因而形成左结合；
+- `left > right` 时，同优先级运算符可以进入右侧递归，因而形成右结合；
+- 一元运算符通过固定的 `UNARY_PRIORITY` 控制它与二元运算符的相对绑定强度；
+- 遇到优先级不高于 `limit` 的运算符时不消费它，将它留给上一层递归处理。
+
+原来的分层表达式递归下降实现已经删除，避免同时维护两套表达式优先级。后续的语句、函数、类和模块等主体语法仍采用递归下降；递归下降解析到需要表达式的位置时，调用这一个优先级爬升入口。
+
+## 10. 语句与程序
+
+变量声明、赋值、调试输出、控制流、函数和类定义属于语句层，使用递归下降分派：
+
+```ebnf
+Program        = { Separator }, [ StatementList ], { Separator } ;
+StatementList  = Statement, { Separators, Statement } ;
+Separators     = Separator, { Separator } ;
+Separator      = Newline | ";" ;
+Statement      = VarDecl | Assign | MemberAssign | DebugPrint | IfStatement
+               | WhileStatement | BreakStatement | ContinueStatement
+               | FunctionDefinition | ClassDefinition | ReturnStatement
+               | ExpressionStatement ;
+VarDecl        = "var", Identifier, "=", Exp ;
+Assign         = Identifier, "=", Exp ;
+MemberAssign   = MemberTarget, "=", Exp ;
+MemberTarget   = Primary, { MemberAccess | CallArguments }, MemberAccess ;
+DebugPrint     = "debugprint", Exp ;
+IfStatement    = "if", "(", Exp, ")", Block,
+                 { "elseif", "(", Exp, ")", Block },
+                 [ "else", Block ] ;
+WhileStatement = "while", "(", Exp, ")", Block ;
+BreakStatement = "break" ;
+ContinueStatement = "continue" ;
+FunctionDefinition = "fun", Identifier, "(", [ ParameterList ], ")", Block ;
+ClassDefinition = "class", Identifier, "{", { Separator },
+                  [ ClassMember, { Separators, ClassMember } ],
+                  { Separator }, "}" ;
+ClassMember    = ClassMethod ;
+ClassMethod    = "fun", Identifier, "(", [ ParameterList ], ")", Block ;
+ParameterList  = Identifier, { ",", Identifier } ;
+ReturnStatement = "return", [ Exp ] ;
+ExpressionStatement = CallExpression ;
+Block          = "{", { Separator }, [ StatementList ],
+                 { Separator }, "}" ;
+Identifier     = IdentifierStart, { IdentifierBody } ;
+```
+
+示例：
+
+```alang
+var total = 1 + 2 * 3
+total = total + 1
+debugprint total
+
+# 多条语句也可以使用分号分隔
+var value = 1; value = value + 2; debugprint value
+
+if ( value == 1 ) {
+    debugprint 'first'
+} elseif ( value == 2 ) {
+    debugprint 'second'
+} else {
+    debugprint 'other'
+}
+
+while ( value < 10 ) {
+    value = value + 1
+    if ( value == 5 ) {
+        continue
+    }
+    if ( value == 8 ) {
+        break
+    }
+}
+
+fun add(left, right) {
+    return left + right
+}
+
+var operation = add
+debugprint operation(20, 22)
+
+class Counter {
+    fun init(value) {
+        this.value = value
+    }
+
+    fun add(value) {
+        this.value = this.value + value
+        return this.value
+    }
+}
+
+var CounterAlias = Counter
+var counter = new CounterAlias
+counter.init(0)
+debugprint counter.add(2)
+```
+
+解析入口：
+
+```cpp
+std::unique_ptr<Statement> statement = Parser(source).parse_statement();
+StatementList program = Parser(source).parse_program();
+```
+
+`parse_statement()` 解析一条完整语句；`parse_program()` 接受换行或 `;` 分隔的多条语句。多个分隔符可以连续出现，因此允许空行、前后换行以及混合使用换行和分号。裸换行会结束当前语句，表达式不能直接跨越语句换行。解析器先根据 `var`、`class`、`debugprint`、`if`、`while`、`break`、`continue`、`fun`、`return` 或 `Id` 分派规则，再在需要表达式的位置调用优先级解析器。`=` 不属于表达式二元运算符，因此当前不能写链式赋值或把赋值放入普通表达式。
+
+`if`、每个 `elseif` 的条件都必须使用小括号，分支体必须使用大括号，二者都不能省略。`elseif` 是一个完整关键字，不写成 `else if`，可以连续出现零次或多次；`else` 最多出现一次且必须位于最后。块内语句同样使用换行或 `;` 分隔，允许空块、空行和末尾分隔符。`elseif` / `else` 可以紧跟前一个 `}`，也可以另起一行。最长合法前缀词法规则会自动拆分相邻的独立标点，因此 `fun f(){}`、`value.sub(0)` 等写法不需要额外空格。
+
+`while` 的条件必须使用小括号，循环体必须使用大括号，两者都不能省略。条件在每轮开始前求值；结果为假时结束循环。`continue` 跳过本轮剩余语句并重新求值条件，`break` 直接跳到循环之后。二者可以出现在嵌套的 `if` 中，并始终作用于最近一层 `while`；在循环外使用会产生编译错误。
+
+函数使用 `fun name(parameters) { statements }` 定义。参数按位置传递且数量必须完全一致；函数体可使用 `return Exp` 返回一个值，裸 `return` 和执行到函数体末尾都返回 `null`。函数调用本身是表达式，也允许单独作为语句使用，此时返回值被忽略。`return` 出现在函数外会产生编译错误。
+
+函数定义执行后，函数名对应一个普通 `Function` Value，因此可以赋给其他变量再间接调用。当前支持自递归、嵌套函数以及闭包；嵌套函数可以读取和修改任意层祖先函数中的局部变量。名称仍按定义顺序解析，因此尚不支持引用后面才声明的函数或变量。
+
+类定义使用 `class Name { ... }`。类体只声明 `fun` 方法，不声明字段，也不允许普通执行语句。定义语句产生一个普通、可赋值的 Class Value，因此可以写 `var Alias = Name`，再用 `new Alias` 创建 Object。
+
+`new` 得到的 Object 起初没有任何字段。执行 `object.name = value` 时，字段不存在就动态添加，已经存在就覆盖；不同 Object 的字段表彼此独立。运行时不限制字段集合，类似 Python `__slots__` 的固定布局约束以后交给 lint 或静态分析实现，不进入当前运行时语义。字段可以与 Class method 同名，并优先于 method，因此赋值后会遮蔽该对象上的同名 method。
+
+Object 保存自己的 fields，并保留其 Class；methods 只保存在 Class 上，由该类的所有 Object 共享。语言方法会隐式获得局部变量 `this`，显式形参从它之后开始。`object.method(arguments)` 调用 method 时会把 Object 作为 `this` 注入；如果命中的 field 本身是 Function，则按普通函数调用，只传入括号内的显式参数。
+
+当前不实现构造函数。`new ClassVariable` 后没有参数和括号，也不会自动调用名为 `init` 的方法；需要初始化时，用户显式执行 `object.init(arguments)`。类方法不捕获类定义外围的局部变量，持久状态统一保存在 `this` 的动态字段中。同类方法之间通过 `this.otherMethod()` 调用。方法内部显式定义的普通嵌套函数仍可以按普通闭包规则捕获 `this`、参数和方法局部变量。
+
+变量声明必须提供初始值。解析器只建立 AST；重复声明和未声明变量由编译阶段检查，作用域和赋值类型检查尚未实现。
+
+## 11. AST
+
+当前 AST 节点分为：
+
+```text
+Expr
+├── LiteralExpr  原始常量对应的 C++ 值
+├── IdentifierExpr 变量名
+├── NewExpr      保存 Class Value 的变量名
+├── UnaryExpr    运算符 + 一个操作数
+├── BinaryExpr   运算符 + 左右操作数
+├── MemberExpr   接收表达式 + 成员名
+└── CallExpr     被调用表达式 + 实参数组
+
+Statement
+├── VarDeclStatement    变量名 + 初始值表达式
+├── AssignStatement     变量名 + 右值表达式
+├── MemberAssignStatement 接收表达式 + 字段名 + 右值表达式
+├── DebugPrintStatement 输出表达式
+├── IfStatement         一个或多个条件分支 + 可选 else 分支
+├── WhileStatement      条件表达式 + 循环体语句列表
+├── BreakStatement      结束最近一层循环
+├── ContinueStatement   继续最近一层循环的下一轮
+├── FunctionDefinitionStatement 函数名 + 形参数组 + 函数体
+├── ClassDefinitionStatement 类名 + 方法数组
+├── ReturnStatement     可选返回值表达式
+└── ExpressionStatement 单独执行的调用表达式
+```
+
+`IfStatement` 的每个 `IfBranch` 保存条件表达式和 `StatementList`，`else` 使用不带条件的可选语句列表。分支体中的语句可以继续包含 `IfStatement`，因此支持嵌套条件语句。
+
+`WhileStatement` 保存条件表达式和一个 `StatementList`。`BreakStatement` 与 `ContinueStatement` 不保存额外数据；它们所属的循环由编译器遍历 AST 时维护的循环上下文栈决定。
+
+`MemberExpr` 保存任意接收表达式和成员名；`CallExpr` 的被调用者本身也是 `Expr`，因此普通调用和成员方法调用共用同一种后缀语法。`NewExpr` 只保存一个类值变量名。`FunctionDefinitionStatement` 保存函数名、形参名称和函数体；`ClassDefinitionStatement` 保存 `ClassMethod` 数组。重复参数、重复方法等语义错误由编译器检查。
+
+解析器只建立 AST，不执行类型检查或算术计算。因此类似 `'a' * false` 当前可以形成 AST，是否合法应由后续语义分析阶段判断。
+
+## 12. AST 到 VM 字节码
+
+`compiler.h` 中的 `Compiler` 将当前全部表达式和语句编译到 `VM`：
+
+```cpp
+VM vm;
+Compiler compiler(vm);
+compiler.compile(program);
+compiler.finish();  // 追加 Halt
+vm.run();
+```
+
+变量映射到顶层 VM local 槽，表达式中间值使用后续 local 槽。Literal 进入常量池；变量读取复用变量槽；声明和赋值生成 `Move`；`debugprint` 生成 `PrintLocal`。
+
+`if` 和 `elseif` 的条件先生成 `ToBool`，再以 `JumpIfFalse` 跳到下一个分支；某个分支执行完成后以无条件 `Jump` 跳到整个条件语句末尾。因此最多执行一个分支，未选中的分支不会求值。条件使用与逻辑运算相同的严格布尔转换规则。
+
+`while` 在条件代码之前记录循环起点，条件同样先生成 `ToBool`，再以 `JumpIfFalse` 跳到循环末尾。循环体正常执行完成或遇到 `continue` 时，以 `Jump` 回到条件起点；`break` 生成待回填的 `Jump`，循环体编译完成后统一回填到循环末尾。编译器使用循环上下文栈保存这些目标，因此嵌套循环中的 `break` 和 `continue` 只影响最内层循环。
+
+函数体字节码放在定义语句的跳转之后，顶层顺序执行时先跳过函数体，再由 `MakeClosure` 根据函数原型创建闭包并写入函数名对应的 local。调用表达式把实参复制到连续 local 槽，并使用 `CallValue` 创建新调用帧；参数成为新帧的 `local[0..n)`。编译器生成的 `ReturnValue` 会先保存结果并关闭当前帧的 open upvalue，再把一个返回值放回调用者的调用基址。
+
+`ClassPrototype` 记录类名以及每个方法的字节码入口和参数数量；`MakeClass` 将这些元数据复制到 Class Value。Class method 不创建 `ClosureObject`，也没有 upvalue。`NewObject` 检查操作数确实是 Class，再创建空字段表并让 Object 保留该 Class。成员读取、赋值和调用分别使用 `GetMember`、`SetMember` 和 `CallMember`。
+
+Object method 调用时，`CallMember` 把显式实参整体右移一格，将 receiver Object 放到调用基址，然后直接以方法入口建立 VM 帧。因此方法看到的 `local[0]` 是 `this`，源码第一个显式形参是 `local[1]`。方法的运行时 arity 等于“显式形参数量 + 1”；调用者仍然只填写显式参数，隐藏的一个参数由 VM 注入。字段 Function 走普通 `CallValue` 约定，不执行这一步。
+
+`Function` Value 的 payload 开头保存 `ClosureObject*`。闭包对象包含字节码入口、参数数量和一组 `UpvalueObject*`；函数复制和赋值通过现有引用计数共享同一个闭包对象，函数相等比较采用闭包对象身份。
+
+### 12.1 Lua 风格 open/closed upvalue
+
+每个 `UpvalueObject` 使用 union 表示两个互斥状态：
+
+- `open`：保存被捕获变量在值栈中的绝对下标；
+- `closed`：保存从栈槽搬出的独立 `Value`。
+
+这里保存栈下标而不是 `Value*`，所以 `std::vector<Value>` 扩容后不会留下悬空指针。同一个活动栈槽只会创建一个 open upvalue；在同一作用域中创建的多个闭包会复用它，因此能彼此观察到赋值。函数返回前，VM 将当前帧内所有 open upvalue 的值复制到 union 的 `closed` 成员，再截断栈帧。之后闭包仍访问同一个 upvalue 对象，只是访问目标从栈槽切换成了闭合值。
+
+函数原型的每个捕获描述符具有两种来源：
+
+- 捕获直接父函数的 local；
+- 捕获直接父函数已有的 upvalue。
+
+编译器解析祖先变量时会逐层给中间函数增加第二类描述符。因此即使中间函数没有直接读取该变量，也会把同一个 upvalue 传给更深的闭包，支持三级及更多层捕获。读写分别生成 `GetUpvalue` 和 `SetUpvalue`。
+
+例如：
+
+```alang
+fun outer(start) {
+    var value = start
+    fun middle(step) {
+        fun inner( ) {
+            value = value + step
+            return value
+        }
+        return inner
+    }
+    return middle
+}
+```
+
+`inner` 对 `step` 是“捕获父 local”，对 `value` 是“捕获父 upvalue”；`middle` 则自动从 `outer` 捕获 `value`。`outer` 和 `middle` 返回后，两者都切换为 closed 状态，`inner` 仍可继续修改它们。
+
+### 12.2 Value 与短字符串布局
+
+`Value` 固定为 16 字节：前 15 字节是 `char payload[15]`，最后 1 字节是 `ValueType`。整数、浮点和对象指针通过固定大小的 `memcpy` 在 payload 开头读写，短字符串则直接使用整个 payload。这个布局只使用标准 C++，不依赖 `#pragma pack` 或显式对齐，也不会执行未对齐的整数、浮点和指针访问。编译器通常会把这些固定 8 字节的 `memcpy` 优化成适合目标平台的读写指令。
+
+不能在保持纯标准布局的同时直接使用 `union { char bytes[15]; uint64_t data; }`：union 必须满足 `uint64_t` 的对齐要求，其 15 字节大小会向上补齐为 16 字节，再加独立的类型字段后，整个 `Value` 通常会成为 24 字节。
+
+`ShortString` 最多内联保存 14 字节，剩余 1 字节保存结尾 `\0`；15 字节以上的字符串使用引用计数的 `StringObject`。包含内嵌 `\0` 的字符串即使不超过 14 字节也使用 `StringObject`，从而保留完整长度。两种表示在语言层都属于 `string`，打印、布尔转换、比较和连接统一通过 `as_string_view()` 访问。短字符串不属于堆对象，因此复制和释放时不参与引用计数。
+
+### 12.3 内置成员协议
+
+成员名和实参数量记录在 VM 的 member site 表中。内置类型的每种 `ValueType` 对应一份 `MemberDefinition`，其中分别保存 `fields` 和 `methods` 两个数组。字段访问生成 `GetMember`，成员调用生成 `CallMember`；执行时先查字段数组，再查方法数组。该机制不依赖接收者必须是堆对象，因此 `Int`、`Bool` 等基本类型以后也可以直接提供成员定义。
+
+用户定义 Object 使用同样的字段优先规则，但成员数据来自运行时对象：fields 在 Object 上，methods 在它保留的 Class 上。`SetMember` 会覆盖已有 Object field，或者按名称动态创建一个新 field；仍不允许修改 Class 或内置类型。Class 与 Object 是不同的 `ValueType`；前者是可赋值的类值，后者才是 `new` 的结果。
+
+字段读取函数只接收对象并返回字段 `Value`，字段值可以是任意类型。如果字段值为 `Function`，`obj.fun(arguments)` 会把它当作普通函数调用，只传入括号内的显式参数，不隐式传入 `obj`。方法回调则接收 `obj` 作为 receiver，并另外接收显式参数。字段与方法同名时字段优先；若函数字段的形参数量不匹配，沿用普通函数调用错误。
+
+字符串当前提供：
+
+- `string.size`：只读字段，返回字节长度的 `Int`；
+- `string.sub(start)`：从 `start` 截取到字符串末尾并返回新字符串；
+- `string.sub(start, end)`：从 `start` 截取到 `end`，`end` 所在字符包含在结果中。
+
+字符串下标从 `0` 开始；负下标从末尾反向计算，`-1` 表示最后一个字节。省略 `end` 表示截取到末尾，越界下标会向有效范围裁剪，反向区间或与字符串没有交集的区间返回空字符串。例如，`'hello'.sub(1, 3)` 返回 `'ell'`，`'hello'.sub(-2)` 返回 `'lo'`，`'hello'.sub(3, 1)` 返回 `''`。索引按字节计算，当前还不做 Unicode 码点拆分。
+
+`ShortString` 和堆 `String` 共用同一成员表。字符串是不可变值，成员方法只读接收者并返回新字符串，因此对普通局部变量或闭包 upvalue 调用 `sub` 都不会修改原字符串。读取不存在的成员、读取方法而不调用、把字段当方法调用、传入错误参数数量或非 `Int` 下标都会产生运行时错误。
+
+语言中的序列索引统一采用 `0` 基约定；后续数组和其他可下标类型也使用从 `0` 开始的下标。
+
+算术、整除/取模、位运算、移位、连接、一元运算和比较都有对应 VM 指令。`and` 与 `or` 会先用 `ToBool` 将参与判断的操作数转换为 `Bool`，再使用 `JumpIfFalse` / `JumpIfTrue` 实现短路。它们不采用 Lua 返回操作数的语义，结果始终为 `Bool`；当前也没有 `??` 一类的空值合并语义。
+
+布尔转换用于 `!`、`and`、`or` 和 `if` / `elseif` 条件：
+
+- `Bool` 保持原值；
+- `Null` 转换为 `false`；
+- `String` 中空字符串为 `false`，非空字符串为 `true`；
+- `Bytes` 中空容器为 `false`，非空容器为 `true`；
+- `Class` 和 `Object` 当前恒为 `true`，以后可以在这里接入 `__bool__` 协议；
+- `Function` 恒为 `true`；
+- `Int` 和 `Float` 禁止转换为布尔值，进入布尔上下文会产生运行时错误。
+
+逻辑非 `!` 以及短路逻辑 `and`、`or` 的结果都严格为 `Bool`。例如 `'' and (1 / 0)` 得到 `false` 且不会计算右侧，`'text' or (1 / 0)` 得到 `true` 且不会计算右侧。
+
+当前运行时规则：
+
+- 数值算术接受 `Int` 和 `Float`，混合计算提升为 `Float`；
+- `//` 使用向负无穷取整，`%` 与其保持一致；
+- 位运算和移位只接受 `Int`；
+- `..` 当前要求两侧都是 `String`；
+- 顺序比较接受两个数值或两个字符串；
+- `==` 和 `!=` 支持全部当前 Value 类型；
+- 函数、Class 和 Object 相等比较使用各自的堆对象身份；调用非函数值或参数数量不匹配会产生运行时错误；
+- 编译器报告变量重复声明和未声明变量；
+- VM 运行错误写入 `vm.error`；`debugprint` 以 `type=<类型> <值>` 的格式同时写入标准输出和 `vm.debug_output`，例如 `type=bool true`、`type=int 42`、`type=string "hello"`。
+
+## 13. 尚未实现
+
+当前暂未实现：
+
+- 通用下标访问与数组类型；
+- 函数和变量的前向引用；
+- 模块解析；
+- 嵌套变量作用域和赋值类型检查；
+- AST 类型检查；
+

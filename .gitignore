@@ -1,0 +1,19 @@
+# Build directories
+build/
+out/
+
+# Visual Studio and MSVC artifacts
+.vs/
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.idb
+*.lib
+*.exp
+
+# CMake-generated files
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+

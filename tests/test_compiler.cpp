@@ -1,0 +1,834 @@
+#include "compiler.h"
+
+#include <cassert>
+#include <string>
+#include <vector>
+
+using namespace alang;
+
+static void test_compile_and_run_program() {
+    StatementList program = Parser(
+        "var total = 1 + 2 * 3; "
+        "total = total * 2 + 1; "
+        "debugprint total; "
+        "debugprint 'hello' .. ' world'; "
+        "debugprint null; "
+        "debugprint 1.5; "
+        "debugprint false and ( 1 / 0 ) ; "
+        "debugprint ~1 & 7; "
+        "debugprint 7 // 2; "
+        "debugprint 7 % 2; "
+        "debugprint !null; "
+        "debugprint 1 < 2 and 3 != 4"
+    ).parse_program();
+
+    VM vm;
+    Compiler compiler(vm);
+    compiler.compile(program);
+    const int total_slot = compiler.variable_slot("total");
+    compiler.finish();
+    vm.run();
+
+    assert(vm.error.empty());
+    assert(vm.stack.local(total_slot).is_int());
+    assert(vm.stack.local(total_slot).as_int() == 15);
+
+    const std::vector<std::string> expected = {
+        "type=int 15",
+        "type=string \"hello world\"",
+        "type=null null",
+        "type=float 1.500000",
+        "type=bool false",
+        "type=int 6",
+        "type=int 3",
+        "type=int 1",
+        "type=bool true",
+        "type=bool true",
+    };
+    assert(vm.debug_output == expected);
+}
+
+static void test_boolean_operations() {
+    auto program = Parser(
+        "debugprint true and true; "
+        "debugprint true and false; "
+        "debugprint false and true; "
+        "debugprint false and false; "
+        "debugprint true or true; "
+        "debugprint true or false; "
+        "debugprint false or true; "
+        "debugprint false or false; "
+        "debugprint !true; "
+        "debugprint !false; "
+        "debugprint !null; "
+        "debugprint !''; "
+        "debugprint !'text'; "
+        "debugprint false and ( 1 / 0 ) ; "
+        "debugprint true or ( 1 / 0 ) ; "
+        "debugprint '' and ( 1 / 0 ) ; "
+        "debugprint 'text' or ( 1 / 0 ) ; "
+        "debugprint '' or true; "
+        "debugprint 'text' and false; "
+        "debugprint 1 < 2; "
+        "debugprint 1 >= 2; "
+        "debugprint 1 == 1; "
+        "debugprint 1 != 1"
+    ).parse_program();
+
+    VM vm;
+    Compiler compiler(vm);
+    compiler.compile(program);
+    compiler.finish();
+    vm.run();
+
+    assert(vm.error.empty());
+    const std::vector<std::string> expected = {
+        "type=bool true",  // true and true
+        "type=bool false", // true and false
+        "type=bool false", // false and true
+        "type=bool false", // false and false
+        "type=bool true",  // true or true
+        "type=bool true",  // true or false
+        "type=bool true",  // false or true
+        "type=bool false", // false or false
+        "type=bool false", // !true
+        "type=bool true",  // !false
+        "type=bool true",  // !null
+        "type=bool true",  // !''
+        "type=bool false", // !'text'
+        "type=bool false", // false and (1 / 0)
+        "type=bool true",  // true or (1 / 0)
+        "type=bool false", // '' and (1 / 0)
+        "type=bool true",  // 'text' or (1 / 0)
+        "type=bool true",  // '' or true
+        "type=bool false", // 'text' and false
+        "type=bool true",  // 1 < 2
+        "type=bool false", // 1 >= 2
+        "type=bool true",  // 1 == 1
+        "type=bool false", // 1 != 1
+    };
+    assert(vm.debug_output == expected);
+}
+
+static void assert_bool_runtime_error(const std::string& source) {
+    auto program = Parser(source).parse_program();
+    VM vm;
+    Compiler compiler(vm);
+    compiler.compile(program);
+    compiler.finish();
+    vm.run();
+
+    assert(vm.error.find("number cannot be converted to bool") != std::string::npos);
+}
+
+static void test_number_cannot_convert_to_bool() {
+    assert_bool_runtime_error("debugprint !0");
+    assert_bool_runtime_error("debugprint !1.5");
+    assert_bool_runtime_error("debugprint 1 and true");
+    assert_bool_runtime_error("debugprint false or 1");
+}
+
+static void test_object_boolean_conversion() {
+    const char* error = nullptr;
+
+    Value empty_bytes = Value::from_bytes(new BytesObject());
+    Value empty_result = bool_eval(empty_bytes, error);
+    assert(error == nullptr);
+    assert(empty_result.is_bool() && !empty_result.as_bool());
+    empty_bytes.release();
+
+    Value bytes = Value::from_bytes(new BytesObject({1, 2, 3}));
+    Value bytes_result = bool_eval(bytes, error);
+    assert(error == nullptr);
+    assert(bytes_result.is_bool() && bytes_result.as_bool());
+    bytes.release();
+
+    Value object = Value::from_class(new ClassObject("Example"));
+    Value object_result = bool_eval(object, error);
+    assert(error == nullptr);
+    assert(object_result.is_bool() && object_result.as_bool());
+    object.release();
+}
+
+static void test_if_statement() {
+    auto program = Parser(R"(
+var result = 0
+if ( false ) {
+    result = 1
+    debugprint 1 / 0
+}
+elseif ( 'text' ) {
+    result = 2
+}
+elseif ( ( 1 / 0 ) > 0 ) {
+    result = 3
+}
+else {
+    result = 4
+}
+debugprint result
+if ( '' ) {
+    debugprint 1 / 0
+}
+else {
+    debugprint 'else'
+}
+if ( true ) {
+    if ( false ) {
+        debugprint 1 / 0
+    }
+    else {
+        debugprint 'nested'
+    }
+}
+if ( false ) {
+    debugprint 1 / 0
+}
+)").parse_program();
+
+    VM vm;
+    Compiler compiler(vm);
+    compiler.compile(program);
+    const int result_slot = compiler.variable_slot("result");
+    compiler.finish();
+    vm.run();
+
+    assert(vm.error.empty());
+    assert(vm.stack.local(result_slot).is_int());
+    assert(vm.stack.local(result_slot).as_int() == 2);
+    const std::vector<std::string> expected = {
+        "type=int 2",
+        "type=string \"else\"",
+        "type=string \"nested\"",
+    };
+    assert(vm.debug_output == expected);
+}
+
+static void test_while_break_and_continue() {
+    auto program = Parser(R"(
+var i = 0
+var sum = 0
+while ( i < 6 ) {
+    i = i + 1
+    if ( i == 2 ) {
+        continue
+    }
+    if ( i == 5 ) {
+        break
+    }
+    sum = sum + i
+}
+debugprint i
+debugprint sum
+)").parse_program();
+
+    VM vm;
+    Compiler compiler(vm);
+    compiler.compile(program);
+    compiler.finish();
+    vm.run();
+
+    assert(vm.error.empty());
+    const std::vector<std::string> expected = {
+        "type=int 5",
+        "type=int 8",
+    };
+    assert(vm.debug_output == expected);
+}
+
+static void test_nested_while() {
+    auto program = Parser(R"(
+var outer = 0
+var inner = 0
+var count = 0
+while ( outer < 3 ) {
+    outer = outer + 1
+    inner = 0
+    while ( inner < 4 ) {
+        inner = inner + 1
+        if ( inner == 2 ) {
+            continue
+        }
+        if ( inner == 3 ) {
+            break
+        }
+        count = count + 1
+    }
+    if ( outer == 2 ) {
+        continue
+    }
+    count = count + 10
+}
+debugprint outer
+debugprint count
+)").parse_program();
+
+    VM vm;
+    Compiler compiler(vm);
+    compiler.compile(program);
+    compiler.finish();
+    vm.run();
+
+    assert(vm.error.empty());
+    const std::vector<std::string> expected = {
+        "type=int 3",
+        "type=int 23",
+    };
+    assert(vm.debug_output == expected);
+}
+
+static void test_function_definition_and_call() {
+    auto program = Parser(R"(
+fun add(left, right) {
+    return left + right
+}
+fun four(value) {
+    return add(add(value, value) , add(value, value) )
+}
+fun apply(operation, left, right) {
+    return operation(left, right)
+}
+var alias = add
+debugprint add
+debugprint add(20, 22)
+debugprint alias(3, 4)
+debugprint four(5)
+debugprint apply(add, 8, 9)
+debugprint add == alias
+)").parse_program();
+
+    VM vm;
+    Compiler compiler(vm);
+    compiler.compile(program);
+    const int add_slot = compiler.variable_slot("add");
+    compiler.finish();
+    vm.run();
+
+    assert(vm.error.empty());
+    assert(vm.stack.local(add_slot).is_function());
+    assert(vm.stack.local(add_slot).as_function() == 1);
+    const std::vector<std::string> expected = {
+        "type=function function@1",
+        "type=int 42",
+        "type=int 7",
+        "type=int 20",
+        "type=int 17",
+        "type=bool true",
+    };
+    assert(vm.debug_output == expected);
+}
+
+static void test_recursive_function() {
+    auto program = Parser(R"(
+fun factorial(n) {
+    if ( n <= 1 ) {
+        return 1
+    }
+    return n * factorial(n - 1)
+}
+debugprint factorial(5)
+)").parse_program();
+
+    VM vm;
+    Compiler compiler(vm);
+    compiler.compile(program);
+    compiler.finish();
+    vm.run();
+
+    assert(vm.error.empty());
+    const std::vector<std::string> expected = {
+        "type=int 120",
+    };
+    assert(vm.debug_output == expected);
+}
+
+static void test_function_implicit_return_and_call_statement() {
+    auto program = Parser(R"(
+fun announce(value) {
+    debugprint value
+}
+announce('called')
+debugprint announce('returned')
+)").parse_program();
+
+    VM vm;
+    Compiler compiler(vm);
+    compiler.compile(program);
+    compiler.finish();
+    vm.run();
+
+    assert(vm.error.empty());
+    const std::vector<std::string> expected = {
+        "type=string \"called\"",
+        "type=string \"returned\"",
+        "type=null null",
+    };
+    assert(vm.debug_output == expected);
+}
+
+static void test_lua_style_closures_and_multilevel_upvalues() {
+    auto program = Parser(R"(
+fun callWhileOpen(start) {
+    var value = start
+    fun add(step) {
+        value = value + step
+        return value
+    }
+    var first = add(2)
+    return first + add(3)
+}
+
+fun makeCounter(start) {
+    var value = start
+    fun counter(step) {
+        value = value + step
+        return value
+    }
+    return counter
+}
+
+fun makeShared(start) {
+    var value = start
+    fun increment( ) {
+        value = value + 1
+        return value
+    }
+    fun read( ) {
+        return value
+    }
+    fun run( ) {
+        increment( )
+        return read( )
+    }
+    return run
+}
+
+fun level1(a) {
+    fun level2(b) {
+        fun level3(c) {
+            fun level4( ) {
+                a = a + b + c
+                return a
+            }
+            return level4
+        }
+        return level3
+    }
+    return level2
+}
+
+fun keepFirstParameter(value) {
+    fun get( ) {
+        return value
+    }
+    return get
+}
+
+debugprint callWhileOpen(10)
+var firstCounter = makeCounter(10)
+var secondCounter = makeCounter(100)
+debugprint firstCounter(2)
+debugprint firstCounter(3)
+debugprint secondCounter(1)
+var shared = makeShared(20)
+debugprint shared( )
+debugprint shared( )
+var l2 = level1(1)
+var l3 = l2(2)
+var l4 = l3(3)
+debugprint l4( )
+debugprint l4( )
+var get = keepFirstParameter(42)
+debugprint get( )
+)").parse_program();
+
+    VM vm;
+    Compiler compiler(vm);
+    compiler.compile(program);
+    const int first_counter_slot = compiler.variable_slot("firstCounter");
+    const int second_counter_slot = compiler.variable_slot("secondCounter");
+    const int shared_slot = compiler.variable_slot("shared");
+    const int l4_slot = compiler.variable_slot("l4");
+    const int get_slot = compiler.variable_slot("get");
+    compiler.finish();
+    vm.run();
+
+    assert(vm.error.empty());
+    const std::vector<std::string> expected = {
+        "type=int 27",  // inner closure called while its parent frame is open
+        "type=int 12",
+        "type=int 15",
+        "type=int 101",
+        "type=int 21",  // two different closures share makeShared.value
+        "type=int 22",
+        "type=int 6",   // four lexical levels: a + b + c
+        "type=int 11",
+        "type=int 42",  // local[0] is closed before the return value overwrites it
+    };
+    assert(vm.debug_output == expected);
+
+    ClosureObject* first_counter = vm.stack.local(first_counter_slot).as_closure();
+    ClosureObject* second_counter = vm.stack.local(second_counter_slot).as_closure();
+    assert(first_counter->upvalues.size() == 1);
+    assert(second_counter->upvalues.size() == 1);
+    assert(!first_counter->upvalues[0]->is_open());
+    assert(!second_counter->upvalues[0]->is_open());
+    assert(first_counter->upvalues[0] != second_counter->upvalues[0]);
+
+    ClosureObject* shared = vm.stack.local(shared_slot).as_closure();
+    assert(shared->upvalues.size() == 2);
+    ClosureObject* increment = shared->upvalues[0]->closed.as_closure();
+    ClosureObject* read = shared->upvalues[1]->closed.as_closure();
+    assert(increment->upvalues[0] == read->upvalues[0]);
+    assert(!increment->upvalues[0]->is_open());
+
+    ClosureObject* l4 = vm.stack.local(l4_slot).as_closure();
+    assert(l4->upvalues.size() == 3);
+    for (UpvalueObject* upvalue : l4->upvalues) {
+        assert(!upvalue->is_open());
+    }
+
+    ClosureObject* get = vm.stack.local(get_slot).as_closure();
+    assert(!get->upvalues[0]->is_open());
+    assert(get->upvalues[0]->closed.is_int());
+    assert(get->upvalues[0]->closed.as_int() == 42);
+}
+
+static void test_string_members() {
+    auto program = Parser(R"(
+var shortText = 'hello'
+debugprint shortText.size
+debugprint shortText.sub(1, 3)
+debugprint shortText.sub(-2)
+debugprint shortText.sub(-4, -2)
+debugprint shortText.sub(-100, 100)
+debugprint shortText.sub(3, 1)
+debugprint shortText.sub(100)
+debugprint shortText.sub(0, -100)
+debugprint ''.sub(0)
+debugprint shortText
+
+var longText = '123456789012345'
+debugprint longText.size
+debugprint longText.sub(1, 13)
+debugprint longText.sub(14)
+debugprint longText
+debugprint 'abc'.size
+
+fun makeSubstring( ) {
+    var captured = '123456789012345'
+    fun substring( ) {
+        debugprint captured.sub(1, 3)
+        return captured
+    }
+    return substring
+}
+var substring = makeSubstring( )
+debugprint substring( )
+)").parse_program();
+
+    VM vm;
+    Compiler compiler(vm);
+    compiler.compile(program);
+    compiler.finish();
+    vm.run();
+
+    assert(vm.error.empty());
+    const std::vector<std::string> expected = {
+        "type=int 5",
+        "type=string \"ell\"",
+        "type=string \"lo\"",
+        "type=string \"ell\"",
+        "type=string \"hello\"",
+        "type=string \"\"",
+        "type=string \"\"",
+        "type=string \"\"",
+        "type=string \"\"",
+        "type=string \"hello\"", // sub 返回新字符串，不修改接收者
+        "type=int 15",
+        "type=string \"2345678901234\"",
+        "type=string \"5\"",
+        "type=string \"123456789012345\"",
+        "type=int 3",
+        "type=string \"234\"",
+        "type=string \"123456789012345\"", // upvalue 也保持不变
+    };
+    assert(vm.debug_output == expected);
+}
+
+static void test_class_and_object_runtime() {
+    auto program = Parser(R"(
+fun increment(value) {
+    return value + 1
+}
+
+class Counter {
+    fun init(value, callback) {
+        this.value = value
+        this.callback = callback
+        return this
+    }
+
+    fun add(step) {
+        this.value = this.value + step
+        return this.value
+    }
+
+    fun callCallback(value) {
+        return this.callback(value)
+    }
+
+    fun makeReader() {
+        fun read() {
+            return this.value
+        }
+        return read
+    }
+
+}
+
+var Alias = Counter
+var first = new Alias
+var second = new Counter
+debugprint Counter
+debugprint first
+debugprint Alias == Counter
+debugprint first == first
+debugprint first == second
+first.init(10, increment)
+second.init(10, increment)
+debugprint first.value
+first.value = 1
+debugprint first.add(4)
+debugprint first.value
+debugprint second.value
+debugprint first.callCallback(41)
+debugprint !first
+var reader = first.makeReader()
+first.value = 8
+debugprint reader()
+first.extra = 'dynamic'
+debugprint first.extra
+first.add = increment
+debugprint first.add(41)
+
+fun makeAccumulatorClass() {
+    class Accumulator {
+        fun init(start) {
+            this.value = start
+        }
+
+        fun add(step) {
+            this.value = this.value + step
+            return this.value
+        }
+    }
+    return Accumulator
+}
+
+var Generated = makeAccumulatorClass()
+var generated = new Generated
+generated.init(2)
+Generated = null
+debugprint generated.add(3)
+debugprint generated.value
+)").parse_program();
+
+    VM vm;
+    Compiler compiler(vm);
+    compiler.compile(program);
+    const int class_slot = compiler.variable_slot("Counter");
+    const int first_slot = compiler.variable_slot("first");
+    const int second_slot = compiler.variable_slot("second");
+    compiler.finish();
+    vm.run();
+
+    assert(vm.error.empty());
+    assert(vm.stack.local(class_slot).is_class());
+    assert(vm.stack.local(first_slot).is_instance());
+    assert(vm.stack.local(second_slot).is_instance());
+    assert(vm.stack.local(first_slot).as_instance() !=
+           vm.stack.local(second_slot).as_instance());
+    assert(vm.stack.local(first_slot).as_instance()->class_value ==
+           vm.stack.local(class_slot).as_class());
+
+    const std::vector<std::string> expected = {
+        "type=class class Counter",
+        "type=object object Counter",
+        "type=bool true",
+        "type=bool true",
+        "type=bool false",
+        "type=int 10",
+        "type=int 5",
+        "type=int 5",
+        "type=int 10",
+        "type=int 42",
+        "type=bool false",
+        "type=int 8",
+        "type=string \"dynamic\"",
+        "type=int 42",
+        "type=int 5",
+        "type=int 5",
+    };
+    assert(vm.debug_output == expected);
+}
+
+static void assert_function_runtime_error(
+    const std::string& source,
+    const std::string& expected_error) {
+    auto program = Parser(source).parse_program();
+    VM vm;
+    Compiler compiler(vm);
+    compiler.compile(program);
+    compiler.finish();
+    vm.run();
+    assert(vm.error.find(expected_error) != std::string::npos);
+}
+
+static void test_compile_errors() {
+    bool undefined = false;
+    try {
+        auto statement = Parser("missing = 1").parse_statement();
+        VM vm;
+        Compiler compiler(vm);
+        compiler.compile(*statement);
+    } catch (const CompileError&) {
+        undefined = true;
+    }
+    assert(undefined);
+
+    bool redeclared = false;
+    try {
+        auto program = Parser("var value = 1; var value = 2").parse_program();
+        VM vm;
+        Compiler compiler(vm);
+        compiler.compile(program);
+    } catch (const CompileError&) {
+        redeclared = true;
+    }
+    assert(redeclared);
+
+    for (const char* source : {"break", "continue"}) {
+        bool outside_loop = false;
+        try {
+            auto statement = Parser(source).parse_statement();
+            VM vm;
+            Compiler compiler(vm);
+            compiler.compile(*statement);
+        } catch (const CompileError&) {
+            outside_loop = true;
+        }
+        assert(outside_loop);
+    }
+
+    bool return_outside_function = false;
+    try {
+        auto statement = Parser("return 1").parse_statement();
+        VM vm;
+        Compiler compiler(vm);
+        compiler.compile(*statement);
+    } catch (const CompileError&) {
+        return_outside_function = true;
+    }
+    assert(return_outside_function);
+
+    bool duplicate_parameter = false;
+    try {
+        auto statement =
+            Parser("fun invalid(value, value) { return value }").parse_statement();
+        VM vm;
+        Compiler compiler(vm);
+        compiler.compile(*statement);
+    } catch (const CompileError&) {
+        duplicate_parameter = true;
+    }
+    assert(duplicate_parameter);
+
+    for (const char* source : {
+        "class Bad { fun value() { return 1 }; fun value() { return 2 } }",
+        "class Bad { fun method(this) { return this } }",
+        "fun outer(seed) { class Bad { fun value() { return seed } }; return Bad }",
+    }) {
+        bool invalid_class = false;
+        try {
+            auto statement = Parser(source).parse_statement();
+            VM vm;
+            Compiler compiler(vm);
+            compiler.compile(*statement);
+        } catch (const CompileError&) {
+            invalid_class = true;
+        }
+        assert(invalid_class);
+    }
+}
+
+int main() {
+    test_compile_and_run_program();
+    test_boolean_operations();
+    test_number_cannot_convert_to_bool();
+    test_object_boolean_conversion();
+    test_if_statement();
+    test_while_break_and_continue();
+    test_nested_while();
+    test_function_definition_and_call();
+    test_recursive_function();
+    test_function_implicit_return_and_call_statement();
+    test_lua_style_closures_and_multilevel_upvalues();
+    test_string_members();
+    test_class_and_object_runtime();
+    assert_bool_runtime_error("if ( 1 ) { debugprint true }");
+    assert_bool_runtime_error("while ( 1 ) { break }");
+    assert_function_runtime_error(
+        "fun one(value) { return value } ; debugprint one( )",
+        "function expects 1 arguments, got 0");
+    assert_function_runtime_error(
+        "var value = 1; value( )",
+        "call target must be function");
+    assert_function_runtime_error(
+        "debugprint 'text'.missing",
+        "string has no member 'missing'");
+    assert_function_runtime_error(
+        "debugprint 1.size",
+        "int has no member 'size'");
+    assert_function_runtime_error(
+        "debugprint 'text'.sub",
+        "member 'sub' is a method and must be called");
+    assert_function_runtime_error(
+        "debugprint 'text'.size()",
+        "member 'size' is not callable");
+    assert_function_runtime_error(
+        "debugprint 'text'.sub()",
+        "string.sub expects 1 or 2 arguments");
+    assert_function_runtime_error(
+        "debugprint 'text'.sub(1, 2, 3)",
+        "string.sub expects 1 or 2 arguments");
+    assert_function_runtime_error(
+        "debugprint 'text'.sub('1')",
+        "string.sub indices must be int");
+    assert_function_runtime_error(
+        "debugprint 'text'.sub(1, false)",
+        "string.sub indices must be int");
+    assert_function_runtime_error(
+        "var NotClass = 1; var object = new NotClass",
+        "new expects class value, got int");
+    assert_function_runtime_error(
+        "class Item {}; Item.value = 2",
+        "cannot assign member 'value' on class");
+    assert_function_runtime_error(
+        "class Item {}; var item = new Item; debugprint item.missing",
+        "has no member 'missing'");
+    assert_function_runtime_error(
+        "class Item { fun get() { return 1 } }; var item = new Item; debugprint item.get",
+        "member 'get' is a method and must be called");
+    assert_function_runtime_error(
+        "class Item { fun get() { return 1 } }; var item = new Item; debugprint item.get(1)",
+        "method expects 0 arguments, got 1");
+    assert_function_runtime_error(
+        "class Item {}; var item = new Item; item.value = 1; debugprint item.value()",
+        "member 'value' is not callable");
+    assert_function_runtime_error(
+        "class Item { fun init() { this.called = true } }; var item = new Item; debugprint item.called",
+        "has no member 'called'");
+    test_compile_errors();
+    return 0;
+}
