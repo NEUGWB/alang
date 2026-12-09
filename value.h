@@ -308,10 +308,12 @@ inline void release_value_fields(ValueFields& fields) noexcept {
 // Class 是可赋值的运行时值，保存共享的方法表和动态静态字段。
 struct ClassObject final : Object {
     std::string class_name;
+    bool newable;
     ValueFields fields;
     std::unordered_map<std::string, ClosureObject*> methods;
 
-    explicit ClassObject(std::string name) : class_name(std::move(name)) {}
+    explicit ClassObject(std::string name, bool can_use_new = true)
+        : class_name(std::move(name)), newable(can_use_new) {}
     ~ClassObject() override;
 
     void add_method(std::string name, ClosureObject* closure);
@@ -322,7 +324,7 @@ struct ClassObject final : Object {
 };
 
 // Object 实例持有 Class；字段可在运行时动态添加，方法由 Class 共享。
-struct ObjectInstance final : Object {
+struct ObjectInstance : Object {
     ClassObject* class_value;
     ValueFields fields;
 

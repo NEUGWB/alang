@@ -1,4 +1,5 @@
 #include "compiler.h"
+#include "array.h"
 #include "stdout_capture.h"
 
 #include <cassert>
@@ -886,6 +887,19 @@ static void assert_function_runtime_error(
     assert(vm.error.find(expected_error) != std::string::npos);
 }
 
+static void assert_array_runtime_error(
+    const std::string& source,
+    const std::string& expected_error) {
+    auto program = Parser(source).parse_program();
+    VM vm;
+    register_array(vm);
+    Compiler compiler(vm);
+    const int chunk_slot = compiler.compile(program);
+    const bool called = vm.call(chunk_slot);
+    assert(!called);
+    assert(vm.error.find(expected_error) != std::string::npos);
+}
+
 static void test_multiple_compile_chunks() {
     VM vm;
     StdoutCapture output;
@@ -1040,6 +1054,65 @@ print(print)
     assert(output.lines().back() == "[3 bytes]");
 }
 
+static void test_builtin_array() {
+    VM vm;
+    StdoutCapture output;
+    assert(vm.find_global(ARRAY_GLOBAL_NAME) == nullptr);
+    register_array(vm);
+    const Value* array_class = vm.find_global(ARRAY_GLOBAL_NAME);
+    assert(array_class != nullptr);
+    assert(array_class->is_class());
+    assert(!array_class->as_class()->newable);
+    assert(array_class->as_class()->find_field("create") != nullptr);
+    assert(array_class->as_class()->find_method("resize") != nullptr);
+
+    auto program = Parser(R"(
+var values = array.create()
+print(values)
+print(values.size())
+values.push('first')
+values.push(fun() { return 'callback' })
+class Item {}
+var item = new Item
+item.name = 'object'
+values.push(item)
+values.resize(5)
+print(values.size())
+print(values.get(3))
+print(values.get(4))
+print(values.get(2).name)
+values.set(2, 'third')
+var alias = values
+alias.set(0, 'changed')
+print(values.get(0))
+var callback = values.get(1)
+print(callback())
+values.resize(2)
+print(values.size())
+print(values.get(1)())
+values.clear()
+print(values.size())
+)").parse_program();
+
+    Compiler compiler(vm);
+    const int chunk_slot = compiler.compile(program);
+    assert(vm.call(chunk_slot));
+    assert(vm.error.empty());
+    assert((output.lines() == std::vector<std::string>{
+        "object of array",
+        "0",
+        "5",
+        "null",
+        "null",
+        "object",
+        "changed",
+        "callback",
+        "2",
+        "callback",
+        "0",
+    }));
+}
+
 static void test_c_function_method_override() {
     VM vm;
     StdoutCapture output;
@@ -1148,6 +1221,7 @@ int main() {
     test_multiple_compile_chunks();
     test_vm_globals();
     test_builtin_print();
+    test_builtin_array();
     test_c_function_method_override();
     assert_bool_runtime_error("if ( 1 ) { print(true) }");
     assert_bool_runtime_error("while ( 1 ) { break }");
@@ -1214,6 +1288,24 @@ int main() {
     assert_function_runtime_error(
         "class Item { fun init() { this.called = true } }; var item = new Item; print(item.called)",
         "has no member 'called'");
+    assert_array_runtime_error(
+        "var value = new array",
+        "class array cannot be used with new");
+    assert_array_runtime_error(
+        "var value = array.create(); value.get(0)",
+        "array.get index out of range");
+    assert_array_runtime_error(
+        "var value = array.create(); value.push(1); value.set(-1, 2)",
+        "array.set index out of range");
+    assert_array_runtime_error(
+        "var value = array.create(); value.push(1); value.get(0.0)",
+        "array.get index must be int");
+    assert_array_runtime_error(
+        "var value = array.create(); value.resize(-1)",
+        "array.resize size must be non-negative");
+    assert_array_runtime_error(
+        "var value = array.create(); value.resize(1.5)",
+        "array.resize size must be int");
     test_compile_errors();
     return 0;
 }

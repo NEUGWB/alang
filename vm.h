@@ -1474,6 +1474,12 @@ struct VM {
                             type_name(class_value.type);
                         return;
                     }
+                    if (!class_value.as_class()->newable) {
+                        error = "ip=" + std::to_string(ip) + ": class " +
+                            class_value.as_class()->class_name +
+                            " cannot be used with new";
+                        return;
+                    }
                     Value value = Value::from_instance(
                         new ObjectInstance(class_value.as_class()));
                     stack.set_local(destination, value);
