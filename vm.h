@@ -803,6 +803,19 @@ struct VM {
                             " has no member '" + site.name + "'";
                         return;
                     }
+                    if (receiver.is_class()) {
+                        const ClassObject* class_value = receiver.as_class();
+                        const Value* field = class_value->find_field(site.name);
+                        if (field != nullptr) {
+                            stack.set_local(destination, *field);
+                            ++ip;
+                            break;
+                        }
+                        error = "ip=" + std::to_string(ip) + ": class " +
+                            class_value->class_name + " has no member '" +
+                            site.name + "'";
+                        return;
+                    }
                     const MemberDefinition& definition = resolve_members(receiver.type);
                     const FieldDefinition* field = find_field(definition, site.name);
                     if (field == nullptr) {
@@ -842,15 +855,21 @@ struct VM {
 
                     const Value& receiver = stack.local(receiver_index);
                     const MemberSite& site = member_sites[site_index];
-                    if (!receiver.is_instance()) {
-                        error = "ip=" + std::to_string(ip) + ": cannot assign member '" +
-                            site.name + "' on " + type_name(receiver.type);
-                        return;
+                    if (receiver.is_instance()) {
+                        receiver.as_instance()->set_field(
+                            site.name, stack.local(source_index));
+                        ++ip;
+                        break;
                     }
-                    ObjectInstance* instance = receiver.as_instance();
-                    instance->set_field(site.name, stack.local(source_index));
-                    ++ip;
-                    break;
+                    if (receiver.is_class()) {
+                        receiver.as_class()->set_field(
+                            site.name, stack.local(source_index));
+                        ++ip;
+                        break;
+                    }
+                    error = "ip=" + std::to_string(ip) + ": cannot assign member '" +
+                        site.name + "' on " + type_name(receiver.type);
+                    return;
                 }
 
                 case Op::CallMember: {
@@ -928,6 +947,32 @@ struct VM {
                             method,
                             "method",
                             1);
+                        if (!called) return;
+                        break;
+                    }
+                    if (receiver.is_class()) {
+                        ClassObject* class_value = receiver.as_class();
+                        const Value* field = class_value->find_field(site.name);
+                        if (field == nullptr) {
+                            error = "ip=" + std::to_string(ip) + ": class " +
+                                class_value->class_name + " has no member '" +
+                                site.name + "'";
+                            return;
+                        }
+
+                        Value callee = field->retain_copy();
+                        if (!callee.is_function()) {
+                            error = "ip=" + std::to_string(ip) + ": member '" +
+                                site.name + "' is not callable";
+                            callee.release();
+                            return;
+                        }
+                        const bool called = begin_value_call(
+                            base + 1,
+                            base,
+                            callee,
+                            static_cast<int>(site.argument_count));
+                        callee.release();
                         if (!called) return;
                         break;
                     }

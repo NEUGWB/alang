@@ -71,6 +71,27 @@ int main() {
     Value v_class = Value::from_class(c);
     print_value(v_class);
 
+    Value static_name = Value::from_string("player-class-long");
+    StringObject* static_name_object = static_name.as_string();
+    c->set_field("name", static_name);
+    assert(static_name_object->refcount == 2);
+    static_name.release();
+    assert(static_name_object->refcount == 1);
+    assert(c->find_field("name") != nullptr);
+    assert(c->find_field("name")->as_string_view() == "player-class-long");
+
+    Value static_function = Value::from_function(456, 2);
+    ClosureObject* static_closure = static_function.as_closure();
+    c->set_field("combine", static_function);
+    assert(static_closure->refcount == 2);
+    static_function.release();
+    assert(static_closure->refcount == 1);
+    assert(c->find_field("combine") != nullptr);
+    assert(c->find_field("combine")->is_function());
+
+    c->set_field("name", Value::from_string("Player"));
+    assert(c->find_field("name")->as_string_view() == "Player");
+
     Value v_instance = Value::from_instance(new ObjectInstance(c));
     v_instance.as_instance()->set_field("score", Value((int64_t)0));
     print_value(v_instance);

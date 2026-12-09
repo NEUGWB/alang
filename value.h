@@ -260,9 +260,41 @@ static_assert(sizeof(Value) == 16, "Value must remain 16 bytes");
 static_assert(offsetof(Value, payload) == 0, "Value payload must start at offset 0");
 static_assert(offsetof(Value, type) == 15, "Value type must occupy the last byte");
 
-// Class 是可赋值的运行时值，只保存共享的方法表。
+using ValueFields = std::unordered_map<std::string, Value>;
+
+inline Value* find_value_field(ValueFields& fields, const std::string& name) {
+    const auto found = fields.find(name);
+    return found == fields.end() ? nullptr : &found->second;
+}
+
+inline const Value* find_value_field(
+    const ValueFields& fields,
+    const std::string& name) {
+    const auto found = fields.find(name);
+    return found == fields.end() ? nullptr : &found->second;
+}
+
+inline void set_value_field(
+    ValueFields& fields,
+    const std::string& name,
+    const Value& value) {
+    if (Value* field = find_value_field(fields, name)) {
+        Value copy = value.retain_copy();
+        field->release();
+        *field = copy;
+        return;
+    }
+    fields.emplace(name, value.retain_copy());
+}
+
+inline void release_value_fields(ValueFields& fields) noexcept {
+    for (auto& field : fields) field.second.release();
+}
+
+// Class 是可赋值的运行时值，保存共享的方法表和动态静态字段。
 struct ClassObject final : Object {
     std::string class_name;
+    ValueFields fields;
     std::unordered_map<std::string, ClosureObject*> methods;
 
     explicit ClassObject(std::string name) : class_name(std::move(name)) {}
@@ -270,12 +302,15 @@ struct ClassObject final : Object {
 
     void add_method(std::string name, ClosureObject* closure);
     ClosureObject* find_method(const std::string& name) const;
+    Value* find_field(const std::string& name);
+    const Value* find_field(const std::string& name) const;
+    void set_field(const std::string& name, const Value& value);
 };
 
 // Object 实例持有 Class；字段可在运行时动态添加，方法由 Class 共享。
 struct ObjectInstance final : Object {
     ClassObject* class_value;
-    std::unordered_map<std::string, Value> fields;
+    ValueFields fields;
 
     explicit ObjectInstance(ClassObject* source) : class_value(source) {
         assert(class_value != nullptr);
@@ -283,18 +318,16 @@ struct ObjectInstance final : Object {
     }
 
     ~ObjectInstance() override {
-        for (auto& field : fields) field.second.release();
+        release_value_fields(fields);
         class_value->release();
     }
 
     Value* find_field(const std::string& name) {
-        const auto found = fields.find(name);
-        return found == fields.end() ? nullptr : &found->second;
+        return find_value_field(fields, name);
     }
 
     const Value* find_field(const std::string& name) const {
-        const auto found = fields.find(name);
-        return found == fields.end() ? nullptr : &found->second;
+        return find_value_field(fields, name);
     }
 
     ClosureObject* find_method(const std::string& name) const {
@@ -302,13 +335,7 @@ struct ObjectInstance final : Object {
     }
 
     void set_field(const std::string& name, const Value& value) {
-        if (Value* field = find_field(name)) {
-            Value copy = value.retain_copy();
-            field->release();
-            *field = copy;
-            return;
-        }
-        fields.emplace(name, value.retain_copy());
+        set_value_field(fields, name, value);
     }
 };
 
@@ -532,6 +559,7 @@ struct ClosureObject final : Object {
 };
 
 inline ClassObject::~ClassObject() {
+    release_value_fields(fields);
     for (auto& method : methods) {
         method.second->release();
     }
@@ -553,6 +581,20 @@ inline ClosureObject* ClassObject::find_method(
     const std::string& name) const {
     const auto found = methods.find(name);
     return found == methods.end() ? nullptr : found->second;
+}
+
+inline Value* ClassObject::find_field(const std::string& name) {
+    return find_value_field(fields, name);
+}
+
+inline const Value* ClassObject::find_field(const std::string& name) const {
+    return find_value_field(fields, name);
+}
+
+inline void ClassObject::set_field(
+    const std::string& name,
+    const Value& value) {
+    set_value_field(fields, name, value);
 }
 
 inline Value Value::from_function(ClosureObject* closure) noexcept {

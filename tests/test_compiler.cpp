@@ -755,11 +755,18 @@ class Counter {
 }
 
 var Alias = Counter
+Counter.kind = 'counter'
+Alias.kind = 'shared'
+Counter.combine = fun(left, right) {
+    return left + right
+}
 var first = new Alias
 var second = new Counter
 debugprint Counter
 debugprint first
 debugprint Alias == Counter
+debugprint Counter.kind
+debugprint Alias.combine(20, 22)
 debugprint first == first
 debugprint first == second
 first.init(10, increment)
@@ -776,6 +783,7 @@ first.value = 8
 debugprint reader()
 first.extra = 'dynamic'
 debugprint first.extra
+debugprint Counter.kind
 first.add = makeReplacement(1)
 debugprint first.add(41)
 debugprint second.add(1)
@@ -835,6 +843,8 @@ debugprint generated.value
         "type=class class Counter",
         "type=object object Counter",
         "type=bool true",
+        "type=string \"shared\"",
+        "type=int 42",
         "type=bool true",
         "type=bool false",
         "type=int 10",
@@ -845,6 +855,7 @@ debugprint generated.value
         "type=bool false",
         "type=int 8",
         "type=string \"dynamic\"",
+        "type=string \"shared\"",
         "type=int 50",
         "type=int 11",
         "type=int 15",
@@ -993,8 +1004,14 @@ int main() {
         "var NotClass = 1; var object = new NotClass",
         "new expects class value, got int");
     assert_function_runtime_error(
-        "class Item {}; Item.value = 2",
-        "cannot assign member 'value' on class");
+        "class Item {}; debugprint Item.missing",
+        "class Item has no member 'missing'");
+    assert_function_runtime_error(
+        "class Item {}; Item.value = 2; Item.value()",
+        "member 'value' is not callable");
+    assert_function_runtime_error(
+        "class Item {}; Item.value = 2; var item = new Item; debugprint item.value",
+        "object Item has no member 'value'");
     assert_function_runtime_error(
         "class Item {}; var item = new Item; debugprint item.missing",
         "has no member 'missing'");

@@ -558,7 +558,21 @@ fun outer(start) {
 
 成员名和实参数量记录在 VM 的 member site 表中。内置类型的每种 `ValueType` 对应一份 `MemberDefinition`，其中分别保存 `fields` 和 `methods` 两个数组。字段访问生成 `GetMember`，成员调用生成 `CallMember`；执行时先查字段数组，再查方法数组。该机制不依赖接收者必须是堆对象，因此 `Int`、`Bool` 等基本类型以后也可以直接提供成员定义。
 
-用户定义 Object 使用同样的字段优先规则，但成员数据来自运行时对象：`std::unordered_map<std::string, Value>` fields 在 Object 上，`std::unordered_map<std::string, ClosureObject*>` methods 在它保留的 Class 上。`SetMember` 会覆盖已有 Object field，或者按名称动态创建一个新 field；仍不允许修改 Class 或内置类型。Class 与 Object 是不同的 `ValueType`；前者是可赋值的类值，后者才是 `new` 的结果。Object 析构时释放字段 Value，Class 析构时释放持有的 method closure。
+用户定义 Object 使用同样的字段优先规则，但成员数据来自运行时对象：`ValueFields`（即 `std::unordered_map<std::string, Value>`）保存在 Object 上，`std::unordered_map<std::string, ClosureObject*>` methods 保存在它持有的 Class 上。`SetMember` 会覆盖已有 Object field，或者按名称动态创建一个新 field。
+
+Class 值也拥有一份独立的 `ValueFields`，所以类定义完成后可以用普通成员赋值动态添加静态成员，不增加专门语法：
+
+```alang
+class Counter {}
+Counter.kind = 'counter'
+Counter.combine = fun(left, right) { return left + right }
+debugprint Counter.kind
+debugprint Counter.combine(20, 22)
+```
+
+静态成员可以保存任意 Value，包括函数。Class 函数字段按普通函数调用，不隐式传入 Class 或 `this`；Class 的方法表仍只用于 Object 实例的方法分派。Class 别名指向同一个 `ClassObject`，因此共享静态成员。Class 静态成员与 Object 实例字段彼此隔离，实例读取不会自动回退到 Class 静态成员。
+
+`ClassObject` 与 `ObjectInstance` 是并列的运行时对象，而不是继承关系。`ObjectInstance` 必须持有其 `class_value`，并具有隐式 `this` 的方法调用约定；Class 自身不满足这两项语义。二者只共享 `ValueFields` 容器及字段查找、赋值和释放辅助函数。Object 析构时释放实例字段并释放所持 Class，Class 析构时释放静态字段和 method closure。
 
 字段读取函数只接收对象并返回字段 `Value`，字段值可以是任意类型。字段与方法同名时字段优先；若这个字段是 `Function`，它会作为 method override 调用并隐式传入 `obj`。不与 method 同名的函数字段是普通 callback，不隐式传入 `obj`。两种路径都检查各自包含或不包含隐藏 receiver 后的参数数量。
 
