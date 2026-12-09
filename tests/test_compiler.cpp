@@ -562,6 +562,13 @@ fun increment(value) {
     return value + 1
 }
 
+fun makeReplacement(delta) {
+    fun replacement(receiver, value) {
+        return receiver.value + value + delta
+    }
+    return replacement
+}
+
 class Counter {
     fun init(value, callback) {
         this.value = value
@@ -609,24 +616,25 @@ first.value = 8
 debugprint reader()
 first.extra = 'dynamic'
 debugprint first.extra
-first.add = increment
+first.add = makeReplacement(1)
 debugprint first.add(41)
+debugprint second.add(1)
 
-fun makeAccumulatorClass() {
+fun makeAccumulatorClass(offset) {
     class Accumulator {
         fun init(start) {
             this.value = start
         }
 
         fun add(step) {
-            this.value = this.value + step
+            this.value = this.value + step + offset
             return this.value
         }
     }
     return Accumulator
 }
 
-var Generated = makeAccumulatorClass()
+var Generated = makeAccumulatorClass(10)
 var generated = new Generated
 generated.init(2)
 Generated = null
@@ -677,9 +685,10 @@ debugprint generated.value
         "type=bool false",
         "type=int 8",
         "type=string \"dynamic\"",
-        "type=int 42",
-        "type=int 5",
-        "type=int 5",
+        "type=int 50",
+        "type=int 11",
+        "type=int 15",
+        "type=int 15",
     };
     assert(vm.debug_output == expected);
 }
@@ -758,7 +767,6 @@ static void test_compile_errors() {
     for (const char* source : {
         "class Bad { fun value() { return 1 }; fun value() { return 2 } }",
         "class Bad { fun method(this) { return this } }",
-        "fun outer(seed) { class Bad { fun value() { return seed } }; return Bad }",
     }) {
         bool invalid_class = false;
         try {

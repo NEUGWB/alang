@@ -438,8 +438,7 @@ struct FunctionPrototype {
 
 struct ClassMethodPrototype {
     std::string name;
-    std::uint64_t entry;
-    std::size_t arity;
+    std::size_t function_prototype;
 };
 
 struct ClassPrototype {
@@ -537,6 +536,35 @@ struct VM {
         }
     }
 
+    ClosureObject* instantiate_closure(
+        const FunctionPrototype& prototype,
+        const char* kind) {
+        if (prototype.entry >= code.size()) {
+            error = "ip=" + std::to_string(ip) + ": invalid " + kind + " entry";
+            return nullptr;
+        }
+
+        ClosureObject* closure = new ClosureObject(
+            prototype.entry, prototype.arity);
+        for (const UpvalueDescriptor& descriptor : prototype.upvalues) {
+            UpvalueObject* upvalue = nullptr;
+            if (descriptor.from_local) {
+                upvalue = capture_upvalue(
+                    static_cast<std::size_t>(stack.fp) + descriptor.index);
+            } else if (current_closure != nullptr &&
+                       descriptor.index < current_closure->upvalues.size()) {
+                upvalue = current_closure->upvalues[descriptor.index];
+            } else {
+                closure->release();
+                error = "ip=" + std::to_string(ip) + ": invalid " + kind +
+                    " upvalue descriptor";
+                return nullptr;
+            }
+            closure->add_upvalue(upvalue);
+        }
+        return closure;
+    }
+
     bool begin_code_call(
         int base,
         int return_slot,
@@ -571,8 +599,8 @@ struct VM {
             return false;
         }
 
-        // current_closure 的 ownership 移入 FrameInfo；普通函数的新闭包由 VM
-        // 单独 retain。Class 方法没有闭包，因此 current_closure 设为 nullptr。
+        // current_closure 的 ownership 移入 FrameInfo；新调用的闭包由 VM
+        // 单独 retain。普通函数和 Class 方法共用 ClosureObject。
         const int caller_fp = stack.fp;
         call_stack.push_back({
             ip + 1, caller_fp, caller_fp + return_slot, current_closure});
@@ -752,9 +780,9 @@ struct VM {
                     const MemberSite& site = member_sites[site_index];
                     if (receiver.is_instance()) {
                         const ObjectInstance* instance = receiver.as_instance();
-                        const NamedValue* field = instance->find_field(site.name);
+                        const Value* field = instance->find_field(site.name);
                         if (field != nullptr) {
-                            stack.set_local(destination, field->value);
+                            stack.set_local(destination, *field);
                             ++ip;
                             break;
                         }
@@ -841,41 +869,56 @@ struct VM {
                     const Value& receiver = stack.local(receiver_index);
                     if (receiver.is_instance()) {
                         ObjectInstance* instance = receiver.as_instance();
-                        const NamedValue* field = instance->find_field(site.name);
+                        const Value* field = instance->find_field(site.name);
+                        ClosureObject* method = instance->find_method(site.name);
                         if (field != nullptr) {
-                            Value callee = field->value.retain_copy();
+                            Value callee = field->retain_copy();
                             if (!callee.is_function()) {
                                 error = "ip=" + std::to_string(ip) + ": member '" +
                                     site.name + "' is not callable";
                                 callee.release();
                                 return;
                             }
-                            const bool called = begin_value_call(
-                                base + 1,
-                                base,
-                                callee,
-                                static_cast<int>(site.argument_count));
+                            bool called = false;
+                            if (method != nullptr) {
+                                // 同名 Class method 槽决定调用约定：Object 字段中的
+                                // 闭包覆盖方法后，仍以 local[0] = this 的方式调用。
+                                ClosureObject* override_closure = callee.as_closure();
+                                called = begin_code_call(
+                                    base,
+                                    base,
+                                    override_closure->entry,
+                                    override_closure->arity,
+                                    static_cast<int>(site.argument_count + 1),
+                                    override_closure,
+                                    "method",
+                                    1);
+                            } else {
+                                // 不对应方法槽的函数字段仍是普通 callback，不注入 this。
+                                called = begin_value_call(
+                                    base + 1,
+                                    base,
+                                    callee,
+                                    static_cast<int>(site.argument_count));
+                            }
                             callee.release();
                             if (!called) return;
                             break;
                         }
 
-                        const RuntimeMethod* method = instance->find_method(site.name);
                         if (method == nullptr) {
                             error = "ip=" + std::to_string(ip) + ": object " +
                                 instance->class_value->class_name +
                                 " has no member '" + site.name + "'";
                             return;
                         }
-                        const std::uint64_t entry = method->entry;
-                        const std::size_t arity = method->arity;
                         const bool called = begin_code_call(
                             base,
                             base,
-                            entry,
-                            arity,
+                            method->entry,
+                            method->arity,
                             static_cast<int>(site.argument_count + 1),
-                            nullptr,
+                            method,
                             "method",
                             1);
                         if (!called) return;
@@ -1004,36 +1047,9 @@ struct VM {
                         return;
                     }
 
-                    const FunctionPrototype& prototype =
-                        function_prototypes[prototype_index];
-                    ClosureObject* closure = new ClosureObject(
-                        prototype.entry, prototype.arity);
-                    bool valid = prototype.entry < code.size();
-                    for (const UpvalueDescriptor& descriptor : prototype.upvalues) {
-                        UpvalueObject* upvalue = nullptr;
-                        if (descriptor.from_local) {
-                            upvalue = capture_upvalue(
-                                static_cast<std::size_t>(stack.fp) +
-                                descriptor.index);
-                        } else if (current_closure != nullptr &&
-                                   descriptor.index <
-                                       current_closure->upvalues.size()) {
-                            upvalue = current_closure->upvalues[descriptor.index];
-                        } else {
-                            valid = false;
-                            break;
-                        }
-                        closure->add_upvalue(upvalue);
-                    }
-                    if (!valid) {
-                        closure->release();
-                        char buf[128];
-                        std::snprintf(
-                            buf, sizeof(buf),
-                            "ip=%d: invalid closure upvalue descriptor", ip);
-                        error = buf;
-                        return;
-                    }
+                    ClosureObject* closure = instantiate_closure(
+                        function_prototypes[prototype_index], "closure");
+                    if (closure == nullptr) return;
 
                     Value value = Value::from_function(closure);
                     stack.set_local(destination, value);
@@ -1057,8 +1073,21 @@ struct VM {
                         class_prototypes[prototype_index];
                     ClassObject* class_object = new ClassObject(prototype.name);
                     for (const ClassMethodPrototype& method : prototype.methods) {
-                        class_object->add_method(
-                            method.name, method.entry, method.arity);
+                        if (method.function_prototype >= function_prototypes.size()) {
+                            class_object->release();
+                            error = "ip=" + std::to_string(ip) +
+                                ": invalid method prototype";
+                            return;
+                        }
+                        ClosureObject* closure = instantiate_closure(
+                            function_prototypes[method.function_prototype],
+                            "method closure");
+                        if (closure == nullptr) {
+                            class_object->release();
+                            return;
+                        }
+                        class_object->add_method(method.name, closure);
+                        closure->release();
                     }
 
                     Value value = Value::from_class(class_object);
@@ -1299,10 +1328,9 @@ inline void dump_bytecode(const VM& vm, std::FILE* output = stdout) {
             prototype.methods.size());
         for (const ClassMethodPrototype& method : prototype.methods) {
             std::fprintf(
-                output, "      method %s entry=%llu arity=%zu\n",
+                output, "      method %s prototype=%zu\n",
                 method.name.c_str(),
-                static_cast<unsigned long long>(method.entry),
-                method.arity);
+                method.function_prototype);
         }
     }
 

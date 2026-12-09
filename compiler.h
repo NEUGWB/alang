@@ -505,10 +505,15 @@ private:
         if (arity > MASK_C) {
             throw CompileError("too many method parameters");
         }
+        if (vm_.function_prototypes.size() > MASK_Bx) {
+            throw CompileError("too many function prototypes");
+        }
 
         const std::size_t skip_body = emit(iJump(0));
         const std::uint64_t entry = static_cast<std::uint64_t>(vm_.code.size());
-        FunctionContext child(nullptr, true);
+        const std::size_t prototype_index = vm_.function_prototypes.size();
+        vm_.function_prototypes.push_back(FunctionPrototype{entry, arity, {}});
+        FunctionContext child(context_, true);
         FunctionContext* outer = context_;
         context_ = &child;
         try {
@@ -527,8 +532,10 @@ private:
             throw;
         }
         context_ = outer;
+        vm_.function_prototypes[prototype_index].upvalues =
+            std::move(child.upvalues);
         patch_jump(skip_body, vm_.code.size());
-        return ClassMethodPrototype{method.name, entry, arity};
+        return ClassMethodPrototype{method.name, prototype_index};
     }
 
     void compile_function_definition(const FunctionDefinitionStatement& statement) {
@@ -559,8 +566,8 @@ private:
             }
         }
 
-        // 方法的状态统一通过 this 上的动态字段访问，不捕获类定义处的
-        // 外层局部变量。嵌套在方法中的普通函数仍可以捕获 this/方法局部量。
+        // Class 保存方法 ClosureObject。方法可以捕获类定义处的外层变量；
+        // 对象状态仍通过 this 上的动态字段访问。
         const int destination = allocate_register();
         ClassPrototype prototype;
         prototype.name = statement.name;

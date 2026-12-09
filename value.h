@@ -7,6 +7,7 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 #include <cassert>
 
@@ -259,40 +260,22 @@ static_assert(sizeof(Value) == 16, "Value must remain 16 bytes");
 static_assert(offsetof(Value, payload) == 0, "Value payload must start at offset 0");
 static_assert(offsetof(Value, type) == 15, "Value type must occupy the last byte");
 
-struct NamedValue {
-    std::string name;
-    Value value;
-};
-
-struct RuntimeMethod {
-    std::string name;
-    std::uint64_t entry;
-    std::size_t arity;
-};
-
 // Class 是可赋值的运行时值，只保存共享的方法表。
 struct ClassObject final : Object {
     std::string class_name;
-    std::vector<RuntimeMethod> methods;
+    std::unordered_map<std::string, ClosureObject*> methods;
 
     explicit ClassObject(std::string name) : class_name(std::move(name)) {}
+    ~ClassObject() override;
 
-    void add_method(std::string name, std::uint64_t entry, std::size_t arity) {
-        methods.push_back({std::move(name), entry, arity});
-    }
-
-    const RuntimeMethod* find_method(std::string_view name) const noexcept {
-        for (const RuntimeMethod& method : methods) {
-            if (method.name == name) return &method;
-        }
-        return nullptr;
-    }
+    void add_method(std::string name, ClosureObject* closure);
+    ClosureObject* find_method(const std::string& name) const;
 };
 
 // Object 实例持有 Class；字段可在运行时动态添加，方法由 Class 共享。
 struct ObjectInstance final : Object {
     ClassObject* class_value;
-    std::vector<NamedValue> fields;
+    std::unordered_map<std::string, Value> fields;
 
     explicit ObjectInstance(ClassObject* source) : class_value(source) {
         assert(class_value != nullptr);
@@ -300,36 +283,32 @@ struct ObjectInstance final : Object {
     }
 
     ~ObjectInstance() override {
-        for (NamedValue& field : fields) field.value.release();
+        for (auto& field : fields) field.second.release();
         class_value->release();
     }
 
-    NamedValue* find_field(std::string_view name) noexcept {
-        for (NamedValue& field : fields) {
-            if (field.name == name) return &field;
-        }
-        return nullptr;
+    Value* find_field(const std::string& name) {
+        const auto found = fields.find(name);
+        return found == fields.end() ? nullptr : &found->second;
     }
 
-    const NamedValue* find_field(std::string_view name) const noexcept {
-        for (const NamedValue& field : fields) {
-            if (field.name == name) return &field;
-        }
-        return nullptr;
+    const Value* find_field(const std::string& name) const {
+        const auto found = fields.find(name);
+        return found == fields.end() ? nullptr : &found->second;
     }
 
-    const RuntimeMethod* find_method(std::string_view name) const noexcept {
+    ClosureObject* find_method(const std::string& name) const {
         return class_value->find_method(name);
     }
 
-    void set_field(std::string_view name, const Value& value) {
-        if (NamedValue* field = find_field(name)) {
+    void set_field(const std::string& name, const Value& value) {
+        if (Value* field = find_field(name)) {
             Value copy = value.retain_copy();
-            field->value.release();
-            field->value = copy;
+            field->release();
+            *field = copy;
             return;
         }
-        fields.push_back({std::string(name), value.retain_copy()});
+        fields.emplace(name, value.retain_copy());
     }
 };
 
@@ -551,6 +530,30 @@ struct ClosureObject final : Object {
         upvalues.push_back(upvalue);
     }
 };
+
+inline ClassObject::~ClassObject() {
+    for (auto& method : methods) {
+        method.second->release();
+    }
+}
+
+inline void ClassObject::add_method(
+    std::string name,
+    ClosureObject* closure) {
+    assert(closure != nullptr);
+    closure->retain();
+    const auto result = methods.emplace(std::move(name), closure);
+    if (!result.second) {
+        result.first->second->release();
+        result.first->second = closure;
+    }
+}
+
+inline ClosureObject* ClassObject::find_method(
+    const std::string& name) const {
+    const auto found = methods.find(name);
+    return found == methods.end() ? nullptr : found->second;
+}
 
 inline Value Value::from_function(ClosureObject* closure) noexcept {
     return from_object(static_cast<Object*>(closure), ValueType::Function);

@@ -413,9 +413,11 @@ StatementList program = Parser(source).parse_program();
 
 `new` 得到的 Object 起初没有任何字段。执行 `object.name = value` 时，字段不存在就动态添加，已经存在就覆盖；不同 Object 的字段表彼此独立。运行时不限制字段集合，类似 Python `__slots__` 的固定布局约束以后交给 lint 或静态分析实现，不进入当前运行时语义。字段可以与 Class method 同名，并优先于 method，因此赋值后会遮蔽该对象上的同名 method。
 
-Object 保存自己的 fields，并保留其 Class；methods 只保存在 Class 上，由该类的所有 Object 共享。语言方法会隐式获得局部变量 `this`，显式形参从它之后开始。`object.method(arguments)` 调用 method 时会把 Object 作为 `this` 注入；如果命中的 field 本身是 Function，则按普通函数调用，只传入括号内的显式参数。
+Object 保存自己的 fields，并保留其 Class；fields 和 methods 都使用按名称索引的 `std::unordered_map`，methods 只保存在 Class 上，由该类的所有 Object 共享。语言方法会隐式获得局部变量 `this`，显式形参从它之后开始。`object.method(arguments)` 调用 method 时会把 Object 作为 `this` 注入。
 
-当前不实现构造函数。`new ClassVariable` 后没有参数和括号，也不会自动调用名为 `init` 的方法；需要初始化时，用户显式执行 `object.init(arguments)`。类方法不捕获类定义外围的局部变量，持久状态统一保存在 `this` 的动态字段中。同类方法之间通过 `this.otherMethod()` 调用。方法内部显式定义的普通嵌套函数仍可以按普通闭包规则捕获 `this`、参数和方法局部变量。
+调用函数字段时由 Class method 槽决定调用约定：若该字段与 Class method 同名，它就是对象级 method override，调用时仍注入 Object；否则它是普通 callback，只接收括号内的显式参数。这使 `object.method = replacement` 可以只覆盖一个 Object 的方法，同时保留 `object.callback = callback` 的普通函数语义。覆盖方法的闭包需要把 receiver 声明为自己的第一个形参，例如 `fun replacement(self, value) { ... }`。
+
+当前不实现构造函数。`new ClassVariable` 后没有参数和括号，也不会自动调用名为 `init` 的方法；需要初始化时，用户显式执行 `object.init(arguments)`。Class method 使用与普通函数相同的 `ClosureObject`，因此可以捕获类定义外围的局部变量；对象自身的持久状态仍通常保存在 `this` 的动态字段中。同类方法之间通过 `this.otherMethod()` 调用。方法内部显式定义的普通嵌套函数也可以按普通闭包规则捕获 `this`、参数和方法局部变量。
 
 变量声明必须提供初始值。解析器只建立 AST；重复声明和未声明变量由编译阶段检查，作用域和赋值类型检查尚未实现。
 
@@ -476,11 +478,11 @@ vm.run();
 
 函数体字节码放在定义语句的跳转之后，顶层顺序执行时先跳过函数体，再由 `MakeClosure` 根据函数原型创建闭包并写入函数名对应的 local。调用表达式把实参复制到连续 local 槽，并使用 `CallValue` 创建新调用帧；参数成为新帧的 `local[0..n)`。编译器生成的 `ReturnValue` 会先保存结果并关闭当前帧的 open upvalue，再把一个返回值放回调用者的调用基址。
 
-`ClassPrototype` 记录类名以及每个方法的字节码入口和参数数量；`MakeClass` 将这些元数据复制到 Class Value。Class method 不创建 `ClosureObject`，也没有 upvalue。`NewObject` 检查操作数确实是 Class，再创建空字段表并让 Object 保留该 Class。成员读取、赋值和调用分别使用 `GetMember`、`SetMember` 和 `CallMember`。
+`ClassPrototype` 记录类名以及每个方法对应的函数原型；`MakeClass` 根据函数原型创建 `ClosureObject` 并存入 Class 的方法哈希表。Class method 与普通函数复用相同的入口、arity、upvalue 和引用计数实现。`NewObject` 检查操作数确实是 Class，再创建空字段哈希表并让 Object 保留该 Class。成员读取、赋值和调用分别使用 `GetMember`、`SetMember` 和 `CallMember`。
 
 编译成员调用时会直接生成固定布局：调用基址 `base` 保存 receiver，并同时作为返回值槽；显式实参依次放在 `base+1` 开始的位置。命中 Object method 后，`CallMember` 直接以 `base` 建立 VM 帧，因此方法看到的 `local[0]` 是 `this`，源码第一个显式形参是 `local[1]`，不需要在运行时移动参数。方法的运行时 arity 等于“显式形参数量 + 1”，隐藏参数仍由调用 ABI 提供，不需要用户显式填写。
 
-如果同名 Object field 是 Function，则它从 `base+1` 建立普通函数帧，只接收源码中写出的显式参数。调用帧会单独记录返回槽，所以函数返回值仍写回 `base`。这样字段函数不接收 receiver，方法接收 `this`，两条动态分派路径都不需要搬移参数。
+如果同名 Object field 是 Function，VM 会继续查询 Class 是否存在同名 method。存在时字段闭包作为 method override 从 `base` 建帧并接收 receiver；不存在时作为普通 callback 从 `base+1` 建帧，只接收源码中写出的显式参数。调用帧会单独记录返回槽，所以两者的返回值都写回 `base`，且都不需要搬移参数。
 
 `Function` Value 的 payload 开头保存 `ClosureObject*`。闭包对象包含字节码入口、参数数量和一组 `UpvalueObject*`；函数复制和赋值通过现有引用计数共享同一个闭包对象，函数相等比较采用闭包对象身份。
 
@@ -530,9 +532,9 @@ fun outer(start) {
 
 成员名和实参数量记录在 VM 的 member site 表中。内置类型的每种 `ValueType` 对应一份 `MemberDefinition`，其中分别保存 `fields` 和 `methods` 两个数组。字段访问生成 `GetMember`，成员调用生成 `CallMember`；执行时先查字段数组，再查方法数组。该机制不依赖接收者必须是堆对象，因此 `Int`、`Bool` 等基本类型以后也可以直接提供成员定义。
 
-用户定义 Object 使用同样的字段优先规则，但成员数据来自运行时对象：fields 在 Object 上，methods 在它保留的 Class 上。`SetMember` 会覆盖已有 Object field，或者按名称动态创建一个新 field；仍不允许修改 Class 或内置类型。Class 与 Object 是不同的 `ValueType`；前者是可赋值的类值，后者才是 `new` 的结果。
+用户定义 Object 使用同样的字段优先规则，但成员数据来自运行时对象：`std::unordered_map<std::string, Value>` fields 在 Object 上，`std::unordered_map<std::string, ClosureObject*>` methods 在它保留的 Class 上。`SetMember` 会覆盖已有 Object field，或者按名称动态创建一个新 field；仍不允许修改 Class 或内置类型。Class 与 Object 是不同的 `ValueType`；前者是可赋值的类值，后者才是 `new` 的结果。Object 析构时释放字段 Value，Class 析构时释放持有的 method closure。
 
-字段读取函数只接收对象并返回字段 `Value`，字段值可以是任意类型。如果字段值为 `Function`，`obj.fun(arguments)` 会把它当作普通函数调用，只传入括号内的显式参数，不隐式传入 `obj`。方法回调则接收 `obj` 作为 receiver，并另外接收显式参数。字段与方法同名时字段优先；若函数字段的形参数量不匹配，沿用普通函数调用错误。
+字段读取函数只接收对象并返回字段 `Value`，字段值可以是任意类型。字段与方法同名时字段优先；若这个字段是 `Function`，它会作为 method override 调用并隐式传入 `obj`。不与 method 同名的函数字段是普通 callback，不隐式传入 `obj`。两种路径都检查各自包含或不包含隐藏 receiver 后的参数数量。
 
 字符串当前提供：
 
