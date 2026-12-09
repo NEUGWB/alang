@@ -478,7 +478,9 @@ vm.run();
 
 `ClassPrototype` 记录类名以及每个方法的字节码入口和参数数量；`MakeClass` 将这些元数据复制到 Class Value。Class method 不创建 `ClosureObject`，也没有 upvalue。`NewObject` 检查操作数确实是 Class，再创建空字段表并让 Object 保留该 Class。成员读取、赋值和调用分别使用 `GetMember`、`SetMember` 和 `CallMember`。
 
-Object method 调用时，`CallMember` 把显式实参整体右移一格，将 receiver Object 放到调用基址，然后直接以方法入口建立 VM 帧。因此方法看到的 `local[0]` 是 `this`，源码第一个显式形参是 `local[1]`。方法的运行时 arity 等于“显式形参数量 + 1”；调用者仍然只填写显式参数，隐藏的一个参数由 VM 注入。字段 Function 走普通 `CallValue` 约定，不执行这一步。
+编译成员调用时会直接生成固定布局：调用基址 `base` 保存 receiver，并同时作为返回值槽；显式实参依次放在 `base+1` 开始的位置。命中 Object method 后，`CallMember` 直接以 `base` 建立 VM 帧，因此方法看到的 `local[0]` 是 `this`，源码第一个显式形参是 `local[1]`，不需要在运行时移动参数。方法的运行时 arity 等于“显式形参数量 + 1”，隐藏参数仍由调用 ABI 提供，不需要用户显式填写。
+
+如果同名 Object field 是 Function，则它从 `base+1` 建立普通函数帧，只接收源码中写出的显式参数。调用帧会单独记录返回槽，所以函数返回值仍写回 `base`。这样字段函数不接收 receiver，方法接收 `this`，两条动态分派路径都不需要搬移参数。
 
 `Function` Value 的 payload 开头保存 `ClosureObject*`。闭包对象包含字节码入口、参数数量和一组 `UpvalueObject*`；函数复制和赋值通过现有引用计数共享同一个闭包对象，函数相等比较采用闭包对象身份。
 

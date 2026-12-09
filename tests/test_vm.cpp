@@ -84,7 +84,7 @@ static Value function_field(
     assert(receiver.is_int());
     assert(receiver.as_int() == 40);
     out_error = nullptr;
-    return Value::from_function(9, 1);
+    return Value::from_function(11, 1);
 }
 
 static Value add_method(
@@ -128,12 +128,14 @@ static void test_function_field_and_receiver_method() {
     vm.code = {
         iLoadConst(0, 0),       // receiver = 40
         iLoadConst(1, 1),       // argument = 2
-        iMove(2, 1),            // field function explicit argument starts at base
-        iCallMember(2, 0, 0),   // calls field value as fun(2), without receiver
+        iMove(2, 0),            // base = receiver / return slot
+        iMove(3, 1),            // field function argument starts at base+1
+        iCallMember(2, 2, 0),   // calls field value as fun(2), without receiver
         iPrintLocal(2),         // 3
-        iLoadConst(3, 1),
-        iCallMember(3, 0, 1),   // method receives receiver 40 and explicit argument 2
-        iPrintLocal(3),         // 42
+        iMove(4, 0),            // method local[0] = receiver
+        iMove(5, 1),            // method local[1] = explicit argument
+        iCallMember(4, 4, 1),   // method receives receiver 40 without moving arguments
+        iPrintLocal(4),         // 42
         iHalt(),
         iLoadConst(1, 2),       // function field body: argument + 1
         iAdd(0, 0, 1),

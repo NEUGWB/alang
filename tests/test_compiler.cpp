@@ -641,6 +641,17 @@ debugprint generated.value
     const int first_slot = compiler.variable_slot("first");
     const int second_slot = compiler.variable_slot("second");
     compiler.finish();
+
+    std::size_t member_call_count = 0;
+    for (const Instruction instruction : vm.code) {
+        if (GET_OP(instruction) != Op::CallMember) continue;
+        ++member_call_count;
+        // 新的成员调用 ABI 在编译期把 receiver 放入 base，显式参数从
+        // base+1 开始；VM 不应再为了注入 this 而移动参数。
+        assert(GET_A(instruction) == GET_B(instruction));
+    }
+    assert(member_call_count != 0);
+
     vm.run();
 
     assert(vm.error.empty());

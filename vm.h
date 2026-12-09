@@ -48,7 +48,7 @@ enum class Op : uint8_t {
     ToBool,     // iABC  A,B    : local[A] = bool(local[B])
     GetMember,  // iABC  A,B,C  : local[A] = local[B].member_sites[C]
     SetMember,  // iABC  A,B,C  : local[A].member_sites[C] = local[B]
-    CallMember, // iABC  A,B,C  : 调用字段函数或方法；显式参数从 local[A] 开始
+    CallMember, // iABC  A,B,C  : 调用字段函数或方法；local[A] 是 receiver/返回槽
     Eq,         // iABC  A,B,C  : local[A] = local[B] == local[C]
     Ne,         // iABC  A,B,C  : local[A] = local[B] != local[C]
     Lt,         // iABC  A,B,C  : local[A] = local[B] <  local[C]
@@ -419,8 +419,9 @@ inline Value cmp_eval(char op, const Value& lhs, const Value& rhs, const char*& 
 // 这样值栈上参数与局部变量连续，返回值可直接覆盖参数位置，天然栈平衡。
 // ============================================================================
 struct FrameInfo {
-    int ret_ip;  // 返回地址（调用指令的下一条）
-    int old_fp;  // 调用者的帧指针
+    int ret_ip;      // 返回地址（调用指令的下一条）
+    int old_fp;      // 调用者的帧指针
+    int return_slot; // 返回值在整个值栈中的绝对下标
     ClosureObject* old_closure; // 暂存调用者对当前闭包的 owning 引用
 };
 
@@ -538,6 +539,7 @@ struct VM {
 
     bool begin_code_call(
         int base,
+        int return_slot,
         std::uint64_t target,
         std::size_t arity,
         int nargs,
@@ -571,15 +573,21 @@ struct VM {
 
         // current_closure 的 ownership 移入 FrameInfo；普通函数的新闭包由 VM
         // 单独 retain。Class 方法没有闭包，因此 current_closure 设为 nullptr。
-        call_stack.push_back({ip + 1, stack.fp, current_closure});
+        const int caller_fp = stack.fp;
+        call_stack.push_back({
+            ip + 1, caller_fp, caller_fp + return_slot, current_closure});
         if (closure != nullptr) closure->retain();
-        stack.fp += base;
+        stack.fp = caller_fp + base;
         current_closure = closure;
         ip = static_cast<int>(target);
         return true;
     }
 
-    bool begin_value_call(int base, const Value& callee, int nargs) {
+    bool begin_value_call(
+        int base,
+        int return_slot,
+        const Value& callee,
+        int nargs) {
         if (!callee.is_function()) {
             char buf[128];
             std::snprintf(buf, sizeof(buf), "ip=%d: call target must be function", ip);
@@ -590,6 +598,7 @@ struct VM {
         ClosureObject* closure = callee.as_closure();
         return begin_code_call(
             base,
+            return_slot,
             closure->entry,
             closure->arity,
             nargs,
@@ -826,7 +835,8 @@ struct VM {
                         return;
                     }
 
-                    // base+n 为字段函数的临时槽；ensure 可能扩容，必须先于取引用。
+                    // base 保存 receiver/返回值，显式参数位于 base+1 ... base+n。
+                    // ensure 可能扩容，必须先于取 receiver 引用。
                     stack.local(base + static_cast<int>(site.argument_count));
                     const Value& receiver = stack.local(receiver_index);
                     if (receiver.is_instance()) {
@@ -841,6 +851,7 @@ struct VM {
                                 return;
                             }
                             const bool called = begin_value_call(
+                                base + 1,
                                 base,
                                 callee,
                                 static_cast<int>(site.argument_count));
@@ -856,16 +867,10 @@ struct VM {
                                 " has no member '" + site.name + "'";
                             return;
                         }
-                        Value object = receiver.retain_copy();
                         const std::uint64_t entry = method->entry;
                         const std::size_t arity = method->arity;
-                        for (std::size_t i = site.argument_count; i > 0; --i) {
-                            stack.set_local(
-                                base + static_cast<int>(i),
-                                stack.local(base + static_cast<int>(i - 1)));
-                        }
-                        stack.set_local(base, object);
                         const bool called = begin_code_call(
+                            base,
                             base,
                             entry,
                             arity,
@@ -873,14 +878,13 @@ struct VM {
                             nullptr,
                             "method",
                             1);
-                        object.release();
                         if (!called) return;
                         break;
                     }
                     const MemberDefinition& definition = resolve_members(receiver.type);
 
                     // 字段优先于同名方法。字段值若为 Function，按普通函数调用，
-                    // 参数从 base 开始，不把 receiver 隐式插入参数列表。
+                    // 参数从 base+1 开始，返回值仍写入 base，不把 receiver 传入。
                     const FieldDefinition* field = find_field(definition, site.name);
                     if (field != nullptr) {
                         const char* member_error = nullptr;
@@ -897,14 +901,13 @@ struct VM {
                             return;
                         }
 
-                        const int function_slot =
-                            base + static_cast<int>(site.argument_count);
-                        stack.set_local(function_slot, callee);
+                        const bool called = begin_value_call(
+                            base + 1,
+                            base,
+                            callee,
+                            static_cast<int>(site.argument_count));
                         callee.release();
-                        if (!begin_value_call(
-                                base,
-                                stack.local(function_slot),
-                                static_cast<int>(site.argument_count))) {
+                        if (!called) {
                             return;
                         }
                         break;
@@ -920,7 +923,7 @@ struct VM {
 
                     const Value* arguments = site.argument_count == 0
                         ? nullptr
-                        : &stack.local(base);
+                        : &stack.local(base + 1);
                     const char* member_error = nullptr;
                     Value result = method->function(
                         receiver,
@@ -1123,8 +1126,10 @@ struct VM {
                     int target = GET_Bx(ins);
                     // 参数已由调用者压在栈顶：stack[sp-nargs .. sp-1]
                     // 保存帧元信息到 call_stack，参数成为被调函数的 local[0..nargs-1]
-                    call_stack.push_back({ip + 1, stack.fp, current_closure});
-                    stack.fp = stack.size() - nargs;
+                    const int frame_base = stack.size() - nargs;
+                    call_stack.push_back({
+                        ip + 1, stack.fp, frame_base, current_closure});
+                    stack.fp = frame_base;
                     current_closure = nullptr;
                     ip = target;
                     break;
@@ -1135,7 +1140,7 @@ struct VM {
                     const int function = GET_B(ins);
                     const int nargs = GET_C(ins);
                     const Value& callee = stack.local(function);
-                    if (!begin_value_call(base, callee, nargs)) return;
+                    if (!begin_value_call(base, base, callee, nargs)) return;
                     break;
                 }
 
@@ -1149,10 +1154,20 @@ struct VM {
                         error = buf;
                         return;
                     }
-                    // 必须在截断栈之前关闭当前帧的 open upvalue。
-                    close_upvalues(static_cast<std::size_t>(stack.fp));
-                    stack.truncate(stack.fp + nret);
                     FrameInfo fi = call_stack.back();
+                    std::vector<Value> results;
+                    results.reserve(static_cast<std::size_t>(nret));
+                    for (int i = 0; i < nret; ++i) {
+                        results.push_back(stack.local(i).retain_copy());
+                    }
+
+                    // 必须在覆盖返回槽和截断栈之前关闭当前帧的 open upvalue。
+                    close_upvalues(static_cast<std::size_t>(stack.fp));
+                    for (int i = 0; i < nret; ++i) {
+                        stack.set_at(fi.return_slot + i, results[static_cast<std::size_t>(i)]);
+                        results[static_cast<std::size_t>(i)].release();
+                    }
+                    stack.truncate(fi.return_slot + nret);
                     call_stack.pop_back();
                     if (current_closure != nullptr) current_closure->release();
                     stack.fp = fi.old_fp;
@@ -1172,16 +1187,16 @@ struct VM {
                         return;
                     }
 
-                    // 先保留结果，再关闭 upvalue。这样即使 source 是 local[0]，
-                    // 也不会为了写返回值而提前污染捕获的第一个参数。
+                    // 先保留结果，再关闭 upvalue。返回槽可以与帧起点不同：
+                    // 字段函数从 receiver 后建帧，但仍把结果写回 receiver 槽。
                     Value result = stack.local(source).retain_copy();
                     const int frame_base = stack.fp;
+                    FrameInfo fi = call_stack.back();
                     close_upvalues(static_cast<std::size_t>(frame_base));
-                    stack.set_local(0, result);
-                    stack.truncate(frame_base + 1);
+                    stack.set_at(fi.return_slot, result);
+                    stack.truncate(fi.return_slot + 1);
                     result.release();
 
-                    FrameInfo fi = call_stack.back();
                     call_stack.pop_back();
                     if (current_closure != nullptr) current_closure->release();
                     stack.fp = fi.old_fp;

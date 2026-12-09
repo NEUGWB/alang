@@ -328,15 +328,16 @@ private:
             arguments.push_back(compile_expr(*argument));
         }
 
-        // 参数位于 base ... base+n-1，返回值最终覆盖 base。
-        // base+n 预留给字段为 Function 时保存被调用值；方法调用不会使用它。
+        // base 同时保存 receiver 和返回值；显式参数从 base+1 开始。
+        // 这样方法可直接把 base 当作 this，无需在运行时后移参数。
         const int base = allocate_register();
         for (std::size_t i = 0; i < arguments.size(); ++i) allocate_register();
+        emit(iMove(base, receiver));
         for (std::size_t i = 0; i < arguments.size(); ++i) {
-            emit(iMove(base + static_cast<int>(i), arguments[i]));
+            emit(iMove(base + 1 + static_cast<int>(i), arguments[i]));
         }
         const int site = add_member_site(member.name, arguments.size());
-        emit(iCallMember(base, receiver, site));
+        emit(iCallMember(base, base, site));
         return base;
     }
 
