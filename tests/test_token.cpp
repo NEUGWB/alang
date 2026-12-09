@@ -24,9 +24,7 @@ static void expect_current(TokenStream& tokens, const ExpectedToken& expected) {
 }
 
 template <std::size_t Size>
-static void expect_all(
-    std::string_view source,
-    const std::array<ExpectedToken, Size>& expected) {
+static void expect_all(std::string_view source, const std::array<ExpectedToken, Size>& expected) {
     TokenStream tokens(source);
     for (const ExpectedToken& item : expected) {
         expect_current(tokens, item);
@@ -36,8 +34,7 @@ static void expect_all(
 }
 
 static void test_generator_and_identifiers() {
-    constexpr std::string_view source =
-        "fn ready ? (value_1) { let result = value_1>=empty ! ; return result; }";
+    constexpr std::string_view source = "fn ready ? (value_1) { let result = value_1>=empty ! ; return result; }";
     constexpr std::array<ExpectedToken, 19> expected = {{
         {TokenType::Key, "fn", 1, 1},
         {TokenType::Id, "ready", 1, 4},
@@ -75,11 +72,7 @@ static void test_generator_and_identifiers() {
     for (std::size_t i = 2; i < expected.size(); ++i) {
         expect_current(tokens, expected[i]);
         const Token token = tokens.consume();
-        std::printf(
-            "%-6s %-12s @ %zu:%zu\n",
-            token_type_name(token.type),
-            token.text.c_str(),
-            token.line,
+        std::printf("%-6s %-12s @ %zu:%zu\n", token_type_name(token.type), token.text.c_str(), token.line,
             token.column);
     }
     assert(tokens.done());
@@ -107,8 +100,7 @@ static void test_keyword_operators() {
 }
 
 static void test_numbers() {
-    constexpr std::string_view source =
-        "0 42 1_000 12.34 1_234.56 0.1_234 7. 8, end";
+    constexpr std::string_view source = "0 42 1_000 12.34 1_234.56 0.1_234 7. 8, end";
     constexpr std::array<ExpectedToken, 11> expected = {{
         {TokenType::Int, "0", 1, 1},
         {TokenType::Int, "42", 1, 3},
@@ -134,8 +126,7 @@ static void test_numbers() {
 }
 
 static void test_strings_and_comments() {
-    constexpr std::string_view source =
-        "'hello' 'it\\'s' # comment until line end\n'next' # final comment";
+    constexpr std::string_view source = "'hello' 'it\\'s' # comment until line end\n'next' # final comment";
     constexpr std::array<ExpectedToken, 4> expected = {{
         {TokenType::String, "'hello'", 1, 1},
         {TokenType::String, "'it\\'s'", 1, 9},
@@ -175,17 +166,67 @@ static void test_newlines() {
 
 static void test_all_operators() {
     constexpr std::array<std::string_view, 57> expected = {{
-        "...", "<<=", ">>=", "**=", "??=", "&&=", "||=", "::=",
-        "==", "!=", "<=", ">=", "&&", "||", "++", "--", "+=", "-=",
-        "*=", "/=", "%=", "->", "=>", "::", "<<", ">>", "&=", "|=",
-        "??", "?.", "**", "..", "//", "+", "-", "*", "/", "%", "=",
-        "<", ">", "!", "&", "|", "~", "?", ":", ".", ",", ";",
-        "(", ")", "[", "]", "{", "}", "@",
+        "...",
+        "<<=",
+        ">>=",
+        "**=",
+        "??=",
+        "&&=",
+        "||=",
+        "::=",
+        "==",
+        "!=",
+        "<=",
+        ">=",
+        "&&",
+        "||",
+        "++",
+        "--",
+        "+=",
+        "-=",
+        "*=",
+        "/=",
+        "%=",
+        "->",
+        "=>",
+        "::",
+        "<<",
+        ">>",
+        "&=",
+        "|=",
+        "??",
+        "?.",
+        "**",
+        "..",
+        "//",
+        "+",
+        "-",
+        "*",
+        "/",
+        "%",
+        "=",
+        "<",
+        ">",
+        "!",
+        "&",
+        "|",
+        "~",
+        "?",
+        ":",
+        ".",
+        ",",
+        ";",
+        "(",
+        ")",
+        "[",
+        "]",
+        "{",
+        "}",
+        "@",
     }};
-    constexpr std::string_view source =
-        "... <<= >>= **= ??= &&= ||= ::= == != <= >= && || ++ -- += -= "
-        "*= /= %= -> => :: << >> &= |= ?? ?. ** .. // + - * / % = < > ! "
-        "& | ~ ? : . , ; ( ) [ ] { } @";
+    constexpr std::string_view source = "... <<= >>= **= ??= &&= ||= ::= == != <= >= && || ++ -- += -= "
+                                        "*= /= %= -> => :: << >> &= |= ?? ?. ** .. // + - * / % = < > ! "
+                                        "& | ~ ? : . , ; ( ) [ ] { } @";
 
     TokenStream tokens(source);
     for (const std::string_view op : expected) {
@@ -198,11 +239,22 @@ static void test_all_operators() {
 }
 
 static void test_ambiguity_and_errors() {
-    TokenStream tokens(
-        "left!=right check ! ( ) cond?yes:no # ignored\n_ok2");
+    TokenStream tokens("left!=right check ! ( ) cond?yes:no # ignored\n_ok2");
     constexpr std::array<std::string_view, 14> expected = {{
-        "left", "!=", "right", "check", "!", "(", ")",
-        "cond", "?", "yes", ":", "no", "\n", "_ok2",
+        "left",
+        "!=",
+        "right",
+        "check",
+        "!",
+        "(",
+        ")",
+        "cond",
+        "?",
+        "yes",
+        ":",
+        "no",
+        "\n",
+        "_ok2",
     }};
 
     std::size_t count = 0;
@@ -224,7 +276,11 @@ static void test_ambiguity_and_errors() {
     // 最长合法前缀：复合运算符保持完整，独立标点无需空格分隔。
     TokenStream adjacent("()>=).");
     constexpr std::array<std::string_view, 5> adjacent_expected = {{
-        "(", ")", ">=", ")", ".",
+        "(",
+        ")",
+        ">=",
+        ")",
+        ".",
     }};
     for (const std::string_view expected_token : adjacent_expected) {
         assert(adjacent.consume().text == expected_token);

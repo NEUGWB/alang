@@ -1,0 +1,14 @@
+BasedOnStyle: LLVM
+IndentWidth: 4
+ContinuationIndentWidth: 4
+AlignAfterOpenBracket: DontAlign
+BinPackParameters: true
+AllowAllParametersOfDeclarationOnNextLine: false
+PenaltyBreakOpenParenthesis: 100
+TabWidth: 4
+UseTab: Never
+AccessModifierOffset: -4
+IndentCaseLabels: true
+NamespaceIndentation: None
+PointerAlignment: Left
+ColumnLimit: 120

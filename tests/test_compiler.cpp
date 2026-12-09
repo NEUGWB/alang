@@ -1,5 +1,5 @@
-#include "compiler.h"
 #include "array.h"
+#include "compiler.h"
 #include "stdout_capture.h"
 
 #include <cassert>
@@ -17,21 +17,20 @@ static int native_method_echo(VM& vm) {
 }
 
 static void test_compile_and_run_program() {
-    StatementList program = Parser(
-        "var total = 1 + 2 * 3; "
-        "total = total * 2 + 1; "
-        "print(total); "
-        "print('hello' .. ' world'); "
-        "print(null); "
-        "print(1.5); "
-        "print(false and ( 1 / 0 ) ); "
-        "print(~1 & 7); "
-        "print(7 // 2); "
-        "print(7 % 2); "
-        "print(!null); "
-        "print(1 < 2 and 3 != 4); "
-        "return total"
-    ).parse_program();
+    StatementList program = Parser("var total = 1 + 2 * 3; "
+                                   "total = total * 2 + 1; "
+                                   "print(total); "
+                                   "print('hello' .. ' world'); "
+                                   "print(null); "
+                                   "print(1.5); "
+                                   "print(false and ( 1 / 0 ) ); "
+                                   "print(~1 & 7); "
+                                   "print(7 // 2); "
+                                   "print(7 % 2); "
+                                   "print(!null); "
+                                   "print(1 < 2 and 3 != 4); "
+                                   "return total")
+                                .parse_program();
 
     VM vm;
     StdoutCapture output;
@@ -59,31 +58,30 @@ static void test_compile_and_run_program() {
 }
 
 static void test_boolean_operations() {
-    auto program = Parser(
-        "print(true and true); "
-        "print(true and false); "
-        "print(false and true); "
-        "print(false and false); "
-        "print(true or true); "
-        "print(true or false); "
-        "print(false or true); "
-        "print(false or false); "
-        "print(!true); "
-        "print(!false); "
-        "print(!null); "
-        "print(!''); "
-        "print(!'text'); "
-        "print(false and ( 1 / 0 ) ); "
-        "print(true or ( 1 / 0 ) ); "
-        "print('' and ( 1 / 0 ) ); "
-        "print('text' or ( 1 / 0 ) ); "
-        "print('' or true); "
-        "print('text' and false); "
-        "print(1 < 2); "
-        "print(1 >= 2); "
-        "print(1 == 1); "
-        "print(1 != 1)"
-    ).parse_program();
+    auto program = Parser("print(true and true); "
+                          "print(true and false); "
+                          "print(false and true); "
+                          "print(false and false); "
+                          "print(true or true); "
+                          "print(true or false); "
+                          "print(false or true); "
+                          "print(false or false); "
+                          "print(!true); "
+                          "print(!false); "
+                          "print(!null); "
+                          "print(!''); "
+                          "print(!'text'); "
+                          "print(false and ( 1 / 0 ) ); "
+                          "print(true or ( 1 / 0 ) ); "
+                          "print('' and ( 1 / 0 ) ); "
+                          "print('text' or ( 1 / 0 ) ); "
+                          "print('' or true); "
+                          "print('text' and false); "
+                          "print(1 < 2); "
+                          "print(1 >= 2); "
+                          "print(1 == 1); "
+                          "print(1 != 1)")
+                       .parse_program();
 
     VM vm;
     StdoutCapture output;
@@ -195,7 +193,8 @@ if ( false ) {
     print(1 / 0)
 }
 return result
-)").parse_program();
+)")
+                       .parse_program();
 
     VM vm;
     StdoutCapture output;
@@ -230,7 +229,8 @@ while ( i < 6 ) {
 }
 print(i)
 print(sum)
-)").parse_program();
+)")
+                       .parse_program();
 
     VM vm;
     StdoutCapture output;
@@ -271,7 +271,8 @@ while ( outer < 3 ) {
 }
 print(outer)
 print(count)
-)").parse_program();
+)")
+                       .parse_program();
 
     VM vm;
     StdoutCapture output;
@@ -306,7 +307,8 @@ print(four(5))
 print(apply(add, 8, 9))
 print(add == alias)
 return add
-)").parse_program();
+)")
+                       .parse_program();
 
     VM vm;
     StdoutCapture output;
@@ -337,7 +339,8 @@ fun factorial(n) {
     return n * factorial(n - 1)
 }
 print(factorial(5))
-)").parse_program();
+)")
+                       .parse_program();
 
     VM vm;
     StdoutCapture output;
@@ -359,7 +362,8 @@ fun announce(value) {
 }
 announce('called')
 print(announce('returned'))
-)").parse_program();
+)")
+                       .parse_program();
 
     VM vm;
     StdoutCapture output;
@@ -405,7 +409,8 @@ print(addTen(5))
 print(factorial(5))
 print(apply(fun(value) { return value + 1 }, 8))
 print(fun(value) { return value * 2 }(21))
-)").parse_program();
+)")
+                       .parse_program();
 
     VM vm;
     StdoutCapture output;
@@ -510,7 +515,8 @@ var resultPair = new ResultPair
 a, b = resultPair.values()
 print(a)
 print(b)
-)").parse_program();
+)")
+                       .parse_program();
 
     VM vm;
     StdoutCapture output;
@@ -520,18 +526,16 @@ print(b)
 
     assert(vm.error.empty());
     const std::vector<std::string> expected = {
-        "2", "1",                  // overlap-safe swap
-        "10", "20",               // expanded final call
-        "10",                               // extra return ignored
-        "10", "20", "null",
-        "1", "2",                 // extra expression ignored
-        "7", "null", "null",
-        "1", "10", "20",// final call fills remainder
-        "10", "99",               // non-final call is one value
-        "42", "2",                // discarded RHS still executes
-        "null", "null",          // zero returns are padded
-        "right", "left", // upvalue swap
-        "30", "40",               // method multi-return
+        "2", "1",                             // overlap-safe swap
+        "10", "20",                           // expanded final call
+        "10",                                 // extra return ignored
+        "10", "20", "null", "1", "2",         // extra expression ignored
+        "7", "null", "null", "1", "10", "20", // final call fills remainder
+        "10", "99",                           // non-final call is one value
+        "42", "2",                            // discarded RHS still executes
+        "null", "null",                       // zero returns are padded
+        "right", "left",                      // upvalue swap
+        "30", "40",                           // method multi-return
     };
     assert(output.lines() == expected);
 }
@@ -611,7 +615,8 @@ print(l4( ))
 var get = keepFirstParameter(42)
 print(get( ))
 return firstCounter, secondCounter, shared, l4, get
-)").parse_program();
+)")
+                       .parse_program();
 
     VM vm;
     StdoutCapture output;
@@ -625,15 +630,13 @@ return firstCounter, secondCounter, shared, l4, get
 
     assert(vm.error.empty());
     const std::vector<std::string> expected = {
-        "27",  // inner closure called while its parent frame is open
-        "12",
-        "15",
-        "101",
-        "21",  // two different closures share makeShared.value
+        "27", // inner closure called while its parent frame is open
+        "12", "15", "101",
+        "21", // two different closures share makeShared.value
         "22",
-        "6",   // four lexical levels: a + b + c
+        "6", // four lexical levels: a + b + c
         "11",
-        "42",  // local[0] is closed before the return value overwrites it
+        "42", // local[0] is closed before the return value overwrites it
     };
     assert(output.lines() == expected);
 
@@ -695,7 +698,8 @@ fun makeSubstring( ) {
 }
 var substring = makeSubstring( )
 print(substring( ))
-)").parse_program();
+)")
+                       .parse_program();
 
     VM vm;
     StdoutCapture output;
@@ -705,22 +709,9 @@ print(substring( ))
 
     assert(vm.error.empty());
     const std::vector<std::string> expected = {
-        "5",
-        "ell",
-        "lo",
-        "ell",
-        "hello",
-        "",
-        "",
-        "",
-        "",
+        "5", "ell", "lo", "ell", "hello", "", "", "", "",
         "hello", // sub 返回新字符串，不修改接收者
-        "15",
-        "2345678901234",
-        "5",
-        "123456789012345",
-        "3",
-        "234",
+        "15", "2345678901234", "5", "123456789012345", "3", "234",
         "123456789012345", // upvalue 也保持不变
     };
     assert(output.lines() == expected);
@@ -819,7 +810,8 @@ Generated = null
 print(generated.add(3))
 print(generated.value)
 return Counter, first, second
-)").parse_program();
+)")
+                       .parse_program();
 
     VM vm;
     StdoutCapture output;
@@ -830,7 +822,8 @@ return Counter, first, second
 
     std::size_t member_call_count = 0;
     for (const Instruction instruction : vm.code) {
-        if (GET_OP(instruction) != Op::CallMember) continue;
+        if (GET_OP(instruction) != Op::CallMember)
+            continue;
         ++member_call_count;
         // 新的成员调用 ABI 在编译期把 receiver 放入 base，显式参数从
         // base+1 开始；VM 不应再为了注入 this 而移动参数。
@@ -845,10 +838,8 @@ return Counter, first, second
     assert(vm.stack.at(class_slot).is_class());
     assert(vm.stack.at(first_slot).is_instance());
     assert(vm.stack.at(second_slot).is_instance());
-    assert(vm.stack.at(first_slot).as_instance() !=
-           vm.stack.at(second_slot).as_instance());
-    assert(vm.stack.at(first_slot).as_instance()->class_value ==
-           vm.stack.at(class_slot).as_class());
+    assert(vm.stack.at(first_slot).as_instance() != vm.stack.at(second_slot).as_instance());
+    assert(vm.stack.at(first_slot).as_instance()->class_value == vm.stack.at(class_slot).as_class());
 
     const std::vector<std::string> expected = {
         "class Counter",
@@ -875,9 +866,7 @@ return Counter, first, second
     assert(output.lines() == expected);
 }
 
-static void assert_function_runtime_error(
-    const std::string& source,
-    const std::string& expected_error) {
+static void assert_function_runtime_error(const std::string& source, const std::string& expected_error) {
     auto program = Parser(source).parse_program();
     VM vm;
     Compiler compiler(vm);
@@ -887,9 +876,7 @@ static void assert_function_runtime_error(
     assert(vm.error.find(expected_error) != std::string::npos);
 }
 
-static void assert_array_runtime_error(
-    const std::string& source,
-    const std::string& expected_error) {
+static void assert_array_runtime_error(const std::string& source, const std::string& expected_error) {
     auto program = Parser(source).parse_program();
     VM vm;
     register_array(vm);
@@ -908,11 +895,9 @@ static void test_multiple_compile_chunks() {
     auto first = Parser("print('first')").parse_program();
     auto second = Parser("print('second')").parse_program();
     const int first_slot = compiler.compile(first);
-    const std::uint64_t first_entry =
-        vm.stack.at(first_slot).as_closure()->entry;
+    const std::uint64_t first_entry = vm.stack.at(first_slot).as_closure()->entry;
     const int second_slot = compiler.compile(second);
-    const std::uint64_t second_entry =
-        vm.stack.at(second_slot).as_closure()->entry;
+    const std::uint64_t second_entry = vm.stack.at(second_slot).as_closure()->entry;
 
     assert(first_slot == 0);
     assert(second_slot == 1);
@@ -927,9 +912,9 @@ static void test_multiple_compile_chunks() {
     assert(called_second);
     assert(vm.stack.size() == 0);
     assert((output.lines() == std::vector<std::string>{
-        "first",
-        "second",
-    }));
+                                  "first",
+                                  "second",
+                              }));
 
     const std::size_t code_size = vm.code.size();
     const std::size_t constant_count = vm.constants.size();
@@ -945,7 +930,8 @@ class Temporary {
 print('text'.size)
 var duplicate = 1
 var duplicate = 2
-)").parse_program();
+)")
+                           .parse_program();
         compiler.compile(invalid);
     } catch (const CompileError&) {
         failed = true;
@@ -984,7 +970,8 @@ fun readVersion() { return __version__ }
 print(readVersion())
 var __version__ = 'local'
 print(__version__)
-)").parse_program();
+)")
+                       .parse_program();
 
     Compiler compiler(vm);
     const int chunk_slot = compiler.compile(program);
@@ -997,19 +984,17 @@ print(__version__)
     assert(vm.call(chunk_slot));
 
     assert((output.lines() == std::vector<std::string>{
-        expected_version,
-        expected_version,
-        "local",
-    }));
+                                  expected_version,
+                                  expected_version,
+                                  "local",
+                              }));
 
     bool assignment_failed = false;
     try {
         auto assignment = Parser("__version__ = 'changed'").parse_program();
         compiler.compile(assignment);
     } catch (const CompileError& error) {
-        assignment_failed =
-            std::string(error.what()) ==
-            "cannot assign to global '__version__'";
+        assignment_failed = std::string(error.what()) == "cannot assign to global '__version__'";
     }
     assert(assignment_failed);
     const Value* unchanged_version = vm.find_global(VERSION_GLOBAL_NAME);
@@ -1034,16 +1019,17 @@ static void test_builtin_print() {
 var result = print('hello from alang')
 print(result)
 print(print)
-)").parse_program();
+)")
+                       .parse_program();
     Compiler compiler(vm);
     const int chunk_slot = compiler.compile(program);
     assert(vm.call(chunk_slot));
     assert(vm.error.empty());
     assert((output.lines() == std::vector<std::string>{
-        "hello from alang",
-        "null",
-        print_name,
-    }));
+                                  "hello from alang",
+                                  "null",
+                                  print_name,
+                              }));
 
     vm.stack.push(*print);
     Value bytes = Value::from_bytes(new BytesObject({1, 2, 3}));
@@ -1092,25 +1078,26 @@ print(values.size())
 print(values.get(1)())
 values.clear()
 print(values.size())
-)").parse_program();
+)")
+                       .parse_program();
 
     Compiler compiler(vm);
     const int chunk_slot = compiler.compile(program);
     assert(vm.call(chunk_slot));
     assert(vm.error.empty());
     assert((output.lines() == std::vector<std::string>{
-        "object of array",
-        "0",
-        "5",
-        "null",
-        "null",
-        "object",
-        "changed",
-        "callback",
-        "2",
-        "callback",
-        "0",
-    }));
+                                  "object of array",
+                                  "0",
+                                  "5",
+                                  "null",
+                                  "null",
+                                  "object",
+                                  "changed",
+                                  "callback",
+                                  "2",
+                                  "callback",
+                                  "0",
+                              }));
 }
 
 static void test_c_function_method_override() {
@@ -1127,14 +1114,15 @@ class Printer {
 var printer = new Printer
 printer.echo = nativeEcho
 print(printer.echo('native'))
-)").parse_program();
+)")
+                       .parse_program();
     Compiler compiler(vm);
     const int chunk_slot = compiler.compile(program);
     assert(vm.call(chunk_slot));
     assert(vm.error.empty());
     assert((output.lines() == std::vector<std::string>{
-        "native",
-    }));
+                                  "native",
+                              }));
 }
 
 static void test_compile_errors() {
@@ -1175,8 +1163,7 @@ static void test_compile_errors() {
 
     bool duplicate_parameter = false;
     try {
-        auto statement =
-            Parser("fun invalid(value, value) { return value }").parse_statement();
+        auto statement = Parser("fun invalid(value, value) { return value }").parse_statement();
         VM vm;
         Compiler compiler(vm);
         compiler.compile(*statement);
@@ -1186,9 +1173,9 @@ static void test_compile_errors() {
     assert(duplicate_parameter);
 
     for (const char* source : {
-        "class Bad { fun value() { return 1 }; fun value() { return 2 } }",
-        "class Bad { fun method(this) { return this } }",
-    }) {
+             "class Bad { fun value() { return 1 }; fun value() { return 2 } }",
+             "class Bad { fun method(this) { return this } }",
+         }) {
         bool invalid_class = false;
         try {
             auto statement = Parser(source).parse_statement();
@@ -1225,87 +1212,43 @@ int main() {
     test_c_function_method_override();
     assert_bool_runtime_error("if ( 1 ) { print(true) }");
     assert_bool_runtime_error("while ( 1 ) { break }");
-    assert_function_runtime_error(
-        "fun one(value) { return value } ; print(one( ))",
+    assert_function_runtime_error("fun one(value) { return value } ; print(one( ))",
         "function expects 1 arguments, got 0");
-    assert_function_runtime_error(
-        "var value = 1; value( )",
-        "call target must be function");
-    assert_function_runtime_error(
-        "print()",
-        "function expects 1 arguments, got 0");
-    assert_function_runtime_error(
-        "print('a', 'b')",
-        "function expects 1 arguments, got 2");
-    assert_function_runtime_error(
-        "print('text'.missing)",
-        "string has no member 'missing'");
-    assert_function_runtime_error(
-        "print(1.size)",
-        "int has no member 'size'");
-    assert_function_runtime_error(
-        "print('text'.sub)",
-        "member 'sub' is a method and must be called");
-    assert_function_runtime_error(
-        "print('text'.size())",
-        "member 'size' is not callable");
-    assert_function_runtime_error(
-        "print('text'.sub())",
-        "string.sub expects 1 or 2 arguments");
-    assert_function_runtime_error(
-        "print('text'.sub(1, 2, 3))",
-        "string.sub expects 1 or 2 arguments");
-    assert_function_runtime_error(
-        "print('text'.sub('1'))",
-        "string.sub indices must be int");
-    assert_function_runtime_error(
-        "print('text'.sub(1, false))",
-        "string.sub indices must be int");
-    assert_function_runtime_error(
-        "var NotClass = 1; var object = new NotClass",
-        "new expects class value, got int");
-    assert_function_runtime_error(
-        "class Item {}; print(Item.missing)",
-        "class Item has no member 'missing'");
-    assert_function_runtime_error(
-        "class Item {}; Item.value = 2; Item.value()",
-        "member 'value' is not callable");
-    assert_function_runtime_error(
-        "class Item {}; Item.value = 2; var item = new Item; print(item.value)",
+    assert_function_runtime_error("var value = 1; value( )", "call target must be function");
+    assert_function_runtime_error("print()", "function expects 1 arguments, got 0");
+    assert_function_runtime_error("print('a', 'b')", "function expects 1 arguments, got 2");
+    assert_function_runtime_error("print('text'.missing)", "string has no member 'missing'");
+    assert_function_runtime_error("print(1.size)", "int has no member 'size'");
+    assert_function_runtime_error("print('text'.sub)", "member 'sub' is a method and must be called");
+    assert_function_runtime_error("print('text'.size())", "member 'size' is not callable");
+    assert_function_runtime_error("print('text'.sub())", "string.sub expects 1 or 2 arguments");
+    assert_function_runtime_error("print('text'.sub(1, 2, 3))", "string.sub expects 1 or 2 arguments");
+    assert_function_runtime_error("print('text'.sub('1'))", "string.sub indices must be int");
+    assert_function_runtime_error("print('text'.sub(1, false))", "string.sub indices must be int");
+    assert_function_runtime_error("var NotClass = 1; var object = new NotClass", "new expects class value, got int");
+    assert_function_runtime_error("class Item {}; print(Item.missing)", "class Item has no member 'missing'");
+    assert_function_runtime_error("class Item {}; Item.value = 2; Item.value()", "member 'value' is not callable");
+    assert_function_runtime_error("class Item {}; Item.value = 2; var item = new Item; print(item.value)",
         "object Item has no member 'value'");
-    assert_function_runtime_error(
-        "class Item {}; var item = new Item; print(item.missing)",
-        "has no member 'missing'");
-    assert_function_runtime_error(
-        "class Item { fun get() { return 1 } }; var item = new Item; print(item.get)",
+    assert_function_runtime_error("class Item {}; var item = new Item; print(item.missing)", "has no member 'missing'");
+    assert_function_runtime_error("class Item { fun get() { return 1 } }; var item = new Item; print(item.get)",
         "member 'get' is a method and must be called");
-    assert_function_runtime_error(
-        "class Item { fun get() { return 1 } }; var item = new Item; print(item.get(1))",
+    assert_function_runtime_error("class Item { fun get() { return 1 } }; var item = new Item; print(item.get(1))",
         "method expects 0 arguments, got 1");
-    assert_function_runtime_error(
-        "class Item {}; var item = new Item; item.value = 1; print(item.value())",
+    assert_function_runtime_error("class Item {}; var item = new Item; item.value = 1; print(item.value())",
         "member 'value' is not callable");
     assert_function_runtime_error(
         "class Item { fun init() { this.called = true } }; var item = new Item; print(item.called)",
         "has no member 'called'");
-    assert_array_runtime_error(
-        "var value = new array",
-        "class array cannot be used with new");
-    assert_array_runtime_error(
-        "var value = array.create(); value.get(0)",
-        "array.get index out of range");
-    assert_array_runtime_error(
-        "var value = array.create(); value.push(1); value.set(-1, 2)",
+    assert_array_runtime_error("var value = new array", "class array cannot be used with new");
+    assert_array_runtime_error("var value = array.create(); value.get(0)", "array.get index out of range");
+    assert_array_runtime_error("var value = array.create(); value.push(1); value.set(-1, 2)",
         "array.set index out of range");
-    assert_array_runtime_error(
-        "var value = array.create(); value.push(1); value.get(0.0)",
+    assert_array_runtime_error("var value = array.create(); value.push(1); value.get(0.0)",
         "array.get index must be int");
-    assert_array_runtime_error(
-        "var value = array.create(); value.resize(-1)",
+    assert_array_runtime_error("var value = array.create(); value.resize(-1)",
         "array.resize size must be non-negative");
-    assert_array_runtime_error(
-        "var value = array.create(); value.resize(1.5)",
-        "array.resize size must be int");
+    assert_array_runtime_error("var value = array.create(); value.resize(1.5)", "array.resize size must be int");
     test_compile_errors();
     return 0;
 }

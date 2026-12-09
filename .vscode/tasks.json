@@ -2,13 +2,13 @@
     "version": "2.0.0",
     "tasks": [
         {
-            "label": "C/C++: 使用 MSVC 构建当前文件",
+            "label": "C/C++: 编译当前文件",
             "type": "process",
             "command": "C:\\Windows\\System32\\cmd.exe",
             "args": [
                 "/d",
                 "/c",
-                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && (if not exist \"${workspaceFolder}\\build\" mkdir \"${workspaceFolder}\\build\") && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\" /Fo\"${workspaceFolder}\\build\\${fileBasenameNoExtension}.obj\" /Fd\"${workspaceFolder}\\build\\${fileBasenameNoExtension}.pdb\" /Fe\"${workspaceFolder}\\build\\${fileBasenameNoExtension}.exe\" \"${file}\""
+                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && (if not exist \"${workspaceFolder}\\build\" mkdir \"${workspaceFolder}\\build\") && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\" /c \"${file}\""
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
@@ -20,7 +20,43 @@
                 "kind": "build",
                 "isDefault": true
             },
-            "detail": "使用 Visual Studio 2022 Community 的 MSVC x64 工具链构建当前 C++ 源文件。"
+            "detail": "Compile the active C++ source file with Visual Studio 2022 Community (x64)."
+        },
+        {
+            "label": "C/C++: 构建 alang 库",
+            "type": "process",
+            "command": "C:\\Windows\\System32\\cmd.exe",
+            "args": [
+                "/d",
+                "/c",
+                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && (if not exist \"${workspaceFolder}\\build\" mkdir \"${workspaceFolder}\\build\") && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\" /c \"${workspaceFolder}\\token.cpp\" \"${workspaceFolder}\\parser.cpp\" \"${workspaceFolder}\\compiler.cpp\" \"${workspaceFolder}\\value.cpp\" \"${workspaceFolder}\\vm.cpp\" \"${workspaceFolder}\\array.cpp\" && lib.exe /nologo /OUT:alang.lib token.obj parser.obj compiler.obj value.obj vm.obj array.obj"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [
+                "$msCompile"
+            ],
+            "group": "build",
+            "detail": "Build the reusable alang static library with Visual Studio 2022 Community (x64)."
+        },
+        {
+            "label": "C/C++: 构建 alang release 库",
+            "type": "process",
+            "command": "C:\\Windows\\System32\\cmd.exe",
+            "args": [
+                "/d",
+                "/c",
+                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && (if not exist \"${workspaceFolder}\\build\" mkdir \"${workspaceFolder}\\build\") && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /O2 /DNDEBUG /W4 /I\"${workspaceFolder}\" /c \"${workspaceFolder}\\token.cpp\" \"${workspaceFolder}\\parser.cpp\" \"${workspaceFolder}\\compiler.cpp\" \"${workspaceFolder}\\value.cpp\" \"${workspaceFolder}\\vm.cpp\" \"${workspaceFolder}\\array.cpp\" && lib.exe /nologo /OUT:alang_release.lib token.obj parser.obj compiler.obj value.obj vm.obj array.obj"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [
+                "$msCompile"
+            ],
+            "group": "build",
+            "detail": "Build the optimized alang static library for benchmarks."
         },
         {
             "label": "C/C++: 构建 test_value",
@@ -29,7 +65,7 @@
             "args": [
                 "/d",
                 "/c",
-                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && (if not exist \"${workspaceFolder}\\build\" mkdir \"${workspaceFolder}\\build\") && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\" /Fo\"${workspaceFolder}\\build\\test_value.obj\" /Fd\"${workspaceFolder}\\build\\test_value.pdb\" /Fe\"${workspaceFolder}\\build\\test_value.exe\" \"${workspaceFolder}\\tests\\test_value.cpp\""
+                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\" /Fdtest_value.pdb /Fetest_value.exe \"${workspaceFolder}\\tests\\test_value.cpp\" alang.lib"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
@@ -37,6 +73,8 @@
             "problemMatcher": [
                 "$msCompile"
             ],
+            "dependsOn": "C/C++: 构建 alang 库",
+            "dependsOrder": "sequence",
             "group": "build"
         },
         {
@@ -46,7 +84,7 @@
             "args": [
                 "/d",
                 "/c",
-                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && (if not exist \"${workspaceFolder}\\build\" mkdir \"${workspaceFolder}\\build\") && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\" /Fo\"${workspaceFolder}\\build\\test_vm.obj\" /Fd\"${workspaceFolder}\\build\\test_vm.pdb\" /Fe\"${workspaceFolder}\\build\\test_vm.exe\" \"${workspaceFolder}\\tests\\test_vm.cpp\""
+                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\" /Fdtest_vm.pdb /Fetest_vm.exe \"${workspaceFolder}\\tests\\test_vm.cpp\" alang.lib"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
@@ -54,6 +92,8 @@
             "problemMatcher": [
                 "$msCompile"
             ],
+            "dependsOn": "C/C++: 构建 alang 库",
+            "dependsOrder": "sequence",
             "group": "build"
         },
         {
@@ -63,7 +103,7 @@
             "args": [
                 "/d",
                 "/c",
-                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && (if not exist \"${workspaceFolder}\\build\" mkdir \"${workspaceFolder}\\build\") && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\" /Fo\"${workspaceFolder}\\build\\test_token.obj\" /Fd\"${workspaceFolder}\\build\\test_token.pdb\" /Fe\"${workspaceFolder}\\build\\test_token.exe\" \"${workspaceFolder}\\tests\\test_token.cpp\""
+                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\" /Fdtest_token.pdb /Fetest_token.exe \"${workspaceFolder}\\tests\\test_token.cpp\" alang.lib"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
@@ -71,6 +111,8 @@
             "problemMatcher": [
                 "$msCompile"
             ],
+            "dependsOn": "C/C++: 构建 alang 库",
+            "dependsOrder": "sequence",
             "group": "build"
         },
         {
@@ -80,7 +122,7 @@
             "args": [
                 "/d",
                 "/c",
-                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && (if not exist \"${workspaceFolder}\\build\" mkdir \"${workspaceFolder}\\build\") && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\" /Fo\"${workspaceFolder}\\build\\test_parser.obj\" /Fd\"${workspaceFolder}\\build\\test_parser.pdb\" /Fe\"${workspaceFolder}\\build\\test_parser.exe\" \"${workspaceFolder}\\tests\\test_parser.cpp\""
+                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\" /Fdtest_parser.pdb /Fetest_parser.exe \"${workspaceFolder}\\tests\\test_parser.cpp\" alang.lib"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
@@ -88,6 +130,8 @@
             "problemMatcher": [
                 "$msCompile"
             ],
+            "dependsOn": "C/C++: 构建 alang 库",
+            "dependsOrder": "sequence",
             "group": "build"
         },
         {
@@ -97,7 +141,7 @@
             "args": [
                 "/d",
                 "/c",
-                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && (if not exist \"${workspaceFolder}\\build\" mkdir \"${workspaceFolder}\\build\") && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\" /Fo\"${workspaceFolder}\\build\\test_compiler.obj\" /Fd\"${workspaceFolder}\\build\\test_compiler.pdb\" /Fe\"${workspaceFolder}\\build\\test_compiler.exe\" \"${workspaceFolder}\\tests\\test_compiler.cpp\""
+                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\" /Fdtest_compiler.pdb /Fetest_compiler.exe \"${workspaceFolder}\\tests\\test_compiler.cpp\" alang.lib"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
@@ -105,6 +149,27 @@
             "problemMatcher": [
                 "$msCompile"
             ],
+            "dependsOn": "C/C++: 构建 alang 库",
+            "dependsOrder": "sequence",
+            "group": "build"
+        },
+        {
+            "label": "C/C++: 构建 benchmark_fibonacci",
+            "type": "process",
+            "command": "C:\\Windows\\System32\\cmd.exe",
+            "args": [
+                "/d",
+                "/c",
+                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /O2 /DNDEBUG /W4 /I\"${workspaceFolder}\" /Febenchmark_fibonacci.exe \"${workspaceFolder}\\tests\\benchmark_fibonacci.cpp\" alang_release.lib"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [
+                "$msCompile"
+            ],
+            "dependsOn": "C/C++: 构建 alang release 库",
+            "dependsOrder": "sequence",
             "group": "build"
         },
         {

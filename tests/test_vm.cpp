@@ -15,21 +15,22 @@ static int c_increment_pair(VM& vm) {
 static void test_call_add() {
     printf("=== add(a, b) : 2 args, 1 return ===\n");
     VM vm;
-    vm.constants = { Value((int64_t)10), Value((int64_t)20) };
+    vm.constants = {Value((int64_t)10), Value((int64_t)20)};
     vm.code = {
         // 调用者
-        iLoadConst(0, 0),     // 0: local0 = 10  （调用者自己的局部变量）
-        iLoadConst(1, 1),     // 1: local1 = 20
-        iMove(2, 0),          // 2: arg0 = local0 = 10  （参数放在调用者局部变量上方）
-        iMove(3, 1),          // 3: arg1 = local1 = 20
-        iCall(2, 6),          // 4: 2 个参数，跳转到指令 6
-        iHalt(),              // 5
+        iLoadConst(0, 0), // 0: local0 = 10  （调用者自己的局部变量）
+        iLoadConst(1, 1), // 1: local1 = 20
+        iMove(2, 0),      // 2: arg0 = local0 = 10  （参数放在调用者局部变量上方）
+        iMove(3, 1),      // 3: arg1 = local1 = 20
+        iCall(2, 6),      // 4: 2 个参数，跳转到指令 6
+        iHalt(),          // 5
         // 被调函数 add
-        iAdd(0, 0, 1),        // 6: local0 = arg0 + arg1 = 30（覆盖 arg0）
-        iRet(1),              // 7: 返回 1 个值（local0）
+        iAdd(0, 0, 1), // 6: local0 = arg0 + arg1 = 30（覆盖 arg0）
+        iRet(1),       // 7: 返回 1 个值（local0）
     };
     vm.run();
-    if (!vm.error.empty()) printf("ERROR: %s\n", vm.error.c_str());
+    if (!vm.error.empty())
+        printf("ERROR: %s\n", vm.error.c_str());
     assert(vm.error.empty());
     assert(vm.stack.local(2).as_int() == 30);
     assert(vm.stack.local(0).as_int() == 10);
@@ -40,20 +41,21 @@ static void test_call_add() {
 static void test_call_multi_ret() {
     printf("\n=== dup2(a) : 1 arg, 2 returns (a, a*2) ===\n");
     VM vm;
-    vm.constants = { Value((int64_t)5), Value((int64_t)2) };
+    vm.constants = {Value((int64_t)5), Value((int64_t)2)};
     vm.code = {
         // 调用者
-        iLoadConst(0, 0),     // 0: local0 = 5
-        iMove(1, 0),          // 1: arg0 = 5 放在 local1
-        iCall(1, 4),          // 2: 1 个参数，跳转到 4（被调函数入口）
-        iHalt(),              // 3
+        iLoadConst(0, 0), // 0: local0 = 5
+        iMove(1, 0),      // 1: arg0 = 5 放在 local1
+        iCall(1, 4),      // 2: 1 个参数，跳转到 4（被调函数入口）
+        iHalt(),          // 3
         // 被调函数 dup2
-        iLoadConst(1, 1),     // 4: local1 = 2
-        iMul(1, 0, 1),        // 5: local1 = local0 * 2 = 10
-        iRet(2),              // 6: 返回 2 个值：local0=5, local1=10
+        iLoadConst(1, 1), // 4: local1 = 2
+        iMul(1, 0, 1),    // 5: local1 = local0 * 2 = 10
+        iRet(2),          // 6: 返回 2 个值：local0=5, local1=10
     };
     vm.run();
-    if (!vm.error.empty()) printf("ERROR: %s\n", vm.error.c_str());
+    if (!vm.error.empty())
+        printf("ERROR: %s\n", vm.error.c_str());
     assert(vm.error.empty());
     assert(vm.stack.local(1).as_int() == 5);
     assert(vm.stack.local(2).as_int() == 10);
@@ -83,19 +85,14 @@ static void test_call_function_value() {
     assert(vm.stack.local(2).as_int() == 42);
 }
 
-static Value function_field(
-    const Value& receiver,
-    const char*& out_error) {
+static Value function_field(const Value& receiver, const char*& out_error) {
     assert(receiver.is_int());
     assert(receiver.as_int() == 40);
     out_error = nullptr;
     return Value::from_function(9, 1);
 }
 
-static Value add_method(
-    const Value& receiver,
-    const Value* arguments,
-    std::size_t argument_count,
+static Value add_method(const Value& receiver, const Value* arguments, std::size_t argument_count,
     const char*& out_error) {
     assert(receiver.is_int());
     assert(argument_count == 1);
@@ -112,8 +109,10 @@ static const MemberDefinition& test_member_definition(ValueType type) {
         {"add", add_method},
     };
     static constexpr MemberDefinition int_members = {
-        fields, sizeof(fields) / sizeof(fields[0]),
-        methods, sizeof(methods) / sizeof(methods[0]),
+        fields,
+        sizeof(fields) / sizeof(fields[0]),
+        methods,
+        sizeof(methods) / sizeof(methods[0]),
     };
     return type == ValueType::Int ? int_members : member_definition(type);
 }
@@ -131,16 +130,16 @@ static void test_function_field_and_receiver_method() {
         {"add", 1},
     };
     vm.code = {
-        iLoadConst(0, 0),       // receiver = 40
-        iLoadConst(1, 1),       // argument = 2
-        iMove(2, 0),            // base = receiver / return slot
-        iMove(3, 1),            // field function argument starts at base+1
-        iCallMember(2, 2, 0),   // calls field value as fun(2), without receiver
-        iMove(4, 0),            // method local[0] = receiver
-        iMove(5, 1),            // method local[1] = explicit argument
-        iCallMember(4, 4, 1),   // method receives receiver 40 without moving arguments
+        iLoadConst(0, 0),     // receiver = 40
+        iLoadConst(1, 1),     // argument = 2
+        iMove(2, 0),          // base = receiver / return slot
+        iMove(3, 1),          // field function argument starts at base+1
+        iCallMember(2, 2, 0), // calls field value as fun(2), without receiver
+        iMove(4, 0),          // method local[0] = receiver
+        iMove(5, 1),          // method local[1] = explicit argument
+        iCallMember(4, 4, 1), // method receives receiver 40 without moving arguments
         iHalt(),
-        iLoadConst(1, 2),       // function field body: argument + 1
+        iLoadConst(1, 2), // function field body: argument + 1
         iAdd(0, 0, 1),
         iReturnValue(0),
     };

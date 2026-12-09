@@ -633,3 +633,17 @@ print(Counter.combine(20, 22))
 - 嵌套变量作用域和赋值类型检查；
 - AST 类型检查；
 
+## 14. 源码组织与构建
+
+项目按接口和实现分离：头文件保存公开类型、函数声明、模板，以及足够短小的内联函数；状态机、语法分析、编译和 VM 执行循环等复杂实现放在对应的 `.cpp` 文件中。
+
+- `token.h/.cpp`：Token 定义与词法状态机；
+- `parser.h/.cpp`：AST 定义与语法分析；
+- `compiler.h/.cpp`：AST 到 VM 字节码的编译；
+- `value.h/.cpp`：Value、闭包、对象和成员协议；
+- `vm.h/.cpp`：指令格式、运行时接口和 VM 执行；
+- `array.h/.cpp`：独立的原生数组扩展及其注册入口；
+- `stack.h`：只包含较短的运行时栈操作，继续采用头文件实现。
+
+VS Code 的 `C/C++: 构建 alang 库` 任务会先把六个核心 `.cpp` 编译成 `build/alang.lib`；各测试只编译自己的源文件并链接该库。`C/C++: 构建 benchmark_fibonacci` 使用单独的优化版 `build/alang_release.lib`。手工构建其他宿主程序时也需要链接全部核心 `.cpp`，或链接由它们生成的静态库。
+

@@ -3,38 +3,42 @@
 
 using namespace alang;
 
-static int noop_c_function(VM&) {
-    return 0;
-}
+static int noop_c_function(VM&) { return 0; }
 
 static void print_value(const Value& v) {
     printf("type=%-6s ", type_name(v.type));
     switch (v.type) {
-        case ValueType::Null:   printf("null\n"); break;
-        case ValueType::Bool:   printf("%s\n", v.as_bool() ? "true" : "false"); break;
-        case ValueType::Int:    printf("%lld\n", (long long)v.as_int()); break;
-        case ValueType::Float:  printf("%f\n", v.as_float()); break;
+        case ValueType::Null:
+            printf("null\n");
+            break;
+        case ValueType::Bool:
+            printf("%s\n", v.as_bool() ? "true" : "false");
+            break;
+        case ValueType::Int:
+            printf("%lld\n", (long long)v.as_int());
+            break;
+        case ValueType::Float:
+            printf("%f\n", v.as_float());
+            break;
         case ValueType::Function:
             printf("function@%llu\n", (unsigned long long)v.as_function());
             break;
         case ValueType::CFunction:
-            printf(
-                "cfunction@0x%llx\n",
-                static_cast<unsigned long long>(
-                    reinterpret_cast<std::uintptr_t>(v.as_c_function())));
+            printf("cfunction@0x%llx\n",
+                static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(v.as_c_function())));
             break;
         case ValueType::ShortString:
         case ValueType::String:
-            printf("\"%.*s\"\n",
-                   static_cast<int>(v.as_string_view().size()),
-                   v.as_string_view().data());
+            printf("\"%.*s\"\n", static_cast<int>(v.as_string_view().size()), v.as_string_view().data());
             break;
-        case ValueType::Bytes:  printf("[%zu bytes]\n", v.as_bytes()->data.size()); break;
-        case ValueType::Class:  printf("class %s\n", v.as_class()->class_name.c_str()); break;
+        case ValueType::Bytes:
+            printf("[%zu bytes]\n", v.as_bytes()->data.size());
+            break;
+        case ValueType::Class:
+            printf("class %s\n", v.as_class()->class_name.c_str());
+            break;
         case ValueType::Object:
-            printf(
-                "object of %s\n",
-                v.as_instance()->class_value->class_name.c_str());
+            printf("object of %s\n", v.as_instance()->class_value->class_name.c_str());
             break;
     }
 }
@@ -43,9 +47,9 @@ int main() {
     // ---- 基本值；Function 内部持有引用计数闭包对象 ----
     Value v_null = Value::null();
     Value v_bool = Value(true);
-    Value v_int  = Value((int64_t)42);
-    Value v_flo  = Value(3.14159);
-    Value v_fun  = Value::from_function(123);
+    Value v_int = Value((int64_t)42);
+    Value v_flo = Value(3.14159);
+    Value v_fun = Value::from_function(123);
     Value v_cfun = Value::from_c_function(noop_c_function, 1);
     Value v_empty = Value::from_string("");
     Value v_short = Value::from_string("12345678901234");

@@ -57,8 +57,8 @@ struct Stack {
         Value copy = v.retain_copy(); // 新值引用计数 +1
         // 扩容可能导致 v 所引用的 slots 元素失效，因此必须先复制。
         Value& slot = local(n);
-        slot.release();               // 旧值引用计数 -1（可能销毁）
-        slot = copy;                  // 位拷贝
+        slot.release(); // 旧值引用计数 -1（可能销毁）
+        slot = copy;    // 位拷贝
     }
 
     // 原始下标访问（用于读写帧头里的返回地址/旧帧指针）
