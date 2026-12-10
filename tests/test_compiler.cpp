@@ -4,6 +4,7 @@
 #include "test_aux.h"
 
 #include <cassert>
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -192,6 +193,126 @@ while (true) {
     }
     assert(no_capture_vm.call(no_capture_chunk));
     assert(no_capture_vm.error.empty());
+}
+
+static void test_register_reuse() {
+    const auto run_int = [](const std::string& source, std::int64_t expected) {
+        VM vm;
+        Compiler compiler(vm);
+        const int chunk = compiler.compile(Parser(source).parse_program());
+        assert(vm.call(chunk));
+        assert(vm.error.empty());
+        assert(vm.stack.local(chunk).is_int());
+        assert(vm.stack.local(chunk).as_int() == expected);
+    };
+
+    std::string long_expression = "return 1";
+    for (int i = 1; i < 400; ++i) {
+        long_expression += " + 1";
+    }
+    run_int(long_expression, 400);
+
+    std::string many_statements = "var total = 0\n";
+    for (int i = 0; i < 400; ++i) {
+        many_statements += "total = total + 1\n";
+    }
+    many_statements += "return total\n";
+    run_int(many_statements, 400);
+
+    std::string many_scopes = "var total = 0\n";
+    for (int i = 0; i < 300; ++i) {
+        many_scopes += "{ var local = 1; total = total + local }\n";
+    }
+    many_scopes += "return total\n";
+    run_int(many_scopes, 300);
+
+    std::string many_arguments = "fun take(...) { return ... }\nreturn take(";
+    for (int i = 0; i < 200; ++i) {
+        if (i != 0)
+            many_arguments += ",";
+        many_arguments += std::to_string(i + 1);
+    }
+    many_arguments += ")\n";
+    run_int(many_arguments, 1);
+
+    std::string fixed_arguments = "fun takeFixed(";
+    for (int i = 0; i < 200; ++i) {
+        if (i != 0)
+            fixed_arguments += ",";
+        fixed_arguments += "value" + std::to_string(i);
+    }
+    fixed_arguments += ") { return value0 + value99 + value199 }\nreturn takeFixed(";
+    for (int i = 0; i < 200; ++i) {
+        if (i != 0)
+            fixed_arguments += ",";
+        fixed_arguments += std::to_string(i + 1);
+    }
+    fixed_arguments += ")\n";
+    run_int(fixed_arguments, 301);
+
+    std::string member_arguments = "class Picker { fun pick(receiver";
+    for (int i = 0; i < 199; ++i) {
+        member_arguments += ",value" + std::to_string(i);
+    }
+    member_arguments += ") { return value0 + value98 + value198 } }\nvar picker = new Picker\nreturn picker.pick(";
+    for (int i = 0; i < 199; ++i) {
+        if (i != 0)
+            member_arguments += ",";
+        member_arguments += std::to_string(i + 1);
+    }
+    member_arguments += ")\n";
+    run_int(member_arguments, 299);
+
+    VM closure_vm;
+    Compiler closure_compiler(closure_vm);
+    const int closure_chunk = closure_compiler.compile(Parser(R"(
+var first = null
+var second = null
+{
+    var value = 11
+    first = fun() { return value }
+}
+{
+    var value = 22
+    second = fun() { return value }
+}
+return first(), second()
+)")
+            .parse_program());
+    assert(closure_vm.call(closure_chunk));
+    assert(closure_vm.error.empty());
+    assert(closure_vm.stack.local(closure_chunk).as_int() == 11);
+    assert(closure_vm.stack.local(closure_chunk + 1).as_int() == 22);
+
+    VM evaluation_vm;
+    Compiler evaluation_compiler(evaluation_vm);
+    const int evaluation_chunk = evaluation_compiler.compile(Parser(R"(
+var value = 10
+fun changeValue() {
+    value = 20
+    return 1
+}
+
+fun first(argument) { return 'first' }
+fun second(argument) { return 'second' }
+fun changeFunction() {
+    first = second
+    return 0
+}
+
+fun keepFirst(left, right) { return left }
+var arithmetic = value + changeValue()
+var called = first(changeFunction())
+value = 30
+var argument = keepFirst(value, changeValue())
+return arithmetic, called, argument
+)")
+            .parse_program());
+    assert(evaluation_vm.call(evaluation_chunk));
+    assert(evaluation_vm.error.empty());
+    assert(evaluation_vm.stack.local(evaluation_chunk).as_int() == 11);
+    assert(evaluation_vm.stack.local(evaluation_chunk + 1).as_string_view() == "first");
+    assert(evaluation_vm.stack.local(evaluation_chunk + 2).as_int() == 30);
 }
 
 static void test_while_break_and_continue() {
@@ -796,6 +917,7 @@ int main() {
     test_object_boolean_conversion();
     test_if_statement();
     test_block_scopes_and_closed_upvalues();
+    test_register_reuse();
     test_while_break_and_continue();
     test_nested_while();
     test_function_definition_and_call();

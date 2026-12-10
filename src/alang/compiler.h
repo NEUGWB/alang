@@ -41,6 +41,7 @@ private:
     struct LocalScope {
         std::unordered_map<std::string, int> locals;
         std::optional<int> first_captured_register;
+        int register_base;
     };
 
     struct LocalRef {
@@ -61,10 +62,11 @@ private:
         std::vector<UpvalueDescriptor> upvalues;
         std::vector<LoopContext> loops;
         bool variadic{false};
+        int local_register_top{0};
         int next_register{0};
 
         FunctionContext(FunctionContext* parent, bool is_function) : parent(parent), is_function(is_function) {
-            scopes.push_back({{}, std::nullopt});
+            scopes.push_back({{}, std::nullopt, 0});
         }
     };
 
@@ -112,6 +114,14 @@ private:
 
     int allocate_register();
 
+    int allocate_registers(std::size_t count);
+
+    int allocate_local_register();
+
+    void restore_register_top(int top);
+
+    void release_temporaries();
+
     int add_constant(Value value);
 
     int add_member_site(std::string_view name, std::size_t argument_count);
@@ -143,6 +153,8 @@ private:
     std::optional<VariableRef> resolve_variable(std::string_view name);
 
     int compile_expr(const Expr& expression);
+
+    int compile_expr_raw(const Expr& expression);
 
     int compile_literal(const LiteralExpr& expression);
 
