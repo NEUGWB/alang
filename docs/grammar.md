@@ -91,7 +91,7 @@ Identifier      = IdentifierStart, { IdentifierBody } ;
 
 ```text
 and break class const continue
-else elseif false fn for fun if
+else elseif extends false fn for fun if
 let new not null or
 return true var while yield
 ```
@@ -334,7 +334,8 @@ WhileStatement = "while", "(", Exp, ")", Block ;
 BreakStatement = "break" ;
 ContinueStatement = "continue" ;
 FunctionDefinition = "fun", Identifier, "(", [ ParameterList | "..." ], ")", Block ;
-ClassDefinition = "class", Identifier, "{", { Separator },
+ClassDefinition = "class", Identifier, [ "extends", Identifier ],
+                  "{", { Separator },
                   [ ClassMember, { Separators, ClassMember } ],
                   { Separator }, "}" ;
 ClassMember    = ClassMethod ;
@@ -399,13 +400,19 @@ var operation = add
 print(operation(20, 22))
 
 class Counter {
-    fun init(value) {
-        this.value = value
+    fun init(self, value) {
+        self.value = value
     }
 
-    fun add(value) {
-        this.value = this.value + value
-        return this.value
+    fun add(self, value) {
+        self.value = self.value + value
+        return self.value
+    }
+}
+
+class LimitedCounter extends Counter {
+    fun add(self, value) {
+        return self.value + value
     }
 }
 
@@ -438,15 +445,19 @@ Lua 风格变参函数把整个形参列表写成 `...`，例如 `fun collect(..
 
 函数定义执行后，函数名对应一个普通 `Function` Value，因此可以赋给其他变量再间接调用。当前支持自递归、嵌套函数以及闭包；嵌套函数可以读取和修改任意层祖先函数中的局部变量。名称仍按定义顺序解析，因此尚不支持引用后面才声明的函数或变量。
 
-类定义使用 `class Name { ... }`。类体只声明 `fun` 方法，不声明字段，也不允许普通执行语句。定义语句产生一个普通、可赋值的 Class Value，因此可以写 `var Alias = Name`，再用 `new Alias` 创建 Object。
+类定义使用 `class Name { ... }`，单继承写成 `class Child extends Base { ... }`。`extends` 后面当前是一个标识符，按普通名称规则解析，因此父类可以来自 local、upvalue 或 global，但必须先于子类定义；执行类定义时若该值不是 Class 会产生运行时错误。每个 Class 最多保存一个直接 `base`，不支持多个基类，也就不存在菱形继承。运行时还会拒绝通过宿主 API 构造直接或间接继承环。类体只声明 `fun` 方法，不声明字段，也不允许普通执行语句。定义语句产生一个普通、可赋值的 Class Value，因此可以写 `var Alias = Name`，再用 `new Alias` 创建 Object。
 
 `new` 得到的 Object 起初没有任何字段。执行 `object.name = value` 时，字段不存在就动态添加，已经存在就覆盖；不同 Object 的字段表彼此独立。运行时不限制字段集合，类似 Python `__slots__` 的固定布局约束以后交给 lint 或静态分析实现，不进入当前运行时语义。字段可以与 Class method 同名，并优先于 method，因此赋值后会遮蔽该对象上的同名 method。
 
-Object 保存自己的 fields，并保留其 Class；fields 和 methods 都使用按名称索引的 `std::unordered_map`，methods 只保存在 Class 上，由该类的所有 Object 共享。语言方法会隐式获得局部变量 `this`，显式形参从它之后开始。`object.method(arguments)` 调用 method 时会把 Object 作为 `this` 注入。`fun method(...)` 中的 `...` 只包含源码中显式传入的实参，不包含隐藏的 `this`。
+Object 保存自己的 fields，并保留其最具体的 Class；fields 和 methods 都使用按名称索引的 `std::unordered_map`，methods 只保存在定义它的 Class 上，不复制到子类。方法按“当前 Class → 直接 base → 更高 base”的顺序查找，因此子类同名方法覆盖父类方法，未覆盖的方法由子类 Object 直接继承。固定参数 method 必须显式声明至少一个形参，第一个形参就是 receiver，名称不受限制；例如 `fun add(self, value)`。`object.add(value)` 动态分派后由 VM 自动形成参数序列 `[object, value]`，所以函数体中的 `self` 是实际的子类 Object。方法体与普通函数体使用完全相同的局部变量、arity、闭包捕获和编译规则，没有内建的 `this` 名称。
 
-调用函数字段时由 Class method 槽决定调用约定：若该字段与 Class method 同名，它就是对象级 method override，调用时仍注入 Object；否则它是普通 callback，只接收括号内的显式参数。这使 `object.method = replacement` 可以只覆盖一个 Object 的方法，同时保留 `object.callback = callback` 的普通函数语义。覆盖方法的闭包需要把 receiver 声明为自己的第一个形参，例如 `fun replacement(self, value) { ... }`。
+变参 method 写成 `fun method(...)`，此时 `...` 的第一个值一定是 VM 注入的 receiver，后面才是调用处写出的实参。例如 `object.method(1, 2)` 使 `var self, first, second = ...` 分别得到 `object`、`1`、`2`。固定形参与 `...` 仍不能混写。`...` 本身视为 method 的 receiver 参数，因此变参 method 不违反“至少一个参数”的要求。
 
-语言不计划增加独立的构造函数语法。`new ClassVariable` 后没有参数和括号，也不会自动调用名为 `init` 的方法；需要初始化时，用户显式执行 `object.init(arguments)`。未来如果确实需要让 `new` 自动执行初始化逻辑，应把它设计成普通元方法分派，因此构造行为只是元方法协议的一种应用，不成为另一套特殊规则。Class method 使用与普通函数相同的 `ClosureObject`，因此可以捕获类定义外围的局部变量；对象自身的持久状态仍通常保存在 `this` 的动态字段中。同类方法之间通过 `this.otherMethod()` 调用。方法内部显式定义的普通嵌套函数也可以按普通闭包规则捕获 `this`、参数和方法局部变量。
+Class 值可以按名称读取 method Closure。`Base.method` 得到普通 Function，`Base.method(object, arguments)` 不会再次注入 receiver；它和动态调用 `object.method(arguments)` 进入函数后的参数布局完全相同。这样可以明确调用某一祖先实现，也可以先把 method 赋给变量再调用。Class 上的 method 查找同样沿继承链进行，例如 `Child.method` 可以取得最近祖先提供的实现。当前不实现 `super`；若要调用指定基类实现，基类名必须按普通词法规则在当前作用域可见。继承链只保存 ClassObject 指针，不会把所有祖先类名隐式注入派生类或模块的名称空间；未来跨模块代码需要显式导入对应类名。
+
+调用对象函数字段前，VM 会先沿完整继承链检查是否存在同名 Class method。若存在，该字段就是对象级 method override，优先于 Class 链并在调用时注入 Object；否则它是普通 callback，只接收括号内的显式参数。这使 `object.method = replacement` 可以只覆盖一个 Object 的继承方法，同时保留 `object.callback = callback` 的普通函数语义。覆盖方法的闭包需要把 receiver 声明为自己的第一个形参，例如 `fun replacement(self, value) { ... }`。非函数对象字段即使与继承方法同名也会遮蔽它，并在调用时报告“成员不可调用”。
+
+语言不计划增加独立的构造函数语法。`new ClassVariable` 后没有参数和括号，也不会自动调用名为 `init` 的方法；需要初始化时，用户显式执行 `object.init(arguments)`。未来如果确实需要让 `new` 自动执行初始化逻辑，应把它设计成普通元方法分派，因此构造行为只是元方法协议的一种应用，不成为另一套特殊规则。Class method 使用与普通函数相同的 `ClosureObject`，因此可以捕获类定义外围的局部变量；对象自身的持久状态通常保存在 receiver 的动态字段中。同类方法之间通过 `self.otherMethod()` 调用。方法内部显式定义的普通嵌套函数也可以按普通闭包规则捕获 receiver 参数、其他参数和方法局部变量。
 
 变量声明必须提供初始值。解析器只建立 AST；重复声明和未声明变量由编译阶段检查，作用域和赋值类型检查尚未实现。
 
@@ -474,7 +485,7 @@ Statement
 ├── WhileStatement      条件表达式 + 循环体语句列表
 ├── BreakStatement      结束最近一层循环
 ├── ContinueStatement   继续最近一层循环的下一轮
-├── ClassDefinitionStatement 类名 + 方法数组
+├── ClassDefinitionStatement 类名 + 可选父类名 + 方法数组
 ├── ReturnStatement     可选返回值表达式
 └── ExpressionStatement 单独执行的调用表达式
 ```
@@ -483,7 +494,7 @@ Statement
 
 `WhileStatement` 保存条件表达式和一个 `StatementList`。`BreakStatement` 与 `ContinueStatement` 不保存额外数据；它们所属的循环由编译器遍历 AST 时维护的循环上下文栈决定。
 
-`MemberExpr` 保存任意接收表达式和成员名；`CallExpr` 的被调用者本身也是 `Expr`，因此普通调用和成员方法调用共用同一种后缀语法。`NewExpr` 只保存一个类值变量名。`VarargsExpr` 不保存名称，其可用性由编译器按当前函数上下文检查。`FunctionExpr` 保存形参名称、变参标记和函数体，命名函数语法糖使用普通 `VarDeclStatement` 保存名称；`ClassDefinitionStatement` 保存 `ClassMethod` 数组，每个 method 也有独立的变参标记。重复参数、重复方法等语义错误由编译器检查。
+`MemberExpr` 保存任意接收表达式和成员名；`CallExpr` 的被调用者本身也是 `Expr`，因此普通调用和成员方法调用共用同一种后缀语法。`NewExpr` 只保存一个类值变量名。`VarargsExpr` 不保存名称，其可用性由编译器按当前函数上下文检查。`FunctionExpr` 保存形参名称、变参标记和函数体，命名函数语法糖使用普通 `VarDeclStatement` 保存名称；`ClassDefinitionStatement` 保存可选父类名和 `ClassMethod` 数组，每个 method 也有独立的变参标记。重复参数、重复方法等语义错误由编译器检查。
 
 解析器只建立 AST，不执行类型检查或算术计算。因此类似 `'a' * false` 当前可以形成 AST，是否合法应由后续语义分析阶段判断。
 
@@ -504,7 +515,7 @@ vm.call(chunk);                              // 需要执行时再调用
 
 VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任意 `Value`。标识符由编译器按 `local -> upvalue -> global` 的顺序解析；解析器只负责生成标识符 AST。读取 global 生成 `GetGlobal`，因此运行时读取的是 VM 表中的当前值，而不是编译时复制的常量。显式 `var name = value` 总是在当前词法作用域声明并遮蔽同名 global；普通赋值若解析到 global 则产生编译错误，语言目前不提供隐式或显式的 global 写入语法。找不到这三类名字也会产生编译错误。
 
-`array.h` 提供可选的原生 Class `array`。裸 `VM` 不认识数组；宿主应在编译使用数组的脚本前显式执行 `register_array(vm)`，由扩展自行向 globals 注册类型，不修改 VM 实现。数组由 `array.create(values...)` 创建，初始元素按实参顺序保存，零参数时仍创建空数组；实例提供 `push(value)`、`set(index, value)`、`get(index)`、`size()`、`resize(size)` 和 `clear()`。下标从 `0` 开始，`get`/`set` 要求下标是范围内的非负 `Int`。`set` 只替换已有元素，追加使用 `push`。`resize` 缩小时释放被移除的值，扩大时用 `null` 填充新位置。数组可保存任意 `Value`，变量复制数组时共享同一实例。`array.create` 是 Class 静态 CFunction 字段，不接收隐式参数；其余操作是实例 method，会隐式接收 `this`。原生实例沿用普通 Object 的成员分派，但由宿主派生的 `ArrayObject` 保存实际数据；`new array` 会在运行时报错，避免生成不带原生存储的普通 `ObjectInstance`。
+`array.h` 提供可选的原生 Class `array`。裸 `VM` 不认识数组；宿主应在编译使用数组的脚本前显式执行 `register_array(vm)`，由扩展自行向 globals 注册类型，不修改 VM 实现。数组由 `array.create(values...)` 创建，初始元素按实参顺序保存，零参数时仍创建空数组；实例提供 `push(value)`、`set(index, value)`、`get(index)`、`size()`、`resize(size)` 和 `clear()`。下标从 `0` 开始，`get`/`set` 要求下标是范围内的非负 `Int`。`set` 只替换已有元素，追加使用 `push`。`resize` 缩小时释放被移除的值，扩大时用 `null` 填充新位置。数组可保存任意 `Value`，变量复制数组时共享同一实例。`array.create` 是 Class 静态 CFunction 字段，不接收 receiver；其余操作是实例 method，VM 会把 Array Object 放入参数 0。原生实例沿用普通 Object 的成员分派，但由宿主派生的 `ArrayObject` 保存实际数据；`new array` 会在运行时报错，避免生成不带原生存储的普通 `ObjectInstance`。
 
 每个 VM 默认注册字符串 global `__version__`，内容采用 `alang 0.1.0 (build date, build time) [compiler architecture] on platform` 格式；例如在 VS 2022 的 64 位 Windows 构建中，`print(__version__)` 会输出类似 `alang 0.1.0 (Dec  9 2026, 18:00:00) [MSC v.1944 64 bit (AMD64)] on win32`。完整启动展示文本可以称为 interpreter banner，这个可查询的值本身称为 version string。VM 还注册单参数 `print` CFunction；string 直接输出内容，其他 Value 输出其普通文本表示，例如 `null`、`true`、`42`、`1.5`、`function@12`、`cfunction@0x7ff...`、`class Counter` 或 `object of Counter`，最后写入换行。CFunction 后的十六进制数是实际宿主函数入口地址；`object of Counter` 明确表示该值是 `Counter` Class 的 Object 实例。`print` 返回零个值，因而在单值上下文中，`var result = print('text')` 经 `AdjustResults` 补齐后得到 `null`。globals 可保存字符串、基本值、字节码 closure、CFunction、Class 或 Object，后续内置函数和加载入口沿用同一张表。
 
@@ -520,15 +531,15 @@ VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任�
 
 多重赋值编译时先解析全部目标，再把每个保留的右值复制到新的临时 local，最后统一写入目标 local 或 upvalue。这保证 `a, b = b, a` 以及闭包变量之间的交换都不会受到写入顺序影响。右侧最后一次调用会按剩余目标数预留连续返回槽；非最后一次调用处于单值上下文，只保留第一个结果。多变量声明复用同一个多值求值过程：编译器先检查全部名字并为其分配已初始化为 `null` 的 local，再求值右侧并写回，因此不需要新增 VM 指令。
 
-`ClassPrototype` 记录类名以及每个方法对应的函数原型；`MakeClass` 根据函数原型创建 `ClosureObject` 并存入 Class 的方法哈希表。Class method 与普通函数复用相同的入口、arity、变参标记、upvalue 和 GC 对象实现。`NewObject` 检查操作数确实是 Class，再创建空字段哈希表并让 Object 引用该 Class。成员读取、赋值和调用分别使用 `GetMember`、`SetMember` 和 `CallMember`；末尾 `...` 的成员调用使用 `CallMemberVararg`。
+`ClassPrototype` 记录类名以及每个方法对应的函数原型；`MakeClass` 根据函数原型创建 `ClosureObject` 并存入 Class 自己的方法哈希表。存在 `extends` 时，编译器随后生成 `SetClassBase`，在运行时检查父值是 Class、拒绝继承环并连接单一 `base` 指针。Class method 与普通函数共用 `compile_function_prototype`，因此函数体的入口、arity、命名参数、变参标记、upvalue 和 GC 对象实现完全一致；method 编译入口只额外检查 receiver 参数并把函数原型登记到 Class。`NewObject` 检查操作数确实是 Class，并确认整条继承链都允许 `new`，再创建空字段哈希表并让 Object 引用最具体的 Class。成员读取、赋值和调用分别使用 `GetMember`、`SetMember` 和 `CallMember`；末尾 `...` 的成员调用使用 `CallMemberVararg`。
 
-编译成员调用时会直接生成固定布局：调用基址 `base` 保存 receiver，并同时作为返回值槽；显式实参依次放在 `base+1` 开始的位置。命中 Object method 后，`CallMember` 直接以 `base` 建立 VM 帧，因此方法看到的 `local[0]` 是 `this`，源码第一个显式形参是 `local[1]`，不需要在运行时移动参数。方法的运行时 arity 等于“显式形参数量 + 1”，实际参数数量也包含这个隐藏 receiver；显式实参不足时相应形参为 `null`，多出的显式实参普通方法体不可见。变参 Class method 的 arity 只保留这个隐藏 receiver，VM 从 `local[1]` 起收集 `...`，所以 receiver 不会混入变参。
+编译成员调用时会直接生成固定布局：调用基址 `base` 保存 receiver，并同时作为返回值槽；调用处写出的实参依次放在 `base+1` 开始的位置。命中 Object method 后，`CallMember` 直接以 `base` 建立 VM 帧，所以源码声明的第一个 receiver 形参对应 `local[0]`，其余命名形参对应 `local[1...]`，不需要在运行时移动参数。method 的 `arity` 就是源码命名形参数量，不再由编译器偷偷加一；实际调用参数数量仍是“receiver + 调用处实参数量”。宽松绑定规则与普通函数一致。变参 method 的 arity 为零，因此 VM 从 `local[0]` 开始把 receiver 和全部调用实参复制进 `...`。
 
-如果同名 Object field 是 Function，VM 会继续查询 Class 是否存在同名 method。存在时字段闭包作为 method override 从 `base` 建帧并接收 receiver；不存在时作为普通 callback 从 `base+1` 建帧，只接收源码中写出的显式参数。调用帧会单独记录返回槽，所以两者的返回值都写回 `base`，且都不需要搬移参数。两条路径都采用相同的宽松实参绑定规则。
+如果同名 Object field 是 Function，VM 会先沿 Class 继承链查询是否存在同名 method。存在时字段闭包作为 method override 从调用基址建帧并接收 receiver；不存在时作为普通 callback 从 `base+1` 建帧，只接收源码中写出的显式参数。调用帧会单独记录返回槽，所以两者的返回值都写回调用基址，且都不需要搬移参数。两条路径都采用相同的宽松实参绑定规则。
 
 `Function` 与 `CFunction` 是不同的 `ValueType`，但都是可调用值，payload 开头都保存 `ClosureObject*`。`ClosureObject` 使用 `Kind` 标记实现类型，并以 union 互斥保存 64 位字节码入口或 `int (*)(VM&)` C/C++ 函数指针；命名形参数量 `arity`、变参标记、GC 追踪和可调用性检查由两类函数共享。字节码 closure 还使用 `UpvalueObject*` 数组，CFunction 当前不捕获 upvalue。函数复制和赋值共享同一个 closure，函数相等比较采用 closure 对象身份。
 
-CFunction 同步执行并遵守与字节码函数一致的帧布局：命名参数位于当前帧 `local[0..arity)`，缺少的槽为 `null`；`vm.argument_count` 保存本次调用的实际参数数量，多出的实参继续位于后续 local，因此原生扩展可以读取全部实参，包括由 `...` 展开的参数。宿主函数把结果写入 `local[0..result_count)`，其 C++ 返回值表示结果数量。VM 随后把结果写回调用基址，调用点之后仍统一使用 `AdjustResults` 处理结果数量不匹配。CFunction 因此可以返回零个、一个或多个值，且普通调用、成员字段 callback、method override 和 `VM::call` 都走同一套分派。CFunction method 的 `argument_count` 包含隐藏 receiver，静态字段函数则不包含。嵌套调用返回时会恢复调用者的 `argument_count`。固定参数、变参、多返回值和 Class 注册的完整扩展示例见 [`cfunction-extension.md`](cfunction-extension.md)。
+CFunction 同步执行并遵守与字节码函数一致的帧布局：命名参数位于当前帧 `local[0..arity)`，缺少的槽为 `null`；`vm.argument_count` 保存本次调用的实际参数数量，多出的实参继续位于后续 local，因此原生扩展可以读取全部实参，包括由 `...` 展开的参数。宿主函数把结果写入 `local[0..result_count)`，其 C++ 返回值表示结果数量。VM 随后把结果写回调用基址，调用点之后仍统一使用 `AdjustResults` 处理结果数量不匹配。CFunction 因此可以返回零个、一个或多个值，且普通调用、成员字段 callback、method override 和 `VM::call` 都走同一套分派。CFunction method 的 `argument_count` 和 `arity` 都包含位于参数 0 的 receiver，静态字段函数则不包含。嵌套调用返回时会恢复调用者的 `argument_count`。固定参数、变参、多返回值和 Class 注册的完整扩展示例见 [`cfunction-extension.md`](cfunction-extension.md)。
 
 ### 12.1 Lua 风格 open/closed upvalue
 
@@ -576,7 +587,7 @@ fun outer(start) {
 
 成员名和实参数量记录在 VM 的 member site 表中。内置类型的每种 `ValueType` 对应一份 `MemberDefinition`，其中分别保存 `fields` 和 `methods` 两个数组。字段访问生成 `GetMember`，成员调用生成 `CallMember`；执行时先查字段数组，再查方法数组。该机制不依赖接收者必须是堆对象，因此 `Int`、`Bool` 等基本类型以后也可以直接提供成员定义。
 
-用户定义 Object 使用同样的字段优先规则，但成员数据来自运行时对象：`ValueFields`（即 `std::unordered_map<std::string, Value>`）保存在 Object 上，`std::unordered_map<std::string, ClosureObject*>` methods 保存在它持有的 Class 上。`SetMember` 会覆盖已有 Object field，或者按名称动态创建一个新 field。
+用户定义 Object 使用同样的字段优先规则，但成员数据来自运行时对象：`ValueFields`（即 `std::unordered_map<std::string, Value>`）保存在 Object 上，`std::unordered_map<std::string, ClosureObject*>` methods 分别保存在继承链中的各个 Class 上。`SetMember` 会覆盖已有 Object field，或者按名称动态创建一个新 field。
 
 Class 值也拥有一份独立的 `ValueFields`，所以类定义完成后可以用普通成员赋值动态添加静态成员，不增加专门语法：
 
@@ -588,11 +599,11 @@ print(Counter.kind)
 print(Counter.combine(20, 22))
 ```
 
-静态成员可以保存任意 Value，包括函数。Class 函数字段按普通函数调用，不隐式传入 Class 或 `this`；Class 的方法表仍只用于 Object 实例的方法分派。Class 别名指向同一个 `ClassObject`，因此共享静态成员。Class 静态成员与 Object 实例字段彼此隔离，实例读取不会自动回退到 Class 静态成员。
+静态成员可以保存任意 Value，包括函数。Class 函数字段按普通函数调用，不自动传入 Class；Class method 也可以从 Class 值上读取为普通 Function，由调用者显式传入 receiver。读取 Class 成员时沿“当前 Class → base 链”逐级查找，每一级先查静态 field、再查 method，因此当前层成员遮蔽祖先成员、同层 field 遮蔽 method。给子类成员赋值总是写入子类自己的静态字段表并遮蔽读取结果，不修改父类 field 或 method。Object 实例字段仍与 Class 静态字段隔离，实例读取不会自动回退到 Class 静态成员。
 
-`ClassObject` 与 `ObjectInstance` 是并列的运行时对象，而不是继承关系。`ObjectInstance` 必须引用其 `class_value`，并具有隐式 `this` 的方法调用约定；Class 自身不满足这两项语义。二者只共享 `ValueFields` 容器及字段查找、赋值辅助函数。它们之间的引用由追踪式 GC 扫描，不再要求析构函数逐项释放。
+`ClassObject` 与 `ObjectInstance` 是并列的运行时对象，而不是 C++ 类型层面的继承关系。语言层继承由 `ClassObject::base` 表示；`ObjectInstance` 只引用其最具体的 `class_value`。Class 与 Object 共享 `ValueFields` 容器及字段查找、赋值辅助函数，但 Class 静态字段和 Object 实例字段仍是两套空间。它们之间的引用由追踪式 GC 扫描，不再要求析构函数逐项释放。
 
-字段读取函数只接收对象并返回字段 `Value`，字段值可以是任意类型。字段与方法同名时字段优先；若这个字段是 `Function`，它会作为 method override 调用并隐式传入 `obj`。不与 method 同名的函数字段是普通 callback，不隐式传入 `obj`。两种路径都按各自包含或不包含隐藏 receiver 的帧布局宽松绑定参数。
+字段读取函数只接收对象并返回字段 `Value`，字段值可以是任意类型。字段与方法同名时字段优先；若这个字段是 `Function`，它会作为 method override 调用并自动把 `obj` 放入参数 0。不与 method 同名的函数字段是普通 callback，只接收调用处写出的参数。两种路径都按各自包含或不包含 receiver 的帧布局宽松绑定参数。
 
 字符串当前提供：
 
@@ -638,13 +649,13 @@ print(Counter.combine(20, 22))
 
 `allocate<T>` 在申请对象内存之前检查阈值并按需执行 mark-sweep，然后构造对象并将完整对象指针加入 GC 的 `vector`。对象地址不随 `vector` 扩容而改变；若登记指针时分配失败，刚构造的对象会立即释放。GC 对象的构造函数不得再分配其他 GC 对象，从而避免扫描半构造对象。`from_instance`、`from_class`、`from_function` 等函数只把已经分配完成的指针包装成 `Value`，不会分配或触发 GC。sweep 使用 `remove_if` 删除未标记对象并压紧指针表，存活对象的标记同时清零以供下一轮收集。
 
-GC 根包括 VM 值栈、常量表、全局表、当前 closure、当前变参数组、调用帧保存的 closure 与外层变参数组、open upvalue，以及显式 `RootGuard`。Class 追踪静态字段和方法 closure，Object 追踪 Class 与实例字段，closure 追踪 upvalue，closed upvalue 追踪保存的值，原生 Array 还追踪全部元素。因此 Class/Object、对象字段、数组和 closure 形成的循环引用都可以回收，变参中暂存的对象也不会被提前回收。
+GC 根包括 VM 值栈、常量表、全局表、当前 closure、当前变参数组、调用帧保存的 closure 与外层变参数组、open upvalue，以及显式 `RootGuard`。Class 追踪其 base、静态字段和方法 closure，Object 追踪最具体的 Class 与实例字段，closure 追踪 upvalue，closed upvalue 追踪保存的值，原生 Array 还追踪全部元素。因此继承链、Class/Object、对象字段、数组和 closure 形成的引用都能正确追踪，变参中暂存的对象也不会被提前回收。
 
 单对象分配返回后若立即写入栈或全局表，不需要临时根。一个尚未进入 VM 根的对象创建完成后，如果还要继续分配其他 GC 对象，则必须在整个构建事务中使用 `auto root = vm.gc.root(object)`。closure 捕获多个 upvalue、Class 创建多个 method closure，以及原生 Class 注册都遵循这个规则。宿主持有跨分配存活的裸 `Object*` 或 `Value` 时也应使用同一 guard。
 
 ## 13. 后续实现路线
 
-当前执行核心已经具有表达式、控制流、闭包、多返回值、Lua 式变参、Class/Object、CFunction、原生 Array 和追踪式 GC。后续工作优先补齐词法作用域和对象协议，再完成模块与诊断能力。以下顺序表示当前开发优先级，不要求被词法层预留 Token 的先后顺序约束。
+当前执行核心已经具有表达式、控制流、闭包、多返回值、Lua 式变参、Class/Object、单继承链、CFunction、原生 Array 和追踪式 GC。后续工作优先补齐词法作用域和对象协议，再完成模块与诊断能力。以下顺序表示当前开发优先级，不要求被词法层预留 Token 的先后顺序约束。
 
 ### 13.1 已确定的取舍
 
@@ -662,19 +673,15 @@ GC 根包括 VM 值栈、常量表、全局表、当前 closure、当前变参�
 
 2. **魔术方法／元方法协议**（较大难度）
 
-   为 Class 建立统一的运行时协议，使运算、下标、成员缺失、调用、布尔转换、打印以及可选的 `new` 初始化行为能够委托给 Class 定义的方法。重点不是逐个添加特殊名字，而是集中分派入口、规定查找顺序、防止元方法递归、统一普通 Function/CFunction 的 `this` 调用约定，并明确错误回退规则。通用下标访问应建立在这套协议上，使 Array、String 和未来用户类型共用一种机制。预计约 1–2 周。
-
-3. **Class 继承**（高优先级、较大难度）
-
-   继承不是简单地给语法增加父类名称。当前 Object 只保存一个 Class，字段遮蔽、method override、`CallMember` 和 Class 静态字段查找都直接面向单个 Class；要支持继承，需要给 Class 增加父类关系、让 GC 追踪父类、统一整条继承链的成员与元方法查找，并检测循环继承。还需要决定 `super` 或等价的显式父类调用方式，以及对象级函数字段覆盖继承 method 时的调用约定。该能力应在元方法查找规则稳定后尽早实现，否则后续成员协议会再次重构。预计约 1–2 周。
+   为 Class 建立统一的运行时协议，使运算、下标、成员缺失、调用、布尔转换、打印以及可选的 `new` 初始化行为能够委托给 Class 定义的方法。重点不是逐个添加特殊名字，而是集中分派入口、规定查找顺序、防止元方法递归、统一普通 Function/CFunction 的 receiver 调用约定，并明确错误回退规则。通用下标访问应建立在这套协议上，使 Array、String 和未来用户类型共用一种机制。预计约 1–2 周。
 
 ### 13.3 随后的主线
 
-4. **模块与加载**（中等到较大难度）
+3. **模块与加载**（中等到较大难度）
 
    模块基础已经存在：Compiler 可多次编译独立 chunk，chunk 本身是 ClosureObject；VM 具有 globals、共享代码和常量/原型区，宿主也能注入 CFunction 与 Class。剩余工作主要是 ModuleObject、模块自己的名称环境、文件查找与加载入口、模块缓存、循环导入状态，以及导出规则。它不是从零重做前后端，但仍需确定模块字段读写如何映射到字节码。预计约 4–8 天。
 
-5. **源码位置与调用栈**（中等难度）
+4. **源码位置与调用栈**（中等难度）
 
    在模块边界确定后，为每段代码保存文件/模块身份，为字节码建立紧凑的行号映射，并给函数原型保存可读名称。运行时错误由当前 `ip=...` 提升为文件、行列和调用链；编译错误也应关联源码位置。把它放在模块之后可以避免先做一次仅支持匿名 chunk 的位置模型，再因多文件加载重构。预计约 3–6 天。
 
@@ -682,6 +689,7 @@ GC 根包括 VM 值栈、常量表、全局表、当前 closure、当前变参�
 
 - 临时寄存器复用，避免较长函数持续占用新的 8 位 local 槽；它可与块级作用域一起设计，也可在其后单独完成。
 - Map/字典及其原生扩展；下标行为复用元方法协议。
+- 可选的 `super` 便利语法；父实现已经可以通过 `Base.method(receiver, arguments)` 明确调用，因此它只会是避免硬编码直接父类名的语法糖，不是继承功能的前置条件。
 - `for` 和迭代协议；应建立在元方法和通用容器协议稳定之后。
 - CLI、REPL 和逐步扩充的标准库。
 - 异常处理、生成器／`yield` 等会改变调用帧生命周期的功能，放在调用约定稳定之后。

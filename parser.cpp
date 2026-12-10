@@ -314,6 +314,11 @@ ClassMethod Parser::parse_class_method() {
 std::unique_ptr<Statement> Parser::parse_class_definition() {
     tokens.next(); // class
     std::string name = expect_type(TokenType::Id, "class name").text;
+    std::optional<std::string> base_name;
+    if (is_key("extends")) {
+        tokens.next();
+        base_name = expect_type(TokenType::Id, "base class name").text;
+    }
     consume_newlines();
     expect_op("{");
 
@@ -337,7 +342,7 @@ std::unique_ptr<Statement> Parser::parse_class_definition() {
         }
     }
 
-    return std::make_unique<ClassDefinitionStatement>(std::move(name), std::move(methods));
+    return std::make_unique<ClassDefinitionStatement>(std::move(name), std::move(base_name), std::move(methods));
 }
 
 std::unique_ptr<Statement> Parser::parse_return_statement() {

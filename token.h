@@ -16,6 +16,7 @@ inline constexpr std::string_view KEYWORDS[] = {
     "continue",
     "else",
     "elseif",
+    "extends",
     "false",
     "fn",
     "for",

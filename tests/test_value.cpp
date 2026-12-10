@@ -110,6 +110,46 @@ int main() {
     c->set_field("name", vm.make_string("Player"));
     assert(c->find_field("name")->as_string_view() == "Player");
 
+    ClassObject* base_class = vm.allocate<ClassObject>("Base");
+    ClassObject* child_class = vm.allocate<ClassObject>("Child");
+    base_class->set_field("inherited", Value((int64_t)7));
+    ClosureObject* base_method = vm.allocate<ClosureObject>(std::uint64_t{123}, 1);
+    base_class->add_method("method", base_method);
+    assert(child_class->set_base(base_class));
+    assert(child_class->base == base_class);
+    assert(child_class->inherits_from(base_class));
+    assert(child_class->find_field("inherited")->as_int() == 7);
+    assert(child_class->find_method("method") == base_method);
+    Value class_member;
+    assert(child_class->find_class_member("method", class_member));
+    assert(class_member.is_function());
+    assert(class_member.as_closure() == base_method);
+
+    base_class->set_field("shadowed", Value((int64_t)1));
+    ClosureObject* child_method = vm.allocate<ClosureObject>(std::uint64_t{456}, 1);
+    child_class->add_method("shadowed", child_method);
+    assert(child_class->find_class_member("shadowed", class_member));
+    assert(class_member.is_function());
+    assert(class_member.as_closure() == child_method);
+    child_class->set_field("shadowed", Value((int64_t)2));
+    assert(child_class->find_class_member("shadowed", class_member));
+    assert(class_member.is_int());
+    assert(class_member.as_int() == 2);
+    assert(!base_class->set_base(child_class));
+
+    VM inheritance_gc_vm;
+    const std::size_t inheritance_permanent_roots = inheritance_gc_vm.gc.object_count();
+    ClassObject* collected_base = inheritance_gc_vm.allocate<ClassObject>("CollectedBase");
+    ClassObject* rooted_child = inheritance_gc_vm.allocate<ClassObject>("RootedChild");
+    assert(rooted_child->set_base(collected_base));
+    {
+        auto child_root = inheritance_gc_vm.gc.root(rooted_child);
+        inheritance_gc_vm.gc.collect();
+        assert(inheritance_gc_vm.gc.object_count() == inheritance_permanent_roots + 2);
+    }
+    inheritance_gc_vm.gc.collect();
+    assert(inheritance_gc_vm.gc.object_count() == inheritance_permanent_roots);
+
     Value v_instance = Value::from_instance(vm.allocate<ObjectInstance>(c));
     v_instance.as_instance()->set_field("score", Value((int64_t)0));
     print_value(v_instance);

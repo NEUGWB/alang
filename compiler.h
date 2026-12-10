@@ -165,6 +165,9 @@ private:
     void compile_closure_into(int destination, const std::vector<std::string>& parameters, bool variadic,
         const StatementList& body);
 
+    std::size_t compile_function_prototype(const std::vector<std::string>& parameters, bool variadic,
+        const StatementList& body);
+
     int compile_function_expression(const FunctionExpr& expression);
 
     ClassMethodPrototype compile_class_method(const ClassMethod& method);

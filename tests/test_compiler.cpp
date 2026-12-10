@@ -346,8 +346,8 @@ print(e)
 print(f)
 
 class Picker {
-    fun pick(first, second) {
-        return this.label, first, second
+    fun pick(self, first, second) {
+        return self.label, first, second
     }
 }
 var picker = new Picker
@@ -471,14 +471,15 @@ class Collector {
         return array.create(...)
     }
     fun relay(...) {
-        return this.collect(...)
+        var self, first, second = ...
+        return self.collect(first, second)
     }
 }
 var collector = new Collector
 var method_values = collector.collect(4, 5, 6)
 print(method_values.size())
 print(method_values.get(0))
-print(method_values.get(2))
+print(method_values.get(3))
 var relayed = collector.relay(7, 8)
 print(relayed.size())
 print(relayed.get(0))
@@ -513,10 +514,10 @@ print(forward_to_sub(1, 3))
 
     assert(vm.error.empty());
     const std::vector<std::string> expected = {
-        "4", "prefix", "3", // array.create CFunction receives prefix plus every expanded value
-        "3", "4", "6",      // a variadic method excludes its hidden receiver from ...
-        "2", "7", "8",      // method-to-method forwarding preserves all explicit arguments
-        "9", "10",          // a nested call does not replace the caller's ...
+        "4", "prefix", "3",              // array.create CFunction receives prefix plus every expanded value
+        "4", "object of Collector", "6", // ... starts with the method receiver
+        "3", "object of Collector", "7", // explicit forwarding adds one receiver exactly once
+        "9", "10",                       // a nested call does not replace the caller's ...
         "2", "9", "10",
         "bcd", // native MethodDefinition calls also accept expanded ...
     };
@@ -972,24 +973,24 @@ fun makeReplacement(delta) {
 }
 
 class Counter {
-    fun init(value, callback) {
-        this.value = value
-        this.callback = callback
-        return this
+    fun init(self, value, callback) {
+        self.value = value
+        self.callback = callback
+        return self
     }
 
-    fun add(step) {
-        this.value = this.value + step
-        return this.value
+    fun add(self, step) {
+        self.value = self.value + step
+        return self.value
     }
 
-    fun callCallback(value) {
-        return this.callback(value)
+    fun callCallback(self, value) {
+        return self.callback(value)
     }
 
-    fun makeReader() {
+    fun makeReader(self) {
         fun read() {
-            return this.value
+            return self.value
         }
         return read
     }
@@ -1032,13 +1033,13 @@ print(second.add(1))
 
 fun makeAccumulatorClass(offset) {
     class Accumulator {
-        fun init(start) {
-            this.value = start
+        fun init(self, start) {
+            self.value = start
         }
 
-        fun add(step) {
-            this.value = this.value + step + offset
-            return this.value
+        fun add(self, step) {
+            self.value = self.value + step + offset
+            return self.value
         }
     }
     return Accumulator
@@ -1067,7 +1068,7 @@ return Counter, first, second
             continue;
         ++member_call_count;
         // 新的成员调用 ABI 在编译期把 receiver 放入 base，显式参数从
-        // base+1 开始；VM 不应再为了注入 this 而移动参数。
+        // base+1 开始；VM 不应再为了注入 receiver 而移动参数。
         assert(GET_A(instruction) == GET_B(instruction));
     }
     assert(member_call_count != 0);
@@ -1105,6 +1106,88 @@ return Counter, first, second
         "15",
     };
     assert(output.lines() == expected);
+}
+
+static void test_class_inheritance() {
+    auto program = Parser(R"(
+class Base {
+    fun inherited(self, value) {
+        return self.prefix .. value
+    }
+
+    fun selected(self) {
+        return 'base'
+    }
+}
+Base.kind = 'base static'
+
+class Middle extends Base {
+    fun selected(self) {
+        return 'middle'
+    }
+}
+
+class Child extends Middle {}
+var child = new Child
+child.prefix = 'child:'
+print(child.inherited('method'))
+print(child.selected())
+print(Base.selected(child))
+print(Child.selected(child))
+var inherited = Base.inherited
+print(inherited(child, 'explicit'))
+print(Child.kind)
+
+Child.kind = 'child static'
+print(Child.kind)
+print(Base.kind)
+Base.late = 'late static'
+print(Child.late)
+
+child.inherited = fun(receiver, value) {
+    return receiver.prefix .. value
+}
+print(child.inherited('override'))
+
+child.callback = fun(value) {
+    return value
+}
+print(child.callback('callback'))
+
+return Base, Middle, Child, child
+)")
+                       .parse_program();
+
+    VM vm;
+    StdoutCapture output;
+    Compiler compiler(vm);
+    const int result_slot = compiler.compile(program);
+    assert(vm.call(result_slot));
+    assert(vm.error.empty());
+
+    ClassObject* base = vm.stack.at(result_slot).as_class();
+    ClassObject* middle = vm.stack.at(result_slot + 1).as_class();
+    ClassObject* child = vm.stack.at(result_slot + 2).as_class();
+    ObjectInstance* instance = vm.stack.at(result_slot + 3).as_instance();
+    assert(base->base == nullptr);
+    assert(middle->base == base);
+    assert(child->base == middle);
+    assert(child->inherits_from(base));
+    assert(instance->class_value == child);
+
+    assert((output.lines() == std::vector<std::string>{
+                                  "child:method",
+                                  "middle",
+                                  "base",
+                                  "middle",
+                                  "child:explicit",
+                                  "base static",
+                                  "child static",
+                                  "base static",
+                                  "late static",
+                                  "child:override",
+                                  "callback",
+                              }));
 }
 
 static void assert_function_runtime_error(const std::string& source, const std::string& expected_error) {
@@ -1166,7 +1249,7 @@ static void test_multiple_compile_chunks() {
     try {
         auto invalid = Parser(R"(
 class Temporary {
-    fun value() { return 1 }
+    fun value(self) { return 1 }
 }
 print('text'.size)
 var duplicate = 1
@@ -1318,6 +1401,10 @@ print(values.size())
 print(values.get(1)())
 values.clear()
 print(values.size())
+array.push(values, 'explicit native')
+print(values.get(0))
+var native_get = array.get
+print(native_get(values, 0))
 )")
                        .parse_program();
 
@@ -1337,6 +1424,8 @@ print(values.size())
                                   "2",
                                   "callback",
                                   "0",
+                                  "explicit native",
+                                  "explicit native",
                               }));
 }
 
@@ -1345,7 +1434,7 @@ static void test_class_temporary_root_during_method_allocation() {
     StdoutCapture output;
     auto program = Parser(R"(
 class Counter {
-    fun value() { return 42 }
+    fun value(self) { return 42 }
 }
 var counter = new Counter
 print(counter.value())
@@ -1368,7 +1457,7 @@ static void test_c_function_method_override() {
 
     auto program = Parser(R"(
 class Printer {
-    fun echo(value) { return 'bytecode' }
+    fun echo(self, value) { return 'bytecode' }
 }
 var printer = new Printer
 printer.echo = nativeEcho
@@ -1459,8 +1548,7 @@ static void test_compile_errors() {
     }
 
     for (const char* source : {
-             "class Bad { fun value() { return 1 }; fun value() { return 2 } }",
-             "class Bad { fun method(this) { return this } }",
+             "class Bad { fun value(self) { return 1 }; fun value(self) { return 2 } }",
          }) {
         bool invalid_class = false;
         try {
@@ -1473,6 +1561,17 @@ static void test_compile_errors() {
         }
         assert(invalid_class);
     }
+
+    bool missing_receiver = false;
+    try {
+        auto statement = Parser("class Bad { fun method() { return 1 } }").parse_statement();
+        VM vm;
+        Compiler compiler(vm);
+        compiler.compile(*statement);
+    } catch (const CompileError& exception) {
+        missing_receiver = std::string(exception.what()) == "method 'method' must declare a receiver parameter";
+    }
+    assert(missing_receiver);
 }
 
 int main() {
@@ -1495,6 +1594,7 @@ int main() {
     test_lua_style_closures_and_multilevel_upvalues();
     test_string_members();
     test_class_and_object_runtime();
+    test_class_inheritance();
     test_multiple_compile_chunks();
     test_vm_globals();
     test_builtin_print();
@@ -1513,19 +1613,23 @@ int main() {
     assert_function_runtime_error("print('text'.sub('1'))", "string.sub indices must be int");
     assert_function_runtime_error("print('text'.sub(1, false))", "string.sub indices must be int");
     assert_function_runtime_error("var NotClass = 1; var object = new NotClass", "new expects class value, got int");
+    assert_function_runtime_error("var NotClass = 1; class Item extends NotClass {}",
+        "extends expects class value, got int");
     assert_function_runtime_error("class Item {}; print(Item.missing)", "class Item has no member 'missing'");
     assert_function_runtime_error("class Item {}; Item.value = 2; Item.value()", "member 'value' is not callable");
     assert_function_runtime_error("class Item {}; Item.value = 2; var item = new Item; print(item.value)",
         "object Item has no member 'value'");
     assert_function_runtime_error("class Item {}; var item = new Item; print(item.missing)", "has no member 'missing'");
-    assert_function_runtime_error("class Item { fun get() { return 1 } }; var item = new Item; print(item.get)",
+    assert_function_runtime_error("class Item { fun get(self) { return 1 } }; var item = new Item; print(item.get)",
         "member 'get' is a method and must be called");
     assert_function_runtime_error("class Item {}; var item = new Item; item.value = 1; print(item.value())",
         "member 'value' is not callable");
     assert_function_runtime_error(
-        "class Item { fun init() { this.called = true } }; var item = new Item; print(item.called)",
+        "class Item { fun init(self) { self.called = true } }; var item = new Item; print(item.called)",
         "has no member 'called'");
     assert_array_runtime_error("var value = new array", "class array cannot be used with new");
+    assert_array_runtime_error("class NativeArray extends array {}; var value = new NativeArray",
+        "class NativeArray cannot be used with new");
     assert_array_runtime_error("var value = array.create(); value.get(0)", "array.get index out of range");
     assert_array_runtime_error("var value = array.create(); value.push(1); value.set(-1, 2)",
         "array.set index out of range");

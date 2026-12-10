@@ -219,6 +219,7 @@ void set_value_field(ValueFields& fields, const std::string& name, const Value& 
 struct ClassObject final : Object {
     std::string class_name;
     bool newable;
+    ClassObject* base{nullptr};
     ValueFields fields;
     std::unordered_map<std::string, ClosureObject*> methods;
 
@@ -226,8 +227,12 @@ struct ClassObject final : Object {
         : class_name(std::move(name)), newable(can_use_new) {}
     void trace(GarbageCollector& collector) override;
 
+    bool set_base(ClassObject* value) noexcept;
+    bool inherits_from(const ClassObject* value) const noexcept;
+    bool can_use_new() const noexcept;
     void add_method(std::string name, ClosureObject* closure);
     ClosureObject* find_method(const std::string& name) const;
+    bool find_class_member(const std::string& name, Value& result) const;
     Value* find_field(const std::string& name);
     const Value* find_field(const std::string& name) const;
     void set_field(const std::string& name, const Value& value);

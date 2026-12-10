@@ -253,14 +253,14 @@ alang::Value callable = vm.make_c_function(native_push, 2);
 class_value.add_method("push", callable.as_closure());
 ```
 
-method 的参数布局与 global 函数不同：
+method 的运行时参数布局与字节码 method 相同：
 
-- `local(0)` 是隐式 receiver；
-- `local(1)` 起才是脚本显式传入的参数；
+- `local(0)` 是 receiver，对应脚本 method 声明的第一个显式形参；
+- `local(1)` 起是调用处写出的参数；
 - `vm.argument_count` 包含 receiver；
-- `arity` 也包含 receiver，因此接收一个显式参数的 method 应注册为 `arity = 2`。
+- `arity` 也包含 receiver，因此除 receiver 外再接收一个参数的 method 应注册为 `arity = 2`。
 
-例如 `object.push(value)` 对应 `local(0) == object`、`local(1) == value`。Class 静态字段函数 `NativeClass.create(...)` 没有隐藏 receiver，其布局与 global CFunction 相同。
+例如 `object.push(value)` 对应 `local(0) == object`、`local(1) == value`。Class 静态字段函数 `NativeClass.create(...)` 不接收 receiver，其布局与 global CFunction 相同。CFunction 没有脚本源码形参名，但 ABI 与 `fun push(self, value)` 完全一致。
 
 ## 7. 栈和 GC 安全
 
@@ -290,7 +290,7 @@ return 1;
 - 用 `vm.argument_count` 判断真实实参数量。
 - 用 `arity` 指定自动补 `null` 的固定槽数量，不把它当作严格检查。
 - 从 `vm.stack.local(0)` 起读取 global/静态函数参数。
-- method 从 `local(1)` 起读取显式参数，`local(0)` 是 receiver。
+- method 从 `local(0)` 读取 receiver，从 `local(1)` 起读取调用处写出的参数。
 - 写返回值前复制仍需使用的输入。
 - 返回值写入连续 local，C++ 返回结果数量。
 - 出错时设置 `vm.error` 并返回 `0`。

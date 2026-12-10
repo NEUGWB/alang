@@ -358,8 +358,8 @@ int Compiler::compile_member_call(const MemberExpr& member,
         arguments.push_back(compile_expr(*argument_expressions[i]));
     }
 
-    // base 同时保存 receiver 和返回值；显式参数从 base+1 开始。
-    // 这样方法可直接把 base 当作 this，无需在运行时后移参数。
+    // base 同时保存 receiver 和返回值；调用处写出的参数从 base+1 开始。
+    // 方法的第一个显式形参直接映射到 base，无需在运行时移动参数。
     const std::size_t span = std::max<std::size_t>(1 + arguments.size(), std::max<std::size_t>(1, result_count));
     const int base = allocate_register();
     for (std::size_t i = 1; i < span; ++i)
@@ -619,6 +619,12 @@ void Compiler::compile_return(const ReturnStatement& statement) {
 
 void Compiler::compile_closure_into(int destination, const std::vector<std::string>& parameters, bool variadic,
     const StatementList& body) {
+    const std::size_t prototype_index = compile_function_prototype(parameters, variadic, body);
+    emit(iMakeClosure(destination, static_cast<int>(prototype_index)));
+}
+
+std::size_t Compiler::compile_function_prototype(const std::vector<std::string>& parameters, bool variadic,
+    const StatementList& body) {
     const std::size_t arity = parameters.size();
     if (arity > MASK_C) {
         throw CompileError("too many function parameters");
@@ -651,7 +657,7 @@ void Compiler::compile_closure_into(int destination, const std::vector<std::stri
     active_context = outer;
     vm.function_prototypes[prototype_index].upvalues = std::move(child.upvalues);
     patch_jump(skip_body, vm.code.size());
-    emit(iMakeClosure(destination, static_cast<int>(prototype_index)));
+    return prototype_index;
 }
 
 int Compiler::compile_function_expression(const FunctionExpr& expression) {
@@ -661,40 +667,14 @@ int Compiler::compile_function_expression(const FunctionExpr& expression) {
 }
 
 ClassMethodPrototype Compiler::compile_class_method(const ClassMethod& method) {
-    const std::size_t arity = method.parameters.size() + 1;
-    if (arity > MASK_C) {
-        throw CompileError("too many method parameters");
+    // A method is an ordinary closure.  Its receiver is the first explicit
+    // parameter for fixed-arity methods.  Variadic methods receive the
+    // receiver as the first value in `...`.
+    if (!method.variadic && method.parameters.empty()) {
+        throw CompileError("method '" + method.name + "' must declare a receiver parameter");
     }
-    if (vm.function_prototypes.size() > MASK_Bx) {
-        throw CompileError("too many function prototypes");
-    }
-
-    const std::size_t skip_body = emit(iJump(0));
-    const std::uint64_t entry = static_cast<std::uint64_t>(vm.code.size());
-    const std::size_t prototype_index = vm.function_prototypes.size();
-    vm.function_prototypes.push_back(FunctionPrototype{entry, arity, {}, method.variadic});
-    FunctionContext child(active_context, true);
-    child.variadic = method.variadic;
-    FunctionContext* outer = active_context;
-    active_context = &child;
-    try {
-        active_context->locals.emplace("this", allocate_register());
-        for (const std::string& parameter : method.parameters) {
-            if (active_context->locals.find(parameter) != active_context->locals.end()) {
-                throw CompileError("duplicate method parameter '" + parameter + "'");
-            }
-            active_context->locals.emplace(parameter, allocate_register());
-        }
-        compile_statements(method.body);
-        emit_null_return();
-    } catch (...) {
-        active_context = outer;
-        throw;
-    }
-    active_context = outer;
-    vm.function_prototypes[prototype_index].upvalues = std::move(child.upvalues);
-    patch_jump(skip_body, vm.code.size());
-    return ClassMethodPrototype{method.name, prototype_index};
+    return ClassMethodPrototype{
+        method.name, compile_function_prototype(method.parameters, method.variadic, method.body)};
 }
 
 void Compiler::compile_class_definition(const ClassDefinitionStatement& statement) {
@@ -712,8 +692,13 @@ void Compiler::compile_class_definition(const ClassDefinitionStatement& statemen
         }
     }
 
+    std::optional<int> base;
+    if (statement.base_name.has_value()) {
+        base = compile_identifier(*statement.base_name);
+    }
+
     // Class 保存方法 ClosureObject。方法可以捕获类定义处的外层变量；
-    // 对象状态仍通过 this 上的动态字段访问。
+    // 对象状态通过第一个 receiver 形参上的动态字段访问。
     const int destination = allocate_register();
     ClassPrototype prototype;
     prototype.name = statement.name;
@@ -724,6 +709,9 @@ void Compiler::compile_class_definition(const ClassDefinitionStatement& statemen
     const std::size_t prototype_index = vm.class_prototypes.size();
     vm.class_prototypes.push_back(std::move(prototype));
     emit(iMakeClass(destination, static_cast<int>(prototype_index)));
+    if (base.has_value()) {
+        emit(iSetClassBase(destination, *base));
+    }
     active_context->locals.emplace(statement.name, destination);
 }
 

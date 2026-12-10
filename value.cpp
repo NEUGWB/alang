@@ -185,10 +185,37 @@ const char* type_name(ValueType t) noexcept {
 }
 
 void ClassObject::trace(GarbageCollector& collector) {
+    collector.mark(base);
     collector.mark(fields);
     for (auto& method : methods) {
         collector.mark(method.second);
     }
+}
+
+bool ClassObject::set_base(ClassObject* value) noexcept {
+    if (value == nullptr || base != nullptr || value->inherits_from(this)) {
+        return false;
+    }
+    base = value;
+    return true;
+}
+
+bool ClassObject::inherits_from(const ClassObject* value) const noexcept {
+    for (const ClassObject* current = this; current != nullptr; current = current->base) {
+        if (current == value) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ClassObject::can_use_new() const noexcept {
+    for (const ClassObject* current = this; current != nullptr; current = current->base) {
+        if (!current->newable) {
+            return false;
+        }
+    }
+    return true;
 }
 
 void ClassObject::add_method(std::string name, ClosureObject* closure) {
@@ -200,13 +227,47 @@ void ClassObject::add_method(std::string name, ClosureObject* closure) {
 }
 
 ClosureObject* ClassObject::find_method(const std::string& name) const {
-    const auto found = methods.find(name);
-    return found == methods.end() ? nullptr : found->second;
+    for (const ClassObject* current = this; current != nullptr; current = current->base) {
+        const auto found = current->methods.find(name);
+        if (found != current->methods.end()) {
+            return found->second;
+        }
+    }
+    return nullptr;
 }
 
-Value* ClassObject::find_field(const std::string& name) { return find_value_field(fields, name); }
+bool ClassObject::find_class_member(const std::string& name, Value& result) const {
+    for (const ClassObject* current = this; current != nullptr; current = current->base) {
+        if (const Value* field = find_value_field(current->fields, name)) {
+            result = *field;
+            return true;
+        }
+        const auto method = current->methods.find(name);
+        if (method != current->methods.end()) {
+            result = Value::from_function(method->second);
+            return true;
+        }
+    }
+    return false;
+}
 
-const Value* ClassObject::find_field(const std::string& name) const { return find_value_field(fields, name); }
+Value* ClassObject::find_field(const std::string& name) {
+    for (ClassObject* current = this; current != nullptr; current = current->base) {
+        if (Value* field = find_value_field(current->fields, name)) {
+            return field;
+        }
+    }
+    return nullptr;
+}
+
+const Value* ClassObject::find_field(const std::string& name) const {
+    for (const ClassObject* current = this; current != nullptr; current = current->base) {
+        if (const Value* field = find_value_field(current->fields, name)) {
+            return field;
+        }
+    }
+    return nullptr;
+}
 
 void ClassObject::set_field(const std::string& name, const Value& value) { set_value_field(fields, name, value); }
 

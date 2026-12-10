@@ -226,10 +226,12 @@ struct ClassMethod {
 };
 
 struct ClassDefinitionStatement final : Statement {
-    ClassDefinitionStatement(std::string name, std::vector<ClassMethod> methods)
-        : Statement(StatementType::ClassDefinition), name(std::move(name)), methods(std::move(methods)) {}
+    ClassDefinitionStatement(std::string name, std::optional<std::string> base_name, std::vector<ClassMethod> methods)
+        : Statement(StatementType::ClassDefinition), name(std::move(name)), base_name(std::move(base_name)),
+          methods(std::move(methods)) {}
 
     std::string name;
+    std::optional<std::string> base_name;
     std::vector<ClassMethod> methods;
 };
 

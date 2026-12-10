@@ -392,9 +392,9 @@ static void test_member_access_and_call() {
 static void test_class_new_and_member_assignment() {
     const auto definition = Parser(R"(
 class Counter {
-    fun add(step) {
-        this.value = this.value + step
-        return this.value
+    fun add(self, step) {
+        self.value = self.value + step
+        return self.value
     }
 }
 )")
@@ -402,16 +402,18 @@ class Counter {
     assert(definition->type == StatementType::ClassDefinition);
     const auto& counter = static_cast<const ClassDefinitionStatement&>(*definition);
     assert(counter.name == "Counter");
+    assert(!counter.base_name.has_value());
     assert(counter.methods.size() == 1);
     assert(counter.methods[0].name == "add");
-    assert(counter.methods[0].parameters.size() == 1);
-    assert(counter.methods[0].parameters[0] == "step");
+    assert(counter.methods[0].parameters.size() == 2);
+    assert(counter.methods[0].parameters[0] == "self");
+    assert(counter.methods[0].parameters[1] == "step");
     assert(counter.methods[0].body.size() == 2);
     assert(counter.methods[0].body[0]->type == StatementType::MemberAssign);
 
     const auto& assignment = static_cast<const MemberAssignStatement&>(*counter.methods[0].body[0]);
     assert(assignment.name == "value");
-    (void)identifier(*assignment.object, "this");
+    (void)identifier(*assignment.object, "self");
     (void)binary(*assignment.value, "+");
 
     const auto construction = Parser("new Alias").parse_exp();
@@ -424,6 +426,12 @@ class Counter {
     assert(member_assignment.name == "value");
     (void)identifier(*member_assignment.object, "object");
     assert(std::get<std::int64_t>(literal(*member_assignment.value).value) == 42);
+
+    const auto inherited = Parser("class Child extends Counter {}").parse_statement();
+    const auto& child = static_cast<const ClassDefinitionStatement&>(*inherited);
+    assert(child.name == "Child");
+    assert(child.base_name.has_value() && *child.base_name == "Counter");
+    assert(child.methods.empty());
 }
 
 static void test_lua_operator_precedence() {

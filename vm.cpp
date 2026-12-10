@@ -424,6 +424,8 @@ const char* op_name(Op op) {
             return "MakeClosure";
         case Op::MakeClass:
             return "MakeClass";
+        case Op::SetClassBase:
+            return "SetClassBase";
         case Op::NewObject:
             return "NewObject";
         case Op::GetUpvalue:
@@ -566,6 +568,9 @@ void dump_bytecode(const VM& vm, std::FILE* output) {
                 break;
             case Op::MakeClass:
                 std::fprintf(output, "r%d, C%d", a, bx);
+                break;
+            case Op::SetClassBase:
+                std::fprintf(output, "r%d, r%d", a, b);
                 break;
             case Op::NewObject:
                 std::fprintf(output, "r%d, r%d", a, b);
@@ -1019,9 +1024,9 @@ void VM::run() {
                 }
                 if (receiver.is_class()) {
                     const ClassObject* class_value = receiver.as_class();
-                    const Value* field = class_value->find_field(site.name);
-                    if (field != nullptr) {
-                        stack.set_local(destination, *field);
+                    Value member;
+                    if (class_value->find_class_member(site.name, member)) {
+                        stack.set_local(destination, member);
                         ++ip;
                         break;
                     }
@@ -1113,8 +1118,10 @@ void VM::run() {
                 const Value& receiver = stack.local(receiver_index);
                 if (receiver.is_instance()) {
                     ObjectInstance* instance = receiver.as_instance();
-                    const Value* field = instance->find_field(site.name);
+                    // 先沿 Class 继承链确定这个名字是否是 method。只有确实
+                    // 覆盖 method 的对象函数字段才自动接收 receiver 参数。
                     ClosureObject* method = instance->find_method(site.name);
+                    const Value* field = instance->find_field(site.name);
                     if (field != nullptr) {
                         Value callee = *field;
                         if (!callee.is_function()) {
@@ -1124,12 +1131,12 @@ void VM::run() {
                         bool called = false;
                         if (method != nullptr) {
                             // 同名 Class method 槽决定调用约定：Object 字段中的
-                            // 闭包覆盖方法后，仍以 local[0] = this 的方式调用。
+                            // 闭包覆盖方法后，仍以 local[0] = receiver 的方式调用。
                             ClosureObject* override_closure = callee.as_closure();
                             called = begin_closure_call(base, base, override_closure,
                                 static_cast<int>(explicit_count + 1), "method");
                         } else {
-                            // 不对应方法槽的函数字段仍是普通 callback，不注入 this。
+                            // 不对应方法槽的函数字段仍是普通 callback，不注入 receiver。
                             called = begin_value_call(base + 1, base, callee, static_cast<int>(explicit_count));
                         }
                         if (!called)
@@ -1150,14 +1157,13 @@ void VM::run() {
                 }
                 if (receiver.is_class()) {
                     ClassObject* class_value = receiver.as_class();
-                    const Value* field = class_value->find_field(site.name);
-                    if (field == nullptr) {
+                    Value callee;
+                    if (!class_value->find_class_member(site.name, callee)) {
                         error = "ip=" + std::to_string(ip) + ": class " + class_value->class_name + " has no member '" +
                                 site.name + "'";
                         return;
                     }
 
-                    Value callee = *field;
                     if (!callee.is_function()) {
                         error = "ip=" + std::to_string(ip) + ": member '" + site.name + "' is not callable";
                         return;
@@ -1307,6 +1313,29 @@ void VM::run() {
                 break;
             }
 
+            case Op::SetClassBase: {
+                const Value& class_value = stack.local(GET_A(ins));
+                const Value& base_value = stack.local(GET_B(ins));
+                if (!class_value.is_class()) {
+                    error = "ip=" + std::to_string(ip) + ": inheritance target must be class";
+                    return;
+                }
+                if (!base_value.is_class()) {
+                    error =
+                        "ip=" + std::to_string(ip) + ": extends expects class value, got " + type_name(base_value.type);
+                    return;
+                }
+                ClassObject* class_object = class_value.as_class();
+                ClassObject* base_object = base_value.as_class();
+                if (!class_object->set_base(base_object)) {
+                    error =
+                        "ip=" + std::to_string(ip) + ": inheritance cycle involving class " + class_object->class_name;
+                    return;
+                }
+                ++ip;
+                break;
+            }
+
             case Op::NewObject: {
                 const int destination = GET_A(ins);
                 const Value& class_value = stack.local(GET_B(ins));
@@ -1315,7 +1344,7 @@ void VM::run() {
                         "ip=" + std::to_string(ip) + ": new expects class value, got " + type_name(class_value.type);
                     return;
                 }
-                if (!class_value.as_class()->newable) {
+                if (!class_value.as_class()->can_use_new()) {
                     error = "ip=" + std::to_string(ip) + ": class " + class_value.as_class()->class_name +
                             " cannot be used with new";
                     return;

@@ -68,6 +68,7 @@ enum class Op : uint8_t {
     JumpIfTrue,       // iABx  A,Bx   : local[A] 为真则跳到 Bx
     MakeClosure,      // iABx  A,Bx   : local[A] = closure(function_prototypes[Bx])
     MakeClass,        // iABx  A,Bx   : local[A] = class(class_prototypes[Bx])
+    SetClassBase,     // iABC  A,B    : local[A].base = local[B]
     NewObject,        // iABC  A,B    : local[A] = new local[B]
     GetUpvalue,       // iABC  A,B    : local[A] = current_closure.upvalues[B]
     SetUpvalue,       // iABC  A,B    : current_closure.upvalues[A] = local[B]
@@ -156,6 +157,9 @@ inline Instruction iJumpIfFalse(int src, int target) { return makeABx(Op::JumpIf
 inline Instruction iJumpIfTrue(int src, int target) { return makeABx(Op::JumpIfTrue, src, target); }
 inline Instruction iMakeClosure(int dst, int prototype) { return makeABx(Op::MakeClosure, dst, prototype); }
 inline Instruction iMakeClass(int dst, int prototype) { return makeABx(Op::MakeClass, dst, prototype); }
+inline Instruction iSetClassBase(int class_value, int base_value) {
+    return makeABC(Op::SetClassBase, class_value, base_value, 0);
+}
 inline Instruction iNewObject(int dst, int class_value) { return makeABC(Op::NewObject, dst, class_value, 0); }
 inline Instruction iGetUpvalue(int dst, int upvalue) { return makeABC(Op::GetUpvalue, dst, upvalue, 0); }
 inline Instruction iSetUpvalue(int upvalue, int src) { return makeABC(Op::SetUpvalue, upvalue, src, 0); }
