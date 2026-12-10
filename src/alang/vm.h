@@ -72,6 +72,7 @@ enum class Op : uint8_t {
     NewObject,        // iABC  A,B    : local[A] = new local[B]
     GetUpvalue,       // iABC  A,B    : local[A] = current_closure.upvalues[B]
     SetUpvalue,       // iABC  A,B    : current_closure.upvalues[A] = local[B]
+    CloseUpvalues,    // iABC  A      : close open upvalues for local[A..]
     GetGlobal,        // iABx  A,Bx   : local[A] = globals[global_names[Bx]]
     GetVararg,        // iABC  A,B    : local[A] = varargs[B]，越界补 null
     Call,             // iABx  A,Bx   : 调用指令下标 Bx 处的代码块，A=参数个数
@@ -163,6 +164,7 @@ inline Instruction iSetClassBase(int class_value, int base_value) {
 inline Instruction iNewObject(int dst, int class_value) { return makeABC(Op::NewObject, dst, class_value, 0); }
 inline Instruction iGetUpvalue(int dst, int upvalue) { return makeABC(Op::GetUpvalue, dst, upvalue, 0); }
 inline Instruction iSetUpvalue(int upvalue, int src) { return makeABC(Op::SetUpvalue, upvalue, src, 0); }
+inline Instruction iCloseUpvalues(int first) { return makeABC(Op::CloseUpvalues, first, 0, 0); }
 inline Instruction iGetGlobal(int dst, int global) { return makeABx(Op::GetGlobal, dst, global); }
 inline Instruction iGetVararg(int dst, int index) { return makeABC(Op::GetVararg, dst, index, 0); }
 inline Instruction iCall(int nargs, int target) { return makeABx(Op::Call, nargs, target); }

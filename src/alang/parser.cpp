@@ -35,6 +35,9 @@ StatementList Parser::parse_program() {
 }
 
 std::unique_ptr<Statement> Parser::parse_statement_body() {
+    if (is_op("{")) {
+        return parse_block_statement();
+    }
     if (is_key("var")) {
         return parse_var_decl();
     }
@@ -66,6 +69,8 @@ std::unique_ptr<Statement> Parser::parse_statement_body() {
     }
     expected("statement");
 }
+
+std::unique_ptr<Statement> Parser::parse_block_statement() { return std::make_unique<BlockStatement>(parse_block()); }
 
 void Parser::expect_end(std::string_view construct) const {
     if (!tokens.done()) {

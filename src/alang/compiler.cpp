@@ -28,6 +28,9 @@ void Compiler::compile_statement(const Statement& statement) {
         case StatementType::MemberAssign:
             compile_member_assignment(static_cast<const MemberAssignStatement&>(statement));
             return;
+        case StatementType::Block:
+            compile_scoped_statements(static_cast<const BlockStatement&>(statement).body);
+            return;
         case StatementType::If:
             compile_if(static_cast<const IfStatement&>(statement));
             return;
@@ -125,6 +128,42 @@ std::size_t Compiler::emit(Instruction instruction) {
     return vm.code.size() - 1;
 }
 
+void Compiler::begin_scope() { active_context->scopes.push_back({{}, std::nullopt}); }
+
+void Compiler::end_scope() {
+    LocalScope& scope = active_context->scopes.back();
+    if (scope.first_captured_register.has_value()) {
+        emit(iCloseUpvalues(*scope.first_captured_register));
+    }
+    active_context->scopes.pop_back();
+}
+
+void Compiler::compile_scoped_statements(const StatementList& statements) {
+    begin_scope();
+    try {
+        compile_statements(statements);
+        end_scope();
+    } catch (...) {
+        active_context->scopes.pop_back();
+        throw;
+    }
+}
+
+void Compiler::emit_close_for_scope_exit(std::size_t retained_scope_count) {
+    if (retained_scope_count >= active_context->scopes.size())
+        return;
+    std::optional<int> first_captured_register;
+    for (std::size_t i = retained_scope_count; i < active_context->scopes.size(); ++i) {
+        const std::optional<int> captured = active_context->scopes[i].first_captured_register;
+        if (captured.has_value() && (!first_captured_register.has_value() || *captured < *first_captured_register)) {
+            first_captured_register = captured;
+        }
+    }
+    if (first_captured_register.has_value()) {
+        emit(iCloseUpvalues(*first_captured_register));
+    }
+}
+
 void Compiler::patch_jump(std::size_t position, Op op, int source, std::size_t target) {
     if (target > MASK_Bx)
         throw CompileError("jump target is too large");
@@ -154,21 +193,36 @@ int Compiler::add_upvalue(FunctionContext& context, bool from_local, int index) 
     return static_cast<int>(context.upvalues.size() - 1);
 }
 
+std::optional<Compiler::LocalRef> Compiler::find_local(FunctionContext& context, std::string_view name) {
+    const std::string key(name);
+    for (std::size_t i = context.scopes.size(); i > 0; --i) {
+        const auto local = context.scopes[i - 1].locals.find(key);
+        if (local != context.scopes[i - 1].locals.end()) {
+            return LocalRef{local->second, i - 1};
+        }
+    }
+    return std::nullopt;
+}
+
 int Compiler::resolve_upvalue(FunctionContext& context, std::string_view name) {
     if (context.parent == nullptr)
         return -1;
-    const auto parent_local = context.parent->locals.find(std::string(name));
-    if (parent_local != context.parent->locals.end()) {
-        return add_upvalue(context, true, parent_local->second);
+    const std::optional<LocalRef> parent_local = find_local(*context.parent, name);
+    if (parent_local.has_value()) {
+        LocalScope& scope = context.parent->scopes[parent_local->scope_index];
+        if (!scope.first_captured_register.has_value() || parent_local->index < *scope.first_captured_register) {
+            scope.first_captured_register = parent_local->index;
+        }
+        return add_upvalue(context, true, parent_local->index);
     }
     const int parent_upvalue = resolve_upvalue(*context.parent, name);
     return parent_upvalue < 0 ? -1 : add_upvalue(context, false, parent_upvalue);
 }
 
 std::optional<Compiler::VariableRef> Compiler::resolve_variable(std::string_view name) {
-    const auto local = active_context->locals.find(std::string(name));
-    if (local != active_context->locals.end()) {
-        return VariableRef{VariableKind::Local, local->second};
+    const std::optional<LocalRef> local = find_local(*active_context, name);
+    if (local.has_value()) {
+        return VariableRef{VariableKind::Local, local->index};
     }
     if (active_context->is_function) {
         const int upvalue = resolve_upvalue(*active_context, name);
@@ -457,9 +511,10 @@ std::vector<int> Compiler::compile_value_list(const std::vector<std::unique_ptr<
 }
 
 void Compiler::compile_var_decl(const VarDeclStatement& statement) {
+    LocalScope& scope = active_context->scopes.back();
     for (std::size_t i = 0; i < statement.names.size(); ++i) {
         const std::string& name = statement.names[i];
-        if (active_context->locals.find(name) != active_context->locals.end()) {
+        if (scope.locals.find(name) != scope.locals.end()) {
             throw CompileError("variable '" + name + "' is already declared");
         }
         const auto current = statement.names.begin() + static_cast<std::ptrdiff_t>(i);
@@ -473,7 +528,7 @@ void Compiler::compile_var_decl(const VarDeclStatement& statement) {
     for (const std::string& name : statement.names) {
         const int variable = allocate_register();
         variables.push_back(variable);
-        active_context->locals.emplace(name, variable);
+        scope.locals.emplace(name, variable);
     }
 
     const int null_constant = add_constant(Value::null());
@@ -524,12 +579,12 @@ void Compiler::compile_if(const IfStatement& statement) {
         const int boolean = allocate_register();
         emit(iToBool(boolean, condition));
         const std::size_t next_branch = emit(iJumpIfFalse(boolean, 0));
-        compile_statements(branch.body);
+        compile_scoped_statements(branch.body);
         exit_jumps.push_back(emit(iJump(0)));
         patch_jump(next_branch, Op::JumpIfFalse, boolean, vm.code.size());
     }
     if (statement.else_body)
-        compile_statements(*statement.else_body);
+        compile_scoped_statements(*statement.else_body);
     for (const std::size_t jump : exit_jumps)
         patch_jump(jump, vm.code.size());
 }
@@ -540,9 +595,9 @@ void Compiler::compile_while(const WhileStatement& statement) {
     const int boolean = allocate_register();
     emit(iToBool(boolean, condition));
     const std::size_t exit_jump = emit(iJumpIfFalse(boolean, 0));
-    active_context->loops.push_back({condition_start, {}});
+    active_context->loops.push_back({condition_start, active_context->scopes.size(), {}});
     try {
-        compile_statements(statement.body);
+        compile_scoped_statements(statement.body);
     } catch (...) {
         active_context->loops.pop_back();
         throw;
@@ -561,6 +616,8 @@ void Compiler::compile_break() {
     if (active_context->loops.empty()) {
         throw CompileError("'break' can only be used inside a while loop");
     }
+    const LoopContext& loop = active_context->loops.back();
+    emit_close_for_scope_exit(loop.retained_scope_count);
     active_context->loops.back().break_jumps.push_back(emit(iJump(0)));
 }
 
@@ -568,8 +625,10 @@ void Compiler::compile_continue() {
     if (active_context->loops.empty()) {
         throw CompileError("'continue' can only be used inside a while loop");
     }
+    const LoopContext& loop = active_context->loops.back();
+    emit_close_for_scope_exit(loop.retained_scope_count);
     const std::size_t jump = emit(iJump(0));
-    patch_jump(jump, active_context->loops.back().continue_target);
+    patch_jump(jump, loop.continue_target);
 }
 
 void Compiler::emit_null_return() { emit(iReturnValues(0, 0)); }
@@ -642,11 +701,12 @@ std::size_t Compiler::compile_function_prototype(const std::vector<std::string>&
     FunctionContext* outer = active_context;
     active_context = &child;
     try {
+        LocalScope& parameter_scope = active_context->scopes.back();
         for (const std::string& parameter : parameters) {
-            if (active_context->locals.find(parameter) != active_context->locals.end()) {
+            if (parameter_scope.locals.find(parameter) != parameter_scope.locals.end()) {
                 throw CompileError("duplicate function parameter '" + parameter + "'");
             }
-            active_context->locals.emplace(parameter, allocate_register());
+            parameter_scope.locals.emplace(parameter, allocate_register());
         }
         compile_statements(body);
         emit_null_return();
@@ -678,7 +738,8 @@ ClassMethodPrototype Compiler::compile_class_method(const ClassMethod& method) {
 }
 
 void Compiler::compile_class_definition(const ClassDefinitionStatement& statement) {
-    if (active_context->locals.find(statement.name) != active_context->locals.end()) {
+    LocalScope& scope = active_context->scopes.back();
+    if (scope.locals.find(statement.name) != scope.locals.end()) {
         throw CompileError("variable '" + statement.name + "' is already declared");
     }
     if (vm.class_prototypes.size() > MASK_Bx) {
@@ -712,7 +773,7 @@ void Compiler::compile_class_definition(const ClassDefinitionStatement& statemen
     if (base.has_value()) {
         emit(iSetClassBase(destination, *base));
     }
-    active_context->locals.emplace(statement.name, destination);
+    scope.locals.emplace(statement.name, destination);
 }
 
 } // namespace alang

@@ -38,21 +38,34 @@ private:
 
     void compile_statements(const StatementList& statements);
 
+    struct LocalScope {
+        std::unordered_map<std::string, int> locals;
+        std::optional<int> first_captured_register;
+    };
+
+    struct LocalRef {
+        int index;
+        std::size_t scope_index;
+    };
+
     struct LoopContext {
         std::size_t continue_target;
+        std::size_t retained_scope_count;
         std::vector<std::size_t> break_jumps;
     };
 
     struct FunctionContext {
         FunctionContext* parent;
         bool is_function;
-        std::unordered_map<std::string, int> locals;
+        std::vector<LocalScope> scopes;
         std::vector<UpvalueDescriptor> upvalues;
         std::vector<LoopContext> loops;
         bool variadic{false};
         int next_register{0};
 
-        FunctionContext(FunctionContext* parent, bool is_function) : parent(parent), is_function(is_function) {}
+        FunctionContext(FunctionContext* parent, bool is_function) : parent(parent), is_function(is_function) {
+            scopes.push_back({{}, std::nullopt});
+        }
     };
 
     enum class VariableKind { Local, Upvalue, Global };
@@ -107,11 +120,21 @@ private:
 
     std::size_t emit(Instruction instruction);
 
+    void begin_scope();
+
+    void end_scope();
+
+    void compile_scoped_statements(const StatementList& statements);
+
+    void emit_close_for_scope_exit(std::size_t retained_scope_count);
+
     void patch_jump(std::size_t position, Op op, int source, std::size_t target);
 
     void patch_jump(std::size_t position, std::size_t target);
 
     int add_upvalue(FunctionContext& context, bool from_local, int index);
+
+    std::optional<LocalRef> find_local(FunctionContext& context, std::string_view name);
 
     // 向父上下文逐级解析。祖先变量会经由每个中间函数的 upvalue 接力，
     // 即使中间函数自己不读取该变量，也能支持任意层级的闭包捕获。

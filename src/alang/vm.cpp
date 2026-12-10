@@ -434,6 +434,8 @@ const char* op_name(Op op) {
             return "GetUpvalue";
         case Op::SetUpvalue:
             return "SetUpvalue";
+        case Op::CloseUpvalues:
+            return "CloseUpvalues";
         case Op::GetGlobal:
             return "GetGlobal";
         case Op::GetVararg:
@@ -582,6 +584,9 @@ void dump_bytecode(const VM& vm, std::FILE* output) {
                 break;
             case Op::SetUpvalue:
                 std::fprintf(output, "U%d, r%d", a, b);
+                break;
+            case Op::CloseUpvalues:
+                std::fprintf(output, "r%d+", a);
                 break;
             case Op::GetGlobal:
                 std::fprintf(output, "r%d, G%d", a, bx);
@@ -1439,6 +1444,11 @@ void VM::run_until(std::size_t call_depth) {
                 ++ip;
                 break;
             }
+
+            case Op::CloseUpvalues:
+                close_upvalues(static_cast<std::size_t>(stack.fp + GET_A(ins)));
+                ++ip;
+                break;
 
             case Op::GetGlobal: {
                 const int destination = GET_A(ins);

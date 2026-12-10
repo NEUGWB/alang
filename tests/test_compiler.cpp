@@ -133,6 +133,67 @@ static void test_if_statement() {
     assert(output.lines() == expected);
 }
 
+static void test_block_scopes_and_closed_upvalues() {
+    VM vm;
+    StdoutCapture output;
+    Compiler compiler(vm);
+    const int chunk = loadfile(compiler, "compiler/block_scopes.al");
+
+    std::size_t close_count = 0;
+    for (const Instruction instruction : vm.code) {
+        if (GET_OP(instruction) == Op::CloseUpvalues)
+            ++close_count;
+    }
+    assert(close_count >= 4);
+    assert(vm.call(chunk));
+    assert(vm.error.empty());
+
+    const std::vector<std::string> expected = {
+        "standalone-inner",
+        "standalone-outer",
+        "standalone-captured",
+        "if",
+        "outer",
+        "null",
+        "outer-init",
+        "elseif",
+        "inner",
+        "parameter",
+        "41",
+        "42",
+        "120",
+        "0",
+        "1",
+        "break",
+    };
+    assert(output.lines() == expected);
+
+    VM no_capture_vm;
+    Compiler no_capture_compiler(no_capture_vm);
+    const int no_capture_chunk = no_capture_compiler.compile(Parser(R"(
+if (true) {
+    var local = 1
+    var copy = local
+}
+{
+    var local = 3
+    var copy = local
+}
+while (false) {
+    var local = 2
+}
+while (true) {
+    break
+}
+)")
+            .parse_program());
+    for (const Instruction instruction : no_capture_vm.code) {
+        assert(GET_OP(instruction) != Op::CloseUpvalues);
+    }
+    assert(no_capture_vm.call(no_capture_chunk));
+    assert(no_capture_vm.error.empty());
+}
+
 static void test_while_break_and_continue() {
     VM vm;
     StdoutCapture output;
@@ -723,6 +784,9 @@ static void test_compile_errors() {
     assert_compile_error("compiler/compile_errors/duplicate_method.al");
     assert_compile_error("compiler/compile_errors/missing_receiver.al",
         "method 'method' must declare a receiver parameter");
+    assert_compile_error("compiler/compile_errors/if_block_local.al", "undefined variable 'hidden'");
+    assert_compile_error("compiler/compile_errors/while_block_local.al", "undefined variable 'hidden'");
+    assert_compile_error("compiler/compile_errors/standalone_block_local.al", "undefined variable 'hidden'");
 }
 
 int main() {
@@ -731,6 +795,7 @@ int main() {
     test_number_cannot_convert_to_bool();
     test_object_boolean_conversion();
     test_if_statement();
+    test_block_scopes_and_closed_upvalues();
     test_while_break_and_continue();
     test_nested_while();
     test_function_definition_and_call();

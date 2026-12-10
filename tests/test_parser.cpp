@@ -162,6 +162,27 @@ static void test_call_statement_and_program() {
     assert(program[2]->type == StatementType::Expression);
 }
 
+static void test_block_statement() {
+    const std::unique_ptr<Statement> statement = Parser(R"(
+{
+    var outer = 1
+    {
+        var inner = outer
+    }
+}
+)")
+                                                     .parse_statement();
+
+    assert(statement->type == StatementType::Block);
+    const auto& block = static_cast<const BlockStatement&>(*statement);
+    assert(block.body.size() == 2);
+    assert(block.body[0]->type == StatementType::VarDecl);
+    assert(block.body[1]->type == StatementType::Block);
+    const auto& nested = static_cast<const BlockStatement&>(*block.body[1]);
+    assert(nested.body.size() == 1);
+    assert(nested.body[0]->type == StatementType::VarDecl);
+}
+
 static void test_if_statement() {
     const std::unique_ptr<Statement> statement = Parser(R"(
 if ( false ) {
@@ -631,6 +652,7 @@ int main() {
     test_variable_declaration();
     test_assignment();
     test_call_statement_and_program();
+    test_block_statement();
     test_if_statement();
     test_while_statement();
     test_function_definition_and_call();

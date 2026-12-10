@@ -317,7 +317,7 @@ Program        = { Separator }, [ StatementList ], { Separator } ;
 StatementList  = Statement, { Separators, Statement } ;
 Separators     = Separator, { Separator } ;
 Separator      = Newline | ";" ;
-Statement      = VarDecl | Assign | MemberAssign | IfStatement
+Statement      = VarDecl | Assign | MemberAssign | BlockStatement | IfStatement
                | WhileStatement | BreakStatement | ContinueStatement
                | FunctionDefinition | ClassDefinition | ReturnStatement
                | ExpressionStatement ;
@@ -343,6 +343,7 @@ ClassMethod    = "fun", Identifier, "(", [ ParameterList | "..." ], ")", Block ;
 ParameterList  = Identifier, { ",", Identifier } ;
 ReturnStatement = "return", [ ExpressionList ] ;
 ExpressionStatement = CallExpression ;
+BlockStatement = Block ;
 Block          = "{", { Separator }, [ StatementList ],
                  { Separator }, "}" ;
 Identifier     = IdentifierStart, { IdentifierBody } ;
@@ -429,7 +430,7 @@ std::unique_ptr<Statement> statement = Parser(source).parse_statement();
 StatementList program = Parser(source).parse_program();
 ```
 
-`parse_statement()` 解析一条完整语句；`parse_program()` 接受换行或 `;` 分隔的多条语句。多个分隔符可以连续出现，因此允许空行、前后换行以及混合使用换行和分号。裸换行会结束当前语句，表达式不能直接跨越语句换行。解析器先根据 `var`、`class`、`if`、`while`、`break`、`continue`、`fun`、`return` 或 `Id` 分派规则，再在需要表达式的位置调用优先级解析器。`=` 不属于表达式二元运算符，因此当前不能写链式赋值或把赋值放入普通表达式。`print` 只是预定义 global CFunction，语法上是普通标识符；`print(value)` 由 `ExpressionStatement` 和 `CallExpr` 表示。
+`parse_statement()` 解析一条完整语句；`parse_program()` 接受换行或 `;` 分隔的多条语句。多个分隔符可以连续出现，因此允许空行、前后换行以及混合使用换行和分号。裸换行会结束当前语句，表达式不能直接跨越语句换行。解析器先根据 `{`、`var`、`class`、`if`、`while`、`break`、`continue`、`fun`、`return` 或 `Id` 分派规则，再在需要表达式的位置调用优先级解析器。`=` 不属于表达式二元运算符，因此当前不能写链式赋值或把赋值放入普通表达式。`print` 只是预定义 global CFunction，语法上是普通标识符；`print(value)` 由 `ExpressionStatement` 和 `CallExpr` 表示。
 
 `if`、每个 `elseif` 的条件都必须使用小括号，分支体必须使用大括号，二者都不能省略。`elseif` 是一个完整关键字，不写成 `else if`，可以连续出现零次或多次；`else` 最多出现一次且必须位于最后。块内语句同样使用换行或 `;` 分隔，允许空块、空行和末尾分隔符。`elseif` / `else` 可以紧跟前一个 `}`，也可以另起一行。最长合法前缀词法规则会自动拆分相邻的独立标点，因此 `fun f(){}`、`value.sub(0)` 等写法不需要额外空格。
 
@@ -459,7 +460,9 @@ Class 值可以按名称读取 method Closure。`Base.method` 得到普通 Funct
 
 语言不计划增加独立的构造函数语法。`new ClassVariable` 后没有参数和括号，也不会自动调用名为 `init` 的方法；需要初始化时，用户显式执行 `object.init(arguments)`。未来如果确实需要让 `new` 自动执行初始化逻辑，应把它设计成普通元方法分派，因此构造行为只是元方法协议的一种应用，不成为另一套特殊规则。Class method 使用与普通函数相同的 `ClosureObject`，因此可以捕获类定义外围的局部变量；对象自身的持久状态通常保存在 receiver 的动态字段中。同类方法之间通过 `self.otherMethod()` 调用。方法内部显式定义的普通嵌套函数也可以按普通闭包规则捕获 receiver 参数、其他参数和方法局部变量。
 
-变量声明必须提供初始值。解析器只建立 AST；重复声明和未声明变量由编译阶段检查，作用域和赋值类型检查尚未实现。
+变量声明必须提供初始值。解析器只建立 AST；重复声明和未声明变量由编译阶段检查，赋值类型检查尚未实现。
+
+chunk 和每个函数各自具有根词法作用域；函数参数与函数体最外层声明处于同一作用域。独立的 `{ statements }` 块、每个 `if`、`elseif`、`else` 分支和 `while` 循环体都建立块级作用域：只禁止同一块内重复声明，内层声明可以遮蔽外层同名变量，离开块后恢复外层绑定。名字始终按最内层 local、逐层外部 local/upvalue、VM global 的顺序解析，块内声明在块外不可见。
 
 ## 11. AST
 
@@ -481,6 +484,7 @@ Statement
 ├── VarDeclStatement    变量名数组 + 初始值表达式数组
 ├── AssignStatement     变量名数组 + 右值表达式数组
 ├── MemberAssignStatement 接收表达式 + 字段名 + 右值表达式
+├── BlockStatement      块内语句列表
 ├── IfStatement         一个或多个条件分支 + 可选 else 分支
 ├── WhileStatement      条件表达式 + 循环体语句列表
 ├── BreakStatement      结束最近一层循环
@@ -550,7 +554,7 @@ CFunction 同步执行并遵守与字节码函数一致的帧布局：命名参�
 - `open`：保存被捕获变量在值栈中的绝对下标；
 - `closed`：保存从栈槽搬出的独立 `Value`。
 
-这里保存栈下标而不是 `Value*`，所以 `std::vector<Value>` 扩容后不会留下悬空指针。同一个活动栈槽只会创建一个 open upvalue；在同一作用域中创建的多个闭包会复用它，因此能彼此观察到赋值。函数返回前，VM 将当前帧内所有 open upvalue 的值复制到 union 的 `closed` 成员，再截断栈帧。之后闭包仍访问同一个 upvalue 对象，只是访问目标从栈槽切换成了闭合值。
+这里保存栈下标而不是 `Value*`，所以 `std::vector<Value>` 扩容后不会留下悬空指针。同一个活动栈槽只会创建一个 open upvalue；在同一作用域中创建的多个闭包会复用它，因此能彼此观察到赋值。离开包含被捕获 local 的块时，编译器生成 `CloseUpvalues`，VM 将指定 local 槽及其后的 open upvalue 复制到 union 的 `closed` 成员；正常块尾、`break`、`continue` 和循环的每次迭代结束都遵循这条规则。函数返回和错误展开则关闭当前帧内剩余的全部 open upvalue，再截断栈帧。之后闭包仍访问同一个 upvalue 对象，只是访问目标从栈槽切换成了闭合值。
 
 函数原型的每个捕获描述符具有两种来源：
 
@@ -657,7 +661,7 @@ GC 根包括 VM 值栈、常量表、全局表、当前 closure、当前变参�
 
 ## 13. 后续实现路线
 
-当前执行核心已经具有表达式、控制流、闭包、多返回值、Lua 式变参、Class/Object、单继承链、CFunction、原生 Array 和追踪式 GC。后续工作优先补齐词法作用域和对象协议，再完成模块与诊断能力。以下顺序表示当前开发优先级，不要求被词法层预留 Token 的先后顺序约束。
+当前执行核心已经具有表达式、控制流、块级词法作用域、闭包、多返回值、Lua 式变参、Class/Object、单继承链、CFunction、原生 Array 和追踪式 GC。后续工作优先补齐 local 槽生命周期优化和对象协议，再完成模块与诊断能力。以下顺序表示当前开发优先级，不要求被词法层预留 Token 的先后顺序约束。
 
 ### 13.1 已确定的取舍
 
@@ -669,15 +673,15 @@ GC 根包括 VM 值栈、常量表、全局表、当前 closure、当前变参�
 
 ### 13.2 高优先级
 
-1. **块级词法作用域与块 local 生命周期**（中等难度）
+1. **块级词法作用域与块 local 生命周期**（部分完成，中等难度）
 
    这是一组相互依赖的语言语义和运行时生命周期工作，分为三个部分实施：
 
-   1. Compiler 为每个函数维护 local 作用域栈；`if`、`elseif`、`else`、`while` 和普通 Block 分别建立嵌套作用域。名字从最内层向外查找，只禁止同一块内重复声明，允许内层变量遮蔽外层变量。实现时还要明确 `var x = x` 的初始化可见性，并在改变规则时保留命名函数自递归。
-   2. 离开块时关闭仍被闭包捕获的 open upvalue。正常到达块尾、`break`、`continue` 和每次 `while` 迭代结束都必须覆盖；`return` 和错误展开继续使用整帧关闭逻辑。尤其要保证循环体每次执行产生独立的被捕获绑定，而不是让不同迭代的 closure 共享同一个可覆盖栈槽。
+   1. **已完成：** Compiler 为每个函数维护 local 作用域栈；独立 Block、`if`、`elseif`、`else` 和 `while` 分别建立嵌套作用域。名字从最内层向外查找，只禁止同一块内重复声明，允许内层变量遮蔽外层变量。当前仍保留原有初始化可见性：声明槽先进入作用域并初始化为 `null`，再计算右值，因此 `var x = x` 读取新声明的 `null`，命名函数也能捕获自己的声明槽。
+   2. **已完成：** 离开实际包含被捕获 local 的块时按需生成 `CloseUpvalues`。正常到达块尾、`break`、`continue` 和每次 `while` 迭代结束均已覆盖；`return` 和错误展开继续使用整帧关闭逻辑。循环体每次执行会产生独立的 closed upvalue，不会让不同迭代的 closure 共享同一个可覆盖栈槽。没有 local 被子函数捕获的普通块不会生成关闭指令。
    3. 完成 upvalue 关闭后，可以恢复函数帧内的 local 寄存器栈顶，让后续块复用已经结束生命周期的槽。它类似函数 `return` 时收缩调用栈，但只回收当前函数帧中的块区域，不退出函数。
 
-   前两部分决定语言行为，第三部分减少块 local 对 VM 栈槽的占用。可以先实现正确的作用域和关闭语义，再启用槽复用。预计需要修改编译器作用域模型、控制流跳转、关闭 upvalue 的字节码和闭包测试，约 3–6 天。
+   前两部分决定语言行为并已完成，第三部分减少块 local 对 VM 栈槽的占用，目前尚未启用，`next_register` 仍然只增不减。不逃逸 closure 的更细粒度 close 消除需要分析函数值是否经过返回、赋值、参数、对象字段或原生函数流出；当前只按“scope 是否存在被捕获 local”安全地省略完全不需要的关闭指令，不进行跨值流的逃逸分析。
 
 2. **表达式临时寄存器复用**（中等难度）
 

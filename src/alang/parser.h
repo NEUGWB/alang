@@ -136,6 +136,7 @@ enum class StatementType {
     VarDecl,
     Assign,
     MemberAssign,
+    Block,
     If,
     While,
     Break,
@@ -182,6 +183,12 @@ struct MemberAssignStatement final : Statement {
 };
 
 using StatementList = std::vector<std::unique_ptr<Statement>>;
+
+struct BlockStatement final : Statement {
+    explicit BlockStatement(StatementList body) : Statement(StatementType::Block), body(std::move(body)) {}
+
+    StatementList body;
+};
 
 struct IfBranch {
     IfBranch(std::unique_ptr<Expr> condition, StatementList body)
@@ -311,6 +318,8 @@ private:
     std::unique_ptr<Statement> parse_var_decl();
 
     std::unique_ptr<Statement> parse_assignment_or_expression_statement();
+
+    std::unique_ptr<Statement> parse_block_statement();
 
     std::vector<std::unique_ptr<Expr>> parse_expression_list();
 
