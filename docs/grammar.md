@@ -705,6 +705,7 @@ GC 根包括 VM 值栈、常量表、全局表、当前 closure、当前变参�
 - `tests/scripts/`：由集成测试执行的 alang 源码，统一使用 `.al` 扩展名；
 - `benchmarks/`：性能测试；
 - `docs/`：语法和宿主扩展文档；
+- `editors/vscode/`：`.al` 文件的声明式 VS Code 语法高亮扩展；
 - `.vscode/`：MSVC 2022 的构建、调试和 IntelliSense 配置；
 - `build/`：本地构建产物，不提交到 Git。
 
@@ -733,4 +734,6 @@ al -c <code>
 编译器集成测试不在 C++ 文件中内嵌完整脚本。`tests/test_aux.h/.cpp` 提供 `loadfile` 和 `dofile`：前者读取 `tests/scripts/` 下的 `.al` 文件并编译成 chunk closure，后者继续调用该 closure。需要检查编译结果、字节码或返回槽时使用 `loadfile`；只关心执行结果时使用 `dofile`。词法器和 Parser 的单 token、单表达式等细粒度输入仍直接写在对应单元测试中，以保持断言和输入相邻。
 
 `test_cli` 是命令行端到端测试。它通过 `_popen`（Windows）或 `popen`（POSIX）创建 `al` 子进程，从管道读取真实标准输出，并检查进程退出码；错误用例把标准错误合并进同一管道后检查诊断。它不替换测试进程或 VM 内部的 `std::cout` 缓冲区。C++17 标准库本身没有跨平台的子进程 API，因此这里只把少量平台差异封装在 `tests/subprocess.cpp`。需要检查 VM 栈、对象、字节码或注入测试专用 CFunction 的用例仍保留进程内测试。
+
+`editors/vscode/` 是不包含可执行代码的本地扩展，通过 TextMate grammar 为 `.al` 文件提供注释、字符串、数字、声明、关键字、运算符和成员访问高亮，并配置括号、单引号和缩进。开发时把该目录 junction 到 `%USERPROFILE%\.vscode\extensions\alang-language-support-0.1.0`，再执行 `Developer: Reload Window` 即可加载，不需要先生成 VSIX。高亮规则中的关键字和运算符应与 `src/alang/token.h` 文件顶部的表同步。
 

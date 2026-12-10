@@ -1,0 +1,179 @@
+{
+    "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+    "name": "alang",
+    "scopeName": "source.alang",
+    "patterns": [
+        {
+            "include": "#comments"
+        },
+        {
+            "include": "#strings"
+        },
+        {
+            "include": "#declarations"
+        },
+        {
+            "include": "#keywords"
+        },
+        {
+            "include": "#numbers"
+        },
+        {
+            "include": "#members"
+        },
+        {
+            "include": "#operators"
+        },
+        {
+            "include": "#punctuation"
+        }
+    ],
+    "repository": {
+        "comments": {
+            "patterns": [
+                {
+                    "name": "comment.line.number-sign.alang",
+                    "match": "#.*$"
+                }
+            ]
+        },
+        "strings": {
+            "patterns": [
+                {
+                    "name": "string.quoted.single.alang",
+                    "begin": "'",
+                    "beginCaptures": {
+                        "0": {
+                            "name": "punctuation.definition.string.begin.alang"
+                        }
+                    },
+                    "end": "(?<!\\\\)'|$",
+                    "endCaptures": {
+                        "0": {
+                            "name": "punctuation.definition.string.end.alang"
+                        }
+                    },
+                    "patterns": [
+                        {
+                            "name": "constant.character.escape.alang",
+                            "match": "\\\\'"
+                        },
+                        {
+                            "name": "invalid.illegal.escape.alang",
+                            "match": "\\\\[^']"
+                        }
+                    ]
+                }
+            ]
+        },
+        "declarations": {
+            "patterns": [
+                {
+                    "match": "\\b(class)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+                    "captures": {
+                        "1": {
+                            "name": "storage.type.class.alang"
+                        },
+                        "2": {
+                            "name": "entity.name.type.class.alang"
+                        }
+                    }
+                },
+                {
+                    "match": "\\b(fun|fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+                    "captures": {
+                        "1": {
+                            "name": "storage.type.function.alang"
+                        },
+                        "2": {
+                            "name": "entity.name.function.alang"
+                        }
+                    }
+                },
+                {
+                    "match": "\\b(var|let|const)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+                    "captures": {
+                        "1": {
+                            "name": "storage.type.variable.alang"
+                        },
+                        "2": {
+                            "name": "variable.other.definition.alang"
+                        }
+                    }
+                }
+            ]
+        },
+        "keywords": {
+            "patterns": [
+                {
+                    "name": "storage.type.alang",
+                    "match": "\\b(?:class|const|fn|fun|let|var)\\b"
+                },
+                {
+                    "name": "keyword.control.alang",
+                    "match": "\\b(?:break|continue|else|elseif|for|if|return|while|yield)\\b"
+                },
+                {
+                    "name": "keyword.other.alang",
+                    "match": "\\b(?:extends|new)\\b"
+                },
+                {
+                    "name": "keyword.operator.word.alang",
+                    "match": "\\b(?:and|not|or)\\b"
+                },
+                {
+                    "name": "constant.language.alang",
+                    "match": "\\b(?:false|null|true)\\b"
+                }
+            ]
+        },
+        "numbers": {
+            "patterns": [
+                {
+                    "name": "constant.numeric.alang",
+                    "match": "\\b[0-9](?:_?[0-9])*(?:\\.[0-9](?:_?[0-9])*)?\\b"
+                }
+            ]
+        },
+        "members": {
+            "patterns": [
+                {
+                    "name": "variable.language.varargs.alang",
+                    "match": "\\.\\.\\."
+                },
+                {
+                    "name": "variable.other.property.alang",
+                    "match": "(?<=\\.)[A-Za-z_][A-Za-z0-9_]*"
+                }
+            ]
+        },
+        "operators": {
+            "patterns": [
+                {
+                    "name": "keyword.operator.alang",
+                    "match": "<<=|>>=|\\*\\*=|\\?\\?=|&&=|\\|\\|=|::=|==|!=|<=|>=|&&|\\|\\||\\+\\+|--|\\+=|-=|\\*=|/=|%=|->|=>|::|<<|>>|&=|\\|=|\\?\\?|\\?\\.|\\*\\*|\\.\\.|//|[+\\-*/%=<>!&|~?:]"
+                }
+            ]
+        },
+        "punctuation": {
+            "patterns": [
+                {
+                    "name": "punctuation.accessor.dot.alang",
+                    "match": "\\."
+                },
+                {
+                    "name": "punctuation.separator.alang",
+                    "match": "[,;]"
+                },
+                {
+                    "name": "punctuation.section.alang",
+                    "match": "[()\\[\\]{}]"
+                },
+                {
+                    "name": "punctuation.definition.annotation.alang",
+                    "match": "@"
+                }
+            ]
+        }
+    }
+}
