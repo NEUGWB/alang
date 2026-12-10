@@ -15,25 +15,30 @@ std::filesystem::path script_path(const char* filename) {
 }
 
 void test_file(const std::filesystem::path& al) {
-    const ProcessResult result = run_process(al, {script_path("file.al").string()});
+    const std::filesystem::path script = script_path("file.al");
+    const ProcessResult result = run_process(al, {script.string(), "first", "second"});
     assert(result.exit_code == 0);
-    assert(result.output == "file mode\n3\n");
+    const std::string expected = al.string() + "\n" + script.string() + "\nfirst\nsecond\nfile mode\n3\n";
+    assert(result.output == expected);
 }
 
 void test_command(const std::filesystem::path& al) {
-    const ProcessResult result = run_process(al, {"-c", "print('command mode')"});
+    const std::string source = "var executable, option, code, first, second = ...; "
+                               "print(executable); print(option); print(code.size); print(first); print(second)";
+    const ProcessResult result = run_process(al, {"-c", source, "first", "second"});
     assert(result.exit_code == 0);
-    assert(result.output == "command mode\n");
+    const std::string expected = al.string() + "\n-c\n" + std::to_string(source.size()) + "\nfirst\nsecond\n";
+    assert(result.output == expected);
 }
 
 void test_usage_errors(const std::filesystem::path& al) {
     ProcessResult result = run_process(al, {}, true);
     assert(result.exit_code != 0);
-    assert(result.output.find("usage: al <file>") != std::string::npos);
+    assert(result.output.find("usage: al <file> [arguments...]") != std::string::npos);
 
     result = run_process(al, {"-c"}, true);
     assert(result.exit_code != 0);
-    assert(result.output.find("usage: al <file>") != std::string::npos);
+    assert(result.output.find("usage: al <file> [arguments...]") != std::string::npos);
 }
 
 void test_file_error(const std::filesystem::path& al) {

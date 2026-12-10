@@ -4,6 +4,7 @@
 #include "test_aux.h"
 
 #include <cassert>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -659,6 +660,46 @@ static void test_c_function_method_override() {
                               }));
 }
 
+static void test_chunk_varargs() {
+    VM vm;
+    Compiler compiler(vm);
+    const int chunk = loadfile(compiler, "compiler/chunk_varargs.al");
+    const ClosureObject* closure = vm.stack.at(chunk).as_closure();
+    assert(closure->arity == 0);
+    assert(closure->variadic);
+
+    vm.stack.push(vm.make_string("al.exe"));
+    vm.stack.push(vm.make_string("script.al"));
+    assert(vm.call(chunk, 2));
+    assert(vm.error.empty());
+    assert(vm.stack.size() == 3);
+    assert(vm.stack.at(0).as_string_view() == "al.exe");
+    assert(vm.stack.at(1).as_string_view() == "script.al");
+    assert(vm.stack.at(2).is_null());
+}
+
+static void test_builtin_loaders() {
+    VM vm;
+    Compiler compiler(vm);
+    const int chunk = loadfile(compiler, "compiler/builtin_loaders.al");
+    const std::filesystem::path target =
+        std::filesystem::path(__FILE__).parent_path() / "scripts" / "compiler" / "loader_target.al";
+    vm.stack.push(vm.make_string(target.string()));
+    vm.stack.push(vm.make_string("first"));
+    vm.stack.push(vm.make_string("second"));
+
+    assert(vm.call(chunk, 3));
+    assert(vm.error.empty());
+    assert(vm.stack.size() == 7);
+    assert(vm.stack.at(0).as_string_view() == target.string());
+    assert(vm.stack.at(1).as_string_view() == "first");
+    assert(vm.stack.at(2).as_string_view() == "second");
+    assert(vm.stack.at(3).is_null());
+    assert(vm.stack.at(4).as_string_view() == "first");
+    assert(vm.stack.at(5).as_string_view() == "second");
+    assert(vm.stack.at(6).is_null());
+}
+
 static void assert_compile_error(std::string_view filename, std::string_view expected_error = {}) {
     bool failed = false;
     try {
@@ -678,7 +719,6 @@ static void test_compile_errors() {
     assert_compile_error("compiler/compile_errors/break_outside_loop.al");
     assert_compile_error("compiler/compile_errors/continue_outside_loop.al");
     assert_compile_error("compiler/compile_errors/duplicate_parameter.al");
-    assert_compile_error("compiler/compile_errors/varargs_at_top_level.al");
     assert_compile_error("compiler/compile_errors/varargs_in_fixed_function.al");
     assert_compile_error("compiler/compile_errors/duplicate_method.al");
     assert_compile_error("compiler/compile_errors/missing_receiver.al",
@@ -707,6 +747,8 @@ int main() {
     test_class_and_object_runtime();
     test_class_inheritance();
     test_multiple_compile_chunks();
+    test_chunk_varargs();
+    test_builtin_loaders();
     test_vm_globals();
     test_builtin_print();
     test_builtin_array();
@@ -734,6 +776,8 @@ int main() {
     assert_function_runtime_error("compiler/runtime_errors/call_class_field.al", "member 'value' is not callable");
     assert_function_runtime_error("compiler/runtime_errors/class_field_not_instance_field.al",
         "object Item has no member 'value'");
+    assert_function_runtime_error("compiler/runtime_errors/dostring_runtime_error.al", "division by zero");
+    assert_function_runtime_error("compiler/runtime_errors/dostring_parse_error.al", "dostring: parse error:");
     assert_function_runtime_error("compiler/runtime_errors/missing_object_member.al", "has no member 'missing'");
     assert_function_runtime_error("compiler/runtime_errors/read_object_method.al",
         "member 'get' is a method and must be called");

@@ -24,7 +24,7 @@ class Compiler {
 public:
     explicit Compiler(VM& vm) : vm(vm) {}
 
-    // 每次编译产生一个独立的零参数 chunk closure，并将其压到 VM 栈顶。
+    // 每次编译产生一个独立、无命名形参的变参 chunk closure，并将其压到 VM 栈顶。
     // 返回值是 closure 的绝对栈位置；Compiler 可以继续编译后续 chunk。
     int compile(const StatementList& statements);
 
@@ -83,12 +83,13 @@ private:
         const CompileCheckpoint saved = checkpoint();
         const std::uint64_t entry = static_cast<std::uint64_t>(vm.code.size());
         FunctionContext root(nullptr, true);
+        root.variadic = true;
         active_context = &root;
         try {
             emit_body();
             emit_null_return();
             active_context = nullptr;
-            return vm.push_closure(entry, 0);
+            return vm.push_closure(entry, 0, true);
         } catch (...) {
             active_context = nullptr;
             rollback(saved);

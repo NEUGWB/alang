@@ -329,12 +329,20 @@ struct VM {
 
     void finish_code_return(std::vector<Value> results);
 
+    void unwind_calls(std::size_t call_depth);
+
+    void run_until(std::size_t call_depth);
+
     int push_closure(std::uint64_t entry, std::size_t arity = 0, bool variadic = false);
 
     // 调用宿主栈上的函数值。参数紧跟函数，但调用区间不必位于栈顶；
     // 调用完成后，函数和参数会被实际返回值替换，后面的值保持不变。
     // 因此多个 compile 结果可以同时留在栈上，并按任意顺序调用。
     bool call(int function_slot, int nargs = 0);
+
+    // Called only by a running CFunction. The callable and its arguments must form the top stack range.
+    // On success that range is replaced by every actual return value.
+    bool call_from_c_function(int function_slot, int nargs, int& result_count);
 
     void run();
 };

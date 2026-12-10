@@ -18,12 +18,15 @@ std::string read_file(const char* filename) {
     return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 
-int run_source(std::string_view source) {
+int run_source(std::string_view source, int argument_count, char* arguments[]) {
     alang::VM vm;
     alang::register_array(vm);
     alang::Compiler compiler(vm);
     const int chunk = compiler.compile(alang::Parser(source).parse_program());
-    if (!vm.call(chunk)) {
+    for (int i = 0; i < argument_count; ++i) {
+        vm.stack.push(vm.make_string(arguments[i]));
+    }
+    if (!vm.call(chunk, argument_count)) {
         std::cerr << "al: runtime error: " << vm.error << '\n';
         return 1;
     }
@@ -31,20 +34,20 @@ int run_source(std::string_view source) {
 }
 
 void print_usage() {
-    std::cerr << "usage: al <file>\n"
-                 "       al -c <code>\n";
+    std::cerr << "usage: al <file> [arguments...]\n"
+                 "       al -c <code> [arguments...]\n";
 }
 
 } // namespace
 
 int main(int argc, char* argv[]) {
     try {
-        if (argc == 2 && std::string_view(argv[1]) != "-c") {
+        if (argc >= 2 && std::string_view(argv[1]) != "-c") {
             const std::string source = read_file(argv[1]);
-            return run_source(source);
+            return run_source(source, argc, argv);
         }
-        if (argc == 3 && std::string_view(argv[1]) == "-c") {
-            return run_source(argv[2]);
+        if (argc >= 3 && std::string_view(argv[1]) == "-c") {
+            return run_source(argv[2], argc, argv);
         }
         print_usage();
         return 2;

@@ -1,5 +1,7 @@
 #include "alang/vm.h"
 
+#include "alang/loader.h"
+
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -615,6 +617,7 @@ void dump_bytecode(const VM& vm, std::FILE* output) {
 VM::VM() : gc(*this) {
     define_global(VERSION_GLOBAL_NAME, make_string(version_string()));
     define_global(PRINT_GLOBAL_NAME, make_c_function(builtin_print, 1));
+    register_loaders(*this);
 }
 
 VM::~VM() = default;
@@ -796,6 +799,20 @@ void VM::finish_code_return(std::vector<Value> results) {
     ip = frame.ret_ip;
 }
 
+void VM::unwind_calls(std::size_t call_depth) {
+    while (call_stack.size() > call_depth) {
+        const int frame_base = stack.fp;
+        FrameInfo frame = std::move(call_stack.back());
+        close_upvalues(static_cast<std::size_t>(frame_base));
+        call_stack.pop_back();
+        stack.fp = frame.old_fp;
+        current_closure = frame.old_closure;
+        argument_count = frame.old_argument_count;
+        varargs = std::move(frame.old_varargs);
+        ip = frame.ret_ip;
+    }
+}
+
 int VM::push_closure(std::uint64_t entry, std::size_t arity, bool variadic) {
     if (entry >= code.size()) {
         throw std::out_of_range("closure entry is outside VM code");
@@ -852,7 +869,7 @@ bool VM::call(int function_slot, int nargs) {
         stack.truncate(call_base);
         return false;
     }
-    run();
+    run_until(0);
     if (error.empty() && (!call_stack.empty() || current_closure != nullptr || argument_count != 0 ||
                              !varargs.empty() || stack.fp != 0)) {
         error = "host-called function ended without returning";
@@ -876,8 +893,48 @@ bool VM::call(int function_slot, int nargs) {
     return true;
 }
 
-void VM::run() {
+bool VM::call_from_c_function(int function_slot, int nargs, int& result_count) {
+    result_count = 0;
+    if (current_closure == nullptr || !current_closure->is_c_function()) {
+        error = "nested host call requires a running C function";
+        return false;
+    }
+    if (function_slot < stack.fp || function_slot >= stack.size() || nargs < 0 ||
+        function_slot + nargs + 1 != stack.size()) {
+        error = "invalid nested call stack range";
+        return false;
+    }
+
+    const std::size_t call_depth = call_stack.size();
+    const Value callee = stack.at(function_slot);
+    const int relative_function = function_slot - stack.fp;
+    if (!begin_value_call(relative_function + 1, relative_function, callee, nargs)) {
+        return false;
+    }
+    if (call_stack.size() > call_depth) {
+        run_until(call_depth);
+    }
+    if (!error.empty()) {
+        unwind_calls(call_depth);
+        return false;
+    }
+    if (call_stack.size() != call_depth) {
+        error = "nested function ended without returning";
+        unwind_calls(call_depth);
+        return false;
+    }
+
+    result_count = stack.size() - function_slot;
+    return true;
+}
+
+void VM::run() { run_until(std::numeric_limits<std::size_t>::max()); }
+
+void VM::run_until(std::size_t call_depth) {
     while (ip < (int)code.size()) {
+        if (call_depth != std::numeric_limits<std::size_t>::max() && call_stack.size() <= call_depth) {
+            return;
+        }
         Instruction ins = code[ip];
         switch (GET_OP(ins)) {
             case Op::Move: {

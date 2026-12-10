@@ -1,0 +1,1 @@
+dostring('var')
