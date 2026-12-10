@@ -1,0 +1,350 @@
+#pragma once
+
+#include "alang/gc.h"
+#include "alang/stack.h"
+#include "alang/value.h"
+
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <unordered_map>
+#include <vector>
+
+namespace alang {
+
+inline constexpr char VERSION_GLOBAL_NAME[] = "__version__";
+inline constexpr char PRINT_GLOBAL_NAME[] = "print";
+
+int builtin_print(VM& vm);
+
+std::string version_string();
+
+// ============================================================================
+// 指令：32 位定长，参考 Lua 的编码格式
+//
+//  iABC 格式（6+8+9+9 = 32）：
+//   [ opcode : 6 ][ A : 8 ][ B : 9 ][ C : 9 ]
+//    bit 0-5      6-13     14-22    23-31
+//
+//  iABx 格式（6+8+18 = 32）：
+//   [ opcode : 6 ][ A : 8 ][ Bx : 18 ]
+//    bit 0-5      6-13     14-31
+// ============================================================================
+using Instruction = uint32_t;
+
+enum class Op : uint8_t {
+    Move,             // iABC  A,B    : local[A] = local[B]
+    LoadConst,        // iABx  A,Bx   : local[A] = constants[Bx]
+    Add,              // iABC  A,B,C  : local[A] = local[B] + local[C]
+    Sub,              // iABC  A,B,C  : local[A] = local[B] - local[C]
+    Mul,              // iABC  A,B,C  : local[A] = local[B] * local[C]
+    Div,              // iABC  A,B,C  : local[A] = local[B] / local[C]
+    IDiv,             // iABC  A,B,C  : local[A] = local[B] // local[C]
+    Mod,              // iABC  A,B,C  : local[A] = local[B] % local[C]
+    BitAnd,           // iABC  A,B,C  : local[A] = local[B] & local[C]
+    BitOr,            // iABC  A,B,C  : local[A] = local[B] | local[C]
+    BitXor,           // iABC  A,B,C  : local[A] = local[B] ~ local[C]
+    Shl,              // iABC  A,B,C  : local[A] = local[B] << local[C]
+    Shr,              // iABC  A,B,C  : local[A] = local[B] >> local[C]
+    Concat,           // iABC  A,B,C  : local[A] = local[B] .. local[C]
+    Pos,              // iABC  A,B    : local[A] = +local[B]
+    Neg,              // iABC  A,B    : local[A] = -local[B]
+    BitNot,           // iABC  A,B    : local[A] = ~local[B]
+    Not,              // iABC  A,B    : local[A] = !local[B]
+    ToBool,           // iABC  A,B    : local[A] = bool(local[B])
+    GetMember,        // iABC  A,B,C  : local[A] = local[B].member_sites[C]
+    SetMember,        // iABC  A,B,C  : local[A].member_sites[C] = local[B]
+    CallMember,       // iABC  A,B,C  : 调用字段函数或方法；local[A] 是 receiver/返回槽
+    Eq,               // iABC  A,B,C  : local[A] = local[B] == local[C]
+    Ne,               // iABC  A,B,C  : local[A] = local[B] != local[C]
+    Lt,               // iABC  A,B,C  : local[A] = local[B] <  local[C]
+    Le,               // iABC  A,B,C  : local[A] = local[B] <= local[C]
+    Gt,               // iABC  A,B,C  : local[A] = local[B] >  local[C]
+    Ge,               // iABC  A,B,C  : local[A] = local[B] >= local[C]
+    Jump,             // iABx  Bx     : jump to Bx
+    JumpIfFalse,      // iABx  A,Bx   : local[A] 为假则跳到 Bx
+    JumpIfTrue,       // iABx  A,Bx   : local[A] 为真则跳到 Bx
+    MakeClosure,      // iABx  A,Bx   : local[A] = closure(function_prototypes[Bx])
+    MakeClass,        // iABx  A,Bx   : local[A] = class(class_prototypes[Bx])
+    SetClassBase,     // iABC  A,B    : local[A].base = local[B]
+    NewObject,        // iABC  A,B    : local[A] = new local[B]
+    GetUpvalue,       // iABC  A,B    : local[A] = current_closure.upvalues[B]
+    SetUpvalue,       // iABC  A,B    : current_closure.upvalues[A] = local[B]
+    GetGlobal,        // iABx  A,Bx   : local[A] = globals[global_names[Bx]]
+    GetVararg,        // iABC  A,B    : local[A] = varargs[B]，越界补 null
+    Call,             // iABx  A,Bx   : 调用指令下标 Bx 处的代码块，A=参数个数
+    CallValue,        // iABC  A,B,C  : 调用 local[B]，参数在 local[A..A+C)，结果返回 local[A]
+    CallValueVararg,  // iABC A,B,C : 在 C 个固定参数后展开 ... 并调用 local[B]
+    CallMemberVararg, // iABC A,B,C : 在成员调用的固定参数后展开 ...
+    AdjustResults,    // iABC A,B   : 将 local[A] 开始的上次调用结果调整为 B 个
+    Ret,              // iABC  A      : 从当前调用返回，A=返回值个数（取自 local[0..A-1]）
+    ReturnValue,      // iABC  A,B    : 返回 local[A..A+B)，关闭 upvalue 后写回调用位置
+    ReturnVararg,     // iABC  A,B    : 返回 B 个固定值，随后展开当前 ...
+    Halt,             // iABC         : 停止执行
+};
+
+// ---- 位域参数 ----
+constexpr int SIZE_OP = 6;
+constexpr int SIZE_A = 8;
+constexpr int SIZE_B = 9;
+constexpr int SIZE_C = 9;
+constexpr int SIZE_Bx = SIZE_B + SIZE_C; // 18
+
+constexpr int POS_OP = 0;
+constexpr int POS_A = POS_OP + SIZE_OP; // 6
+constexpr int POS_B = POS_A + SIZE_A;   // 14
+constexpr int POS_C = POS_B + SIZE_B;   // 23
+constexpr int POS_Bx = POS_B;           // 14
+
+constexpr uint32_t MASK_OP = (1u << SIZE_OP) - 1;
+constexpr uint32_t MASK_A = (1u << SIZE_A) - 1;
+constexpr uint32_t MASK_B = (1u << SIZE_B) - 1;
+constexpr uint32_t MASK_C = (1u << SIZE_C) - 1;
+constexpr uint32_t MASK_Bx = (1u << SIZE_Bx) - 1;
+
+// ---- 编码 ----
+inline Instruction makeABC(Op op, int a, int b, int c) {
+    return (uint32_t)op | ((uint32_t)(a & MASK_A) << POS_A) | ((uint32_t)(b & MASK_B) << POS_B) |
+           ((uint32_t)(c & MASK_C) << POS_C);
+}
+
+inline Instruction makeABx(Op op, int a, int bx) {
+    return (uint32_t)op | ((uint32_t)(a & MASK_A) << POS_A) | ((uint32_t)(bx & MASK_Bx) << POS_Bx);
+}
+
+// ---- 解码 ----
+inline Op GET_OP(Instruction i) { return (Op)(i & MASK_OP); }
+inline int GET_A(Instruction i) { return (i >> POS_A) & MASK_A; }
+inline int GET_B(Instruction i) { return (i >> POS_B) & MASK_B; }
+inline int GET_C(Instruction i) { return (i >> POS_C) & MASK_C; }
+inline int GET_Bx(Instruction i) { return (i >> POS_Bx) & MASK_Bx; }
+
+// ---- 指令工厂（便于手写字节码） ----
+inline Instruction iMove(int dst, int src) { return makeABC(Op::Move, dst, src, 0); }
+inline Instruction iLoadConst(int dst, int kidx) { return makeABx(Op::LoadConst, dst, kidx); }
+inline Instruction iAdd(int dst, int lhs, int rhs) { return makeABC(Op::Add, dst, lhs, rhs); }
+inline Instruction iSub(int dst, int lhs, int rhs) { return makeABC(Op::Sub, dst, lhs, rhs); }
+inline Instruction iMul(int dst, int lhs, int rhs) { return makeABC(Op::Mul, dst, lhs, rhs); }
+inline Instruction iDiv(int dst, int lhs, int rhs) { return makeABC(Op::Div, dst, lhs, rhs); }
+inline Instruction iIDiv(int dst, int lhs, int rhs) { return makeABC(Op::IDiv, dst, lhs, rhs); }
+inline Instruction iMod(int dst, int lhs, int rhs) { return makeABC(Op::Mod, dst, lhs, rhs); }
+inline Instruction iBitAnd(int dst, int lhs, int rhs) { return makeABC(Op::BitAnd, dst, lhs, rhs); }
+inline Instruction iBitOr(int dst, int lhs, int rhs) { return makeABC(Op::BitOr, dst, lhs, rhs); }
+inline Instruction iBitXor(int dst, int lhs, int rhs) { return makeABC(Op::BitXor, dst, lhs, rhs); }
+inline Instruction iShl(int dst, int lhs, int rhs) { return makeABC(Op::Shl, dst, lhs, rhs); }
+inline Instruction iShr(int dst, int lhs, int rhs) { return makeABC(Op::Shr, dst, lhs, rhs); }
+inline Instruction iConcat(int dst, int lhs, int rhs) { return makeABC(Op::Concat, dst, lhs, rhs); }
+inline Instruction iPos(int dst, int src) { return makeABC(Op::Pos, dst, src, 0); }
+inline Instruction iNeg(int dst, int src) { return makeABC(Op::Neg, dst, src, 0); }
+inline Instruction iBitNot(int dst, int src) { return makeABC(Op::BitNot, dst, src, 0); }
+inline Instruction iNot(int dst, int src) { return makeABC(Op::Not, dst, src, 0); }
+inline Instruction iToBool(int dst, int src) { return makeABC(Op::ToBool, dst, src, 0); }
+inline Instruction iGetMember(int dst, int receiver, int site) { return makeABC(Op::GetMember, dst, receiver, site); }
+inline Instruction iSetMember(int receiver, int src, int site) { return makeABC(Op::SetMember, receiver, src, site); }
+inline Instruction iCallMember(int base, int receiver, int site) {
+    return makeABC(Op::CallMember, base, receiver, site);
+}
+inline Instruction iEq(int dst, int lhs, int rhs) { return makeABC(Op::Eq, dst, lhs, rhs); }
+inline Instruction iNe(int dst, int lhs, int rhs) { return makeABC(Op::Ne, dst, lhs, rhs); }
+inline Instruction iLt(int dst, int lhs, int rhs) { return makeABC(Op::Lt, dst, lhs, rhs); }
+inline Instruction iLe(int dst, int lhs, int rhs) { return makeABC(Op::Le, dst, lhs, rhs); }
+inline Instruction iGt(int dst, int lhs, int rhs) { return makeABC(Op::Gt, dst, lhs, rhs); }
+inline Instruction iGe(int dst, int lhs, int rhs) { return makeABC(Op::Ge, dst, lhs, rhs); }
+inline Instruction iJump(int target) { return makeABx(Op::Jump, 0, target); }
+inline Instruction iJumpIfFalse(int src, int target) { return makeABx(Op::JumpIfFalse, src, target); }
+inline Instruction iJumpIfTrue(int src, int target) { return makeABx(Op::JumpIfTrue, src, target); }
+inline Instruction iMakeClosure(int dst, int prototype) { return makeABx(Op::MakeClosure, dst, prototype); }
+inline Instruction iMakeClass(int dst, int prototype) { return makeABx(Op::MakeClass, dst, prototype); }
+inline Instruction iSetClassBase(int class_value, int base_value) {
+    return makeABC(Op::SetClassBase, class_value, base_value, 0);
+}
+inline Instruction iNewObject(int dst, int class_value) { return makeABC(Op::NewObject, dst, class_value, 0); }
+inline Instruction iGetUpvalue(int dst, int upvalue) { return makeABC(Op::GetUpvalue, dst, upvalue, 0); }
+inline Instruction iSetUpvalue(int upvalue, int src) { return makeABC(Op::SetUpvalue, upvalue, src, 0); }
+inline Instruction iGetGlobal(int dst, int global) { return makeABx(Op::GetGlobal, dst, global); }
+inline Instruction iGetVararg(int dst, int index) { return makeABC(Op::GetVararg, dst, index, 0); }
+inline Instruction iCall(int nargs, int target) { return makeABx(Op::Call, nargs, target); }
+inline Instruction iCallValue(int base, int function, int nargs) {
+    return makeABC(Op::CallValue, base, function, nargs);
+}
+inline Instruction iCallValueVararg(int base, int function, int fixed_count) {
+    return makeABC(Op::CallValueVararg, base, function, fixed_count);
+}
+inline Instruction iCallMemberVararg(int base, int receiver, int site) {
+    return makeABC(Op::CallMemberVararg, base, receiver, site);
+}
+inline Instruction iAdjustResults(int base, int count) { return makeABC(Op::AdjustResults, base, count, 0); }
+inline Instruction iRet(int nret) { return makeABC(Op::Ret, nret, 0, 0); }
+inline Instruction iReturnValues(int src, int count) { return makeABC(Op::ReturnValue, src, count, 0); }
+inline Instruction iReturnVarargs(int src, int fixed_count) { return makeABC(Op::ReturnVararg, src, fixed_count, 0); }
+inline Instruction iReturnValue(int src) { return iReturnValues(src, 1); }
+inline Instruction iHalt() { return makeABC(Op::Halt, 0, 0, 0); }
+
+// ============================================================================
+// 调试：打印一个 Value
+// ============================================================================
+std::string value_text(const Value& v);
+
+std::string print_text(const Value& value);
+
+Value bool_eval(const Value& value, const char*& out_error);
+
+// ============================================================================
+// 运算辅助函数
+// ============================================================================
+Value arith_eval(Op op, const Value& lhs, const Value& rhs, const char*& out_error);
+
+Value bit_eval(Op op, const Value& lhs, const Value& rhs, const char*& out_error);
+
+Value unary_eval(Op op, const Value& operand, const char*& out_error);
+
+Value cmp_eval(char op, const Value& lhs, const Value& rhs, const char*& out_error);
+
+// ============================================================================
+// 调用帧元信息
+// 帧元信息（返回地址、旧帧指针）单独存放在 call_stack 中，不占值栈槽位。
+// 这样值栈上参数与局部变量连续，返回值可直接覆盖参数位置，天然栈平衡。
+// ============================================================================
+struct FrameInfo {
+    int ret_ip;                         // 返回地址（调用指令的下一条）
+    int old_fp;                         // 调用者的帧指针
+    int return_slot;                    // 返回值在整个值栈中的绝对下标
+    ClosureObject* old_closure;         // 调用者闭包；call_stack 是 GC 根之一
+    std::size_t old_argument_count = 0; // 调用者收到的实际参数数量
+    std::vector<Value> old_varargs;     // 调用者的 ...；独立保存，避免被被调帧覆盖
+};
+
+struct UpvalueDescriptor {
+    bool from_local; // true: 父函数 local；false: 父函数 upvalue
+    std::uint16_t index;
+};
+
+struct FunctionPrototype {
+    std::uint64_t entry{0};
+    std::size_t arity{0};
+    std::vector<UpvalueDescriptor> upvalues;
+    bool variadic{false};
+};
+
+struct ClassMethodPrototype {
+    std::string name;
+    std::size_t function_prototype;
+};
+
+struct ClassPrototype {
+    std::string name;
+    std::vector<ClassMethodPrototype> methods;
+};
+
+struct MemberSite {
+    std::string name;
+    std::size_t argument_count;
+};
+
+// ============================================================================
+// 虚拟机
+//   ip         : 指令指针
+//   stack      : 运行时栈（含帧指针 fp，存局部变量/参数/返回值）
+//   call_stack : 调用帧栈（存返回地址与旧 fp）
+//   code       : 字节码序列（每条 32 位）
+//   constants  : 常量池
+//   member_sites : 成员名与方法实参数量
+//   error      : 运行时错误信息
+// ============================================================================
+struct VM {
+    using MemberResolver = const MemberDefinition& (*)(ValueType);
+
+    // Declared before every root container so it is destroyed last.
+    GarbageCollector gc;
+    std::vector<Instruction> code;
+    std::vector<Value> constants;
+    std::vector<FunctionPrototype> function_prototypes;
+    std::vector<ClassPrototype> class_prototypes;
+    std::vector<MemberSite> member_sites;
+    ValueFields globals;
+    std::vector<std::string> global_names;
+    std::vector<FrameInfo> call_stack;
+    std::unordered_map<std::size_t, UpvalueObject*> open_upvalues;
+    std::string error;
+    int ip = 0;
+    Stack stack;
+    ClosureObject* current_closure = nullptr; // 当前调用闭包；是 GC 根之一
+    std::size_t argument_count = 0;           // 当前帧收到的实际参数数量
+    std::vector<Value> varargs;               // 当前变参字节码帧的 ... 值
+    MemberResolver resolve_members = member_definition;
+
+    VM();
+    VM(const VM&) = delete;
+    VM& operator=(const VM&) = delete;
+
+    ~VM();
+
+    template <typename T, typename... Args>
+    typename std::enable_if<std::is_base_of<Object, T>::value, T*>::type allocate(Args&&... args) {
+        return gc.allocate<T>(std::forward<Args>(args)...);
+    }
+
+    Value make_string(std::string_view string);
+
+    Value make_function(std::uint64_t entry, std::size_t arity = 0, bool variadic = false) {
+        return Value::from_function(allocate<ClosureObject>(entry, arity, variadic));
+    }
+
+    Value make_c_function(CFunction function, std::size_t arity = 0) {
+        return Value::from_function(allocate<ClosureObject>(function, arity));
+    }
+
+    const Value* find_global(const std::string& name) const { return find_value_field(globals, name); }
+
+    void define_global(const std::string& name, const Value& value) { set_value_field(globals, name, value); }
+
+    UpvalueObject* capture_upvalue(std::size_t stack_index);
+
+    const Value& read_upvalue(const UpvalueObject& upvalue) {
+        return upvalue.is_open() ? stack.at(static_cast<int>(upvalue.stack_index)) : upvalue.closed;
+    }
+
+    void write_upvalue(UpvalueObject& upvalue, const Value& value) {
+        if (upvalue.is_open()) {
+            stack.set_at(static_cast<int>(upvalue.stack_index), value);
+        } else {
+            upvalue.set_closed(value);
+        }
+    }
+
+    void close_upvalues(std::size_t first_stack_index);
+
+    ClosureObject* instantiate_closure(const FunctionPrototype& prototype, const char* kind);
+
+    bool begin_code_call(int base, int return_slot, std::uint64_t target, std::size_t arity, int nargs,
+        ClosureObject* closure, const char* kind);
+
+    bool begin_c_function_call(int base, int return_slot, ClosureObject* closure, int nargs);
+
+    bool begin_closure_call(int base, int return_slot, ClosureObject* closure, int nargs, const char* kind);
+
+    bool begin_value_call(int base, int return_slot, const Value& callee, int nargs, const char* kind = "function");
+
+    void finish_code_return(std::vector<Value> results);
+
+    int push_closure(std::uint64_t entry, std::size_t arity = 0, bool variadic = false);
+
+    // 调用宿主栈上的函数值。参数紧跟函数，但调用区间不必位于栈顶；
+    // 调用完成后，函数和参数会被实际返回值替换，后面的值保持不变。
+    // 因此多个 compile 结果可以同时留在栈上，并按任意顺序调用。
+    bool call(int function_slot, int nargs = 0);
+
+    void run();
+};
+
+// CFunction ABI：命名参数位于当前帧 local[0..arity)，缺少的参数为 null；
+// argument_count 保存实际实参数量。返回值由函数写入 local[0..result_count)，
+// C++ 返回值是结果数量。
+
+const char* op_name(Op op);
+
+void dump_bytecode(const VM& vm, std::FILE* output = stdout);
+
+} // namespace alang

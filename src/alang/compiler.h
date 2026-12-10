@@ -1,0 +1,181 @@
+#pragma once
+
+#include "alang/parser.h"
+#include "alang/vm.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace alang {
+
+class CompileError : public std::runtime_error {
+public:
+    explicit CompileError(const std::string& message) : std::runtime_error(message) {}
+};
+
+class Compiler {
+public:
+    explicit Compiler(VM& vm) : vm(vm) {}
+
+    // 每次编译产生一个独立的零参数 chunk closure，并将其压到 VM 栈顶。
+    // 返回值是 closure 的绝对栈位置；Compiler 可以继续编译后续 chunk。
+    int compile(const StatementList& statements);
+
+    int compile(const Statement& statement);
+
+    // 单独编译表达式时，chunk 返回该表达式的值，便于宿主直接求值。
+    int compile(const Expr& expression);
+
+private:
+    void compile_statement(const Statement& statement);
+
+    void compile_statements(const StatementList& statements);
+
+    struct LoopContext {
+        std::size_t continue_target;
+        std::vector<std::size_t> break_jumps;
+    };
+
+    struct FunctionContext {
+        FunctionContext* parent;
+        bool is_function;
+        std::unordered_map<std::string, int> locals;
+        std::vector<UpvalueDescriptor> upvalues;
+        std::vector<LoopContext> loops;
+        bool variadic{false};
+        int next_register{0};
+
+        FunctionContext(FunctionContext* parent, bool is_function) : parent(parent), is_function(is_function) {}
+    };
+
+    enum class VariableKind { Local, Upvalue, Global };
+
+    struct VariableRef {
+        VariableKind kind;
+        int index;
+    };
+
+    struct CompileCheckpoint {
+        std::size_t code;
+        std::size_t constants;
+        std::size_t functions;
+        std::size_t classes;
+        std::size_t member_sites;
+        std::size_t global_names;
+    };
+
+    CompileCheckpoint checkpoint() const noexcept;
+
+    void rollback(const CompileCheckpoint& saved) noexcept;
+
+    template <typename EmitBody> int compile_chunk(EmitBody emit_body) {
+        if (active_context != nullptr) {
+            throw CompileError("compiler is already compiling a chunk");
+        }
+
+        const CompileCheckpoint saved = checkpoint();
+        const std::uint64_t entry = static_cast<std::uint64_t>(vm.code.size());
+        FunctionContext root(nullptr, true);
+        active_context = &root;
+        try {
+            emit_body();
+            emit_null_return();
+            active_context = nullptr;
+            return vm.push_closure(entry, 0);
+        } catch (...) {
+            active_context = nullptr;
+            rollback(saved);
+            throw;
+        }
+    }
+
+    int allocate_register();
+
+    int add_constant(Value value);
+
+    int add_member_site(std::string_view name, std::size_t argument_count);
+
+    int add_global_name(std::string_view name);
+
+    std::size_t emit(Instruction instruction);
+
+    void patch_jump(std::size_t position, Op op, int source, std::size_t target);
+
+    void patch_jump(std::size_t position, std::size_t target);
+
+    int add_upvalue(FunctionContext& context, bool from_local, int index);
+
+    // 向父上下文逐级解析。祖先变量会经由每个中间函数的 upvalue 接力，
+    // 即使中间函数自己不读取该变量，也能支持任意层级的闭包捕获。
+    int resolve_upvalue(FunctionContext& context, std::string_view name);
+
+    std::optional<VariableRef> resolve_variable(std::string_view name);
+
+    int compile_expr(const Expr& expression);
+
+    int compile_literal(const LiteralExpr& expression);
+
+    int compile_identifier(std::string_view name);
+
+    int compile_varargs();
+
+    int compile_new(const NewExpr& expression);
+
+    int compile_unary(const UnaryExpr& expression);
+
+    int compile_binary(const BinaryExpr& expression);
+
+    int compile_logical(const BinaryExpr& expression);
+
+    int compile_member(const MemberExpr& expression);
+
+    int compile_member_call(const MemberExpr& member, const std::vector<std::unique_ptr<Expr>>& argument_expressions,
+        std::size_t result_count);
+
+    int compile_call(const CallExpr& expression, std::size_t result_count = 1);
+
+    std::vector<int> compile_value_list(const std::vector<std::unique_ptr<Expr>>& expressions,
+        std::size_t requested_count);
+
+    void compile_var_decl(const VarDeclStatement& statement);
+
+    void compile_assignment(const AssignStatement& statement);
+
+    void compile_member_assignment(const MemberAssignStatement& statement);
+
+    void compile_if(const IfStatement& statement);
+
+    void compile_while(const WhileStatement& statement);
+
+    void compile_break();
+
+    void compile_continue();
+
+    void emit_null_return();
+
+    void compile_return(const ReturnStatement& statement);
+
+    void compile_closure_into(int destination, const std::vector<std::string>& parameters, bool variadic,
+        const StatementList& body);
+
+    std::size_t compile_function_prototype(const std::vector<std::string>& parameters, bool variadic,
+        const StatementList& body);
+
+    int compile_function_expression(const FunctionExpr& expression);
+
+    ClassMethodPrototype compile_class_method(const ClassMethod& method);
+
+    void compile_class_definition(const ClassDefinitionStatement& statement);
+
+    VM& vm;
+    FunctionContext* active_context{nullptr};
+};
+
+} // namespace alang

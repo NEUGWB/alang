@@ -11,7 +11,21 @@
             "cwd": "${workspaceFolder}",
             "environment": [],
             "externalConsole": false,
-            "preLaunchTask": "C/C++: 使用 MSVC 构建当前文件"
+            "preLaunchTask": "C/C++: 编译当前文件"
+        },
+        {
+            "name": "C/C++: 调试 al",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}\\build\\al.exe",
+            "args": [
+                "${workspaceFolder}\\tests\\scripts\\cli\\file.al"
+            ],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}",
+            "environment": [],
+            "externalConsole": false,
+            "preLaunchTask": "C/C++: 构建 al"
         },
         {
             "name": "C/C++: 调试 test_value",
@@ -60,6 +74,18 @@
             "environment": [],
             "externalConsole": false,
             "preLaunchTask": "C/C++: 构建 test_parser"
+        },
+        {
+            "name": "C/C++: 调试 test_cli",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}\\build\\test_cli.exe",
+            "args": [],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}",
+            "environment": [],
+            "externalConsole": false,
+            "preLaunchTask": "C/C++: 构建 test_cli"
         }
     ]
 }

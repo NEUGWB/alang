@@ -1,7 +1,7 @@
 # alang 语法实现记录
 
 本文档记录当前词法器与表达式解析器已经实现的规则。代码实现以
-[`token.h`](../token.h) 和 [`parser.h`](../parser.h) 为准；修改语法时，应同步更新代码、测试和本文档。
+[`token.h`](../src/alang/token.h) 和 [`parser.h`](../src/alang/parser.h) 为准；修改语法时，应同步更新代码、测试和本文档。
 
 ## 1. 处理流程
 
@@ -79,7 +79,7 @@ Identifier      = IdentifierStart, { IdentifierBody } ;
 - `?` 和 `!` 不属于标识符，它们始终按照运算符处理；
 - 当前不支持中文等 Unicode 标识符。
 
-扫描出标识符后，按以下顺序查询 `token.h` 文件顶部的表：
+扫描出标识符后，按以下顺序查询 `src/alang/token.h` 文件顶部的表：
 
 1. 存在于 `KEYWORD_OPERATORS` 时生成 `Op`；
 2. 否则，存在于 `KEYWORDS` 时生成 `Key`；
@@ -500,7 +500,7 @@ Statement
 
 ## 12. AST 到 VM 字节码
 
-`compiler.h` 中的 `Compiler` 把每段顶层代码编译成独立的零参数 chunk closure。编译只追加字节码、常量和原型，并把 closure 压到 VM 栈顶，不会自动执行：
+`src/alang/compiler.h` 中的 `Compiler` 把每段顶层代码编译成独立的零参数 chunk closure。编译只追加字节码、常量和原型，并把 closure 压到 VM 栈顶，不会自动执行：
 
 ```cpp
 VM vm;
@@ -515,7 +515,7 @@ vm.call(chunk);                              // 需要执行时再调用
 
 VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任意 `Value`。标识符由编译器按 `local -> upvalue -> global` 的顺序解析；解析器只负责生成标识符 AST。读取 global 生成 `GetGlobal`，因此运行时读取的是 VM 表中的当前值，而不是编译时复制的常量。显式 `var name = value` 总是在当前词法作用域声明并遮蔽同名 global；普通赋值若解析到 global 则产生编译错误，语言目前不提供隐式或显式的 global 写入语法。找不到这三类名字也会产生编译错误。
 
-`array.h` 提供可选的原生 Class `array`。裸 `VM` 不认识数组；宿主应在编译使用数组的脚本前显式执行 `register_array(vm)`，由扩展自行向 globals 注册类型，不修改 VM 实现。数组由 `array.create(values...)` 创建，初始元素按实参顺序保存，零参数时仍创建空数组；实例提供 `push(value)`、`set(index, value)`、`get(index)`、`size()`、`resize(size)` 和 `clear()`。下标从 `0` 开始，`get`/`set` 要求下标是范围内的非负 `Int`。`set` 只替换已有元素，追加使用 `push`。`resize` 缩小时释放被移除的值，扩大时用 `null` 填充新位置。数组可保存任意 `Value`，变量复制数组时共享同一实例。`array.create` 是 Class 静态 CFunction 字段，不接收 receiver；其余操作是实例 method，VM 会把 Array Object 放入参数 0。原生实例沿用普通 Object 的成员分派，但由宿主派生的 `ArrayObject` 保存实际数据；`new array` 会在运行时报错，避免生成不带原生存储的普通 `ObjectInstance`。
+`src/alang/array.h` 提供可选的原生 Class `array`。裸 `VM` 不认识数组；宿主应在编译使用数组的脚本前显式执行 `register_array(vm)`，由扩展自行向 globals 注册类型，不修改 VM 实现。数组由 `array.create(values...)` 创建，初始元素按实参顺序保存，零参数时仍创建空数组；实例提供 `push(value)`、`set(index, value)`、`get(index)`、`size()`、`resize(size)` 和 `clear()`。下标从 `0` 开始，`get`/`set` 要求下标是范围内的非负 `Int`。`set` 只替换已有元素，追加使用 `push`。`resize` 缩小时释放被移除的值，扩大时用 `null` 填充新位置。数组可保存任意 `Value`，变量复制数组时共享同一实例。`array.create` 是 Class 静态 CFunction 字段，不接收 receiver；其余操作是实例 method，VM 会把 Array Object 放入参数 0。原生实例沿用普通 Object 的成员分派，但由宿主派生的 `ArrayObject` 保存实际数据；`new array` 会在运行时报错，避免生成不带原生存储的普通 `ObjectInstance`。
 
 每个 VM 默认注册字符串 global `__version__`，内容采用 `alang 0.1.0 (build date, build time) [compiler architecture] on platform` 格式；例如在 VS 2022 的 64 位 Windows 构建中，`print(__version__)` 会输出类似 `alang 0.1.0 (Dec  9 2026, 18:00:00) [MSC v.1944 64 bit (AMD64)] on win32`。完整启动展示文本可以称为 interpreter banner，这个可查询的值本身称为 version string。VM 还注册单参数 `print` CFunction；string 直接输出内容，其他 Value 输出其普通文本表示，例如 `null`、`true`、`42`、`1.5`、`function@12`、`cfunction@0x7ff...`、`class Counter` 或 `object of Counter`，最后写入换行。CFunction 后的十六进制数是实际宿主函数入口地址；`object of Counter` 明确表示该值是 `Counter` Class 的 Object 实例。`print` 返回零个值，因而在单值上下文中，`var result = print('text')` 经 `AdjustResults` 补齐后得到 `null`。globals 可保存字符串、基本值、字节码 closure、CFunction、Class 或 Object，后续内置函数和加载入口沿用同一张表。
 
@@ -691,13 +691,24 @@ GC 根包括 VM 值栈、常量表、全局表、当前 closure、当前变参�
 - Map/字典及其原生扩展；下标行为复用元方法协议。
 - 可选的 `super` 便利语法；父实现已经可以通过 `Base.method(receiver, arguments)` 明确调用，因此它只会是避免硬编码直接父类名的语法糖，不是继承功能的前置条件。
 - `for` 和迭代协议；应建立在元方法和通用容器协议稳定之后。
-- CLI、REPL 和逐步扩充的标准库。
+- REPL 和逐步扩充的标准库。
 - 异常处理、生成器／`yield` 等会改变调用帧生命周期的功能，放在调用约定稳定之后。
 - AST 静态类型检查、固定字段布局等能力优先作为 lint/分析工具，不要求进入动态运行时。
 
 ## 14. 源码组织与构建
 
-项目按接口和实现分离：头文件保存公开类型、函数声明、模板，以及足够短小的内联函数；状态机、语法分析、编译和 VM 执行循环等复杂实现放在对应的 `.cpp` 文件中。
+项目按接口和实现分离：头文件保存公开类型、函数声明、模板，以及足够短小的内联函数；状态机、语法分析、编译和 VM 执行循环等复杂实现放在对应的 `.cpp` 文件中。目录职责如下：
+
+- `src/alang/`：alang 库的头文件与实现；
+- `src/al/`：`al` 命令行程序；
+- `tests/`：C++ 正确性和回归测试；
+- `tests/scripts/`：由集成测试执行的 alang 源码，统一使用 `.al` 扩展名；
+- `benchmarks/`：性能测试；
+- `docs/`：语法和宿主扩展文档；
+- `.vscode/`：MSVC 2022 的构建、调试和 IntelliSense 配置；
+- `build/`：本地构建产物，不提交到 Git。
+
+库内部及宿主代码统一使用 `#include "alang/name.h"`，并把 `src` 作为 include 根目录。`src/alang/` 内的主要文件职责如下：
 
 - `token.h/.cpp`：Token 定义与词法状态机；
 - `parser.h/.cpp`：AST 定义与语法分析；
@@ -708,5 +719,18 @@ GC 根包括 VM 值栈、常量表、全局表、当前 closure、当前变参�
 - `array.h/.cpp`：独立的原生数组扩展及其注册入口；
 - `stack.h`：只包含较短的运行时栈操作，继续采用头文件实现。
 
-VS Code 的 `C/C++: 构建 alang 库` 任务会先把核心 `.cpp`（包括 `gc.cpp`）编译成 `build/alang.lib`；各测试只编译自己的源文件并链接该库。`C/C++: 构建 benchmark_fibonacci` 使用单独的优化版 `build/alang_release.lib`。手工构建其他宿主程序时也需要链接全部核心 `.cpp`，或链接由它们生成的静态库。
+VS Code 的 `C/C++: 构建 alang 库` 任务会先把核心 `.cpp`（包括 `gc.cpp`）编译成 `build/alang.lib`；各测试编译自身及必要的测试辅助源文件，再链接该库。`C/C++: 构建 benchmark_fibonacci` 使用单独的优化版 `build/alang_release.lib`。手工构建其他宿主程序时也需要链接全部核心 `.cpp`，或链接由它们生成的静态库。
+
+`C/C++: 构建 al` 生成 `build/al.exe`。命令行入口暂不提供 REPL，只接受下面两种调用形式：
+
+```text
+al <file>
+al -c <code>
+```
+
+文件或代码正常执行时返回 `0`；用法错误、文件读取失败、语法错误、编译错误和运行时错误均返回非零值，诊断写到标准错误。CLI 启动时注册原生 `array` 扩展，因此文件执行与 `-c` 执行拥有相同的内置环境。
+
+编译器集成测试不在 C++ 文件中内嵌完整脚本。`tests/test_aux.h/.cpp` 提供 `loadfile` 和 `dofile`：前者读取 `tests/scripts/` 下的 `.al` 文件并编译成 chunk closure，后者继续调用该 closure。需要检查编译结果、字节码或返回槽时使用 `loadfile`；只关心执行结果时使用 `dofile`。词法器和 Parser 的单 token、单表达式等细粒度输入仍直接写在对应单元测试中，以保持断言和输入相邻。
+
+`test_cli` 是命令行端到端测试。它通过 `_popen`（Windows）或 `popen`（POSIX）创建 `al` 子进程，从管道读取真实标准输出，并检查进程退出码；错误用例把标准错误合并进同一管道后检查诊断。它不替换测试进程或 VM 内部的 `std::cout` 缓冲区。C++17 标准库本身没有跨平台的子进程 API，因此这里只把少量平台差异封装在 `tests/subprocess.cpp`。需要检查 VM 栈、对象、字节码或注入测试专用 CFunction 的用例仍保留进程内测试。
 

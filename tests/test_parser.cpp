@@ -1,4 +1,4 @@
-#include "parser.h"
+#include "alang/parser.h"
 
 #include <cassert>
 #include <cmath>

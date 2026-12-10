@@ -1,10 +1,10 @@
 # 用 CFunction 扩展脚本
 
-本文说明如何用 C++ 函数向 alang 脚本提供原生能力，覆盖固定参数、变参、多返回值，以及 global、Class 静态字段和实例 method 的注册方式。完整的原生类型示例可参考 [`array.h`](../array.h) 和 [`array.cpp`](../array.cpp)。
+本文说明如何用 C++ 函数向 alang 脚本提供原生能力，覆盖固定参数、变参、多返回值，以及 global、Class 静态字段和实例 method 的注册方式。完整的原生类型示例可参考 [`array.h`](../src/alang/array.h) 和 [`array.cpp`](../src/alang/array.cpp)。
 
 ## 1. CFunction ABI
 
-CFunction 的类型定义在 `value.h` 中：
+CFunction 的类型定义在 `src/alang/value.h` 中：
 
 ```cpp
 using CFunction = int (*)(VM& vm);
@@ -41,7 +41,7 @@ global 必须在编译引用它的脚本之前注册。编译器按 `local -> up
 下面的 `native_add` 严格接收两个整数并返回一个整数：
 
 ```cpp
-#include "vm.h"
+#include "alang/vm.h"
 
 #include <cstdint>
 
@@ -85,7 +85,7 @@ print(result)
 CFunction 不需要额外声明 `...`。它始终可以通过 `vm.argument_count` 遍历本次调用的全部实参。纯变参函数通常注册为 `arity = 0`：
 
 ```cpp
-#include "vm.h"
+#include "alang/vm.h"
 
 #include <cstdint>
 
@@ -133,7 +133,7 @@ print(sum_all(10, 20, 30))
 CFunction 将结果写入连续 local，并返回结果数量。以下函数返回商和余数：
 
 ```cpp
-#include "vm.h"
+#include "alang/vm.h"
 
 #include <cstdint>
 
@@ -205,7 +205,7 @@ void register_native_math(alang::VM& vm);
 ```cpp
 // native_math.cpp
 #include "native_math.h"
-#include "vm.h"
+#include "alang/vm.h"
 
 // native_add、native_sum 和 native_divmod 的定义见上文。
 

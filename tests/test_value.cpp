@@ -1,4 +1,4 @@
-#include "vm.h"
+#include "alang/vm.h"
 #include <cstdio>
 
 using namespace alang;
