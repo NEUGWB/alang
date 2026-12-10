@@ -56,6 +56,7 @@ inline constexpr std::uint8_t UNARY_PRIORITY = 12;
 enum class ExprType {
     Literal,
     Identifier,
+    Varargs,
     New,
     Function,
     Unary,
@@ -86,6 +87,10 @@ struct IdentifierExpr final : Expr {
     explicit IdentifierExpr(std::string name) : Expr(ExprType::Identifier), name(std::move(name)) {}
 
     std::string name;
+};
+
+struct VarargsExpr final : Expr {
+    VarargsExpr() : Expr(ExprType::Varargs) {}
 };
 
 struct NewExpr final : Expr {
@@ -151,11 +156,11 @@ struct Statement {
 };
 
 struct VarDeclStatement final : Statement {
-    VarDeclStatement(std::string name, std::unique_ptr<Expr> initializer)
-        : Statement(StatementType::VarDecl), name(std::move(name)), initializer(std::move(initializer)) {}
+    VarDeclStatement(std::vector<std::string> names, std::vector<std::unique_ptr<Expr>> values)
+        : Statement(StatementType::VarDecl), names(std::move(names)), values(std::move(values)) {}
 
-    std::string name;
-    std::unique_ptr<Expr> initializer;
+    std::vector<std::string> names;
+    std::vector<std::unique_ptr<Expr>> values;
 };
 
 struct AssignStatement final : Statement {
@@ -211,11 +216,12 @@ struct ContinueStatement final : Statement {
 };
 
 struct ClassMethod {
-    ClassMethod(std::string name, std::vector<std::string> parameters, StatementList body)
-        : name(std::move(name)), parameters(std::move(parameters)), body(std::move(body)) {}
+    ClassMethod(std::string name, std::vector<std::string> parameters, bool variadic, StatementList body)
+        : name(std::move(name)), parameters(std::move(parameters)), variadic(variadic), body(std::move(body)) {}
 
     std::string name;
     std::vector<std::string> parameters;
+    bool variadic;
     StatementList body;
 };
 
@@ -242,10 +248,11 @@ struct ExpressionStatement final : Statement {
 };
 
 struct FunctionExpr final : Expr {
-    FunctionExpr(std::vector<std::string> parameters, StatementList body)
-        : Expr(ExprType::Function), parameters(std::move(parameters)), body(std::move(body)) {}
+    FunctionExpr(std::vector<std::string> parameters, bool variadic, StatementList body)
+        : Expr(ExprType::Function), parameters(std::move(parameters)), variadic(variadic), body(std::move(body)) {}
 
     std::vector<std::string> parameters;
+    bool variadic;
     StatementList body;
 };
 
@@ -313,7 +320,7 @@ private:
 
     std::unique_ptr<Statement> parse_while_statement();
 
-    std::vector<std::string> parse_parameter_list();
+    std::vector<std::string> parse_parameter_list(bool& variadic);
 
     std::unique_ptr<Statement> parse_function_definition();
 

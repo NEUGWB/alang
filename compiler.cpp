@@ -188,6 +188,8 @@ int Compiler::compile_expr(const Expr& expression) {
             return compile_literal(static_cast<const LiteralExpr&>(expression));
         case ExprType::Identifier:
             return compile_identifier(static_cast<const IdentifierExpr&>(expression).name);
+        case ExprType::Varargs:
+            return compile_varargs();
         case ExprType::New:
             return compile_new(static_cast<const NewExpr&>(expression));
         case ExprType::Function:
@@ -233,6 +235,15 @@ int Compiler::compile_identifier(std::string_view name) {
     } else {
         emit(iGetGlobal(destination, variable->index));
     }
+    return destination;
+}
+
+int Compiler::compile_varargs() {
+    if (!active_context->variadic) {
+        throw CompileError("'...' can only be used inside a variadic function");
+    }
+    const int destination = allocate_register();
+    emit(iGetVararg(destination, 0));
     return destination;
 }
 
@@ -330,15 +341,21 @@ int Compiler::compile_member(const MemberExpr& expression) {
 
 int Compiler::compile_member_call(const MemberExpr& member,
     const std::vector<std::unique_ptr<Expr>>& argument_expressions, std::size_t result_count) {
-    if (argument_expressions.size() > MASK_C) {
+    const bool expands_varargs =
+        !argument_expressions.empty() && argument_expressions.back()->type == ExprType::Varargs;
+    const std::size_t fixed_count = argument_expressions.size() - (expands_varargs ? 1 : 0);
+    if (fixed_count > MASK_C) {
         throw CompileError("too many member arguments");
+    }
+    if (expands_varargs && !active_context->variadic) {
+        throw CompileError("'...' can only be used inside a variadic function");
     }
 
     const int receiver = compile_expr(*member.object);
     std::vector<int> arguments;
-    arguments.reserve(argument_expressions.size());
-    for (const std::unique_ptr<Expr>& argument : argument_expressions) {
-        arguments.push_back(compile_expr(*argument));
+    arguments.reserve(fixed_count);
+    for (std::size_t i = 0; i < fixed_count; ++i) {
+        arguments.push_back(compile_expr(*argument_expressions[i]));
     }
 
     // base 同时保存 receiver 和返回值；显式参数从 base+1 开始。
@@ -352,14 +369,20 @@ int Compiler::compile_member_call(const MemberExpr& member,
         emit(iMove(base + 1 + static_cast<int>(i), arguments[i]));
     }
     const int site = add_member_site(member.name, arguments.size());
-    emit(iCallMember(base, base, site));
+    emit(expands_varargs ? iCallMemberVararg(base, base, site) : iCallMember(base, base, site));
     emit(iAdjustResults(base, static_cast<int>(result_count)));
     return base;
 }
 
 int Compiler::compile_call(const CallExpr& expression, std::size_t result_count) {
-    if (expression.arguments.size() > MASK_C) {
+    const bool expands_varargs =
+        !expression.arguments.empty() && expression.arguments.back()->type == ExprType::Varargs;
+    const std::size_t fixed_count = expression.arguments.size() - (expands_varargs ? 1 : 0);
+    if (fixed_count > MASK_C) {
         throw CompileError("too many function arguments");
+    }
+    if (expands_varargs && !active_context->variadic) {
+        throw CompileError("'...' can only be used inside a variadic function");
     }
     if (expression.callee->type == ExprType::Member) {
         return compile_member_call(static_cast<const MemberExpr&>(*expression.callee), expression.arguments,
@@ -367,9 +390,9 @@ int Compiler::compile_call(const CallExpr& expression, std::size_t result_count)
     }
     const int function = compile_expr(*expression.callee);
     std::vector<int> arguments;
-    arguments.reserve(expression.arguments.size());
-    for (const std::unique_ptr<Expr>& argument : expression.arguments) {
-        arguments.push_back(compile_expr(*argument));
+    arguments.reserve(fixed_count);
+    for (std::size_t i = 0; i < fixed_count; ++i) {
+        arguments.push_back(compile_expr(*expression.arguments[i]));
     }
     const std::size_t span = std::max<std::size_t>(arguments.size(), std::max<std::size_t>(1, result_count));
     const int base = allocate_register();
@@ -378,7 +401,8 @@ int Compiler::compile_call(const CallExpr& expression, std::size_t result_count)
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         emit(iMove(base + static_cast<int>(i), arguments[i]));
     }
-    emit(iCallValue(base, function, static_cast<int>(arguments.size())));
+    emit(expands_varargs ? iCallValueVararg(base, function, static_cast<int>(arguments.size()))
+                         : iCallValue(base, function, static_cast<int>(arguments.size())));
     emit(iAdjustResults(base, static_cast<int>(result_count)));
     return base;
 }
@@ -391,10 +415,27 @@ std::vector<int> Compiler::compile_value_list(const std::vector<std::unique_ptr<
     for (std::size_t i = 0; i < expressions.size(); ++i) {
         const Expr& expression = *expressions[i];
         const bool expanding_call = i + 1 == expressions.size() && expression.type == ExprType::Call;
+        const bool expanding_varargs = i + 1 == expressions.size() && expression.type == ExprType::Varargs;
         const std::size_t remaining = requested_count > values.size() ? requested_count - values.size() : 0;
-        const std::size_t produced = expanding_call ? remaining : 1;
-        const int first = expanding_call ? compile_call(static_cast<const CallExpr&>(expression), produced)
-                                         : compile_expr(expression);
+        const std::size_t produced = expanding_call || expanding_varargs ? remaining : 1;
+        int first = 0;
+        if (expanding_call) {
+            first = compile_call(static_cast<const CallExpr&>(expression), produced);
+        } else if (expanding_varargs) {
+            if (!active_context->variadic) {
+                throw CompileError("'...' can only be used inside a variadic function");
+            }
+            if (produced != 0) {
+                first = allocate_register();
+                emit(iGetVararg(first, 0));
+                for (std::size_t j = 1; j < produced; ++j) {
+                    const int destination = allocate_register();
+                    emit(iGetVararg(destination, static_cast<int>(j)));
+                }
+            }
+        } else {
+            first = compile_expr(expression);
+        }
 
         const std::size_t kept = std::min(produced, remaining);
         for (std::size_t j = 0; j < kept; ++j) {
@@ -416,23 +457,34 @@ std::vector<int> Compiler::compile_value_list(const std::vector<std::unique_ptr<
 }
 
 void Compiler::compile_var_decl(const VarDeclStatement& statement) {
-    if (active_context->locals.find(statement.name) != active_context->locals.end()) {
-        throw CompileError("variable '" + statement.name + "' is already declared");
-    }
-    const int variable = allocate_register();
-
-    if (statement.initializer->type == ExprType::Function) {
-        // 函数变量先进入当前作用域，使命名语法糖与显式匿名函数赋值
-        // 使用同一种 AST，同时仍能在函数体中递归引用自身。
-        active_context->locals.emplace(statement.name, variable);
-        const auto& function = static_cast<const FunctionExpr&>(*statement.initializer);
-        compile_closure_into(variable, function.parameters, function.body);
-        return;
+    for (std::size_t i = 0; i < statement.names.size(); ++i) {
+        const std::string& name = statement.names[i];
+        if (active_context->locals.find(name) != active_context->locals.end()) {
+            throw CompileError("variable '" + name + "' is already declared");
+        }
+        const auto current = statement.names.begin() + static_cast<std::ptrdiff_t>(i);
+        if (std::find(statement.names.begin(), current, name) != current) {
+            throw CompileError("variable '" + name + "' is already declared");
+        }
     }
 
-    const int initializer = compile_expr(*statement.initializer);
-    emit(iMove(variable, initializer));
-    active_context->locals.emplace(statement.name, variable);
+    std::vector<int> variables;
+    variables.reserve(statement.names.size());
+    for (const std::string& name : statement.names) {
+        const int variable = allocate_register();
+        variables.push_back(variable);
+        active_context->locals.emplace(name, variable);
+    }
+
+    const int null_constant = add_constant(Value::null());
+    for (const int variable : variables) {
+        emit(iLoadConst(variable, null_constant));
+    }
+
+    const std::vector<int> values = compile_value_list(statement.values, variables.size());
+    for (std::size_t i = 0; i < variables.size(); ++i) {
+        emit(iMove(variables[i], values[i]));
+    }
 }
 
 void Compiler::compile_assignment(const AssignStatement& statement) {
@@ -526,6 +578,30 @@ void Compiler::compile_return(const ReturnStatement& statement) {
     if (!active_context->is_function) {
         throw CompileError("'return' can only be used inside a function");
     }
+    const bool expands_varargs = !statement.values.empty() && statement.values.back()->type == ExprType::Varargs;
+    if (expands_varargs) {
+        if (!active_context->variadic) {
+            throw CompileError("'...' can only be used inside a variadic function");
+        }
+        const std::size_t fixed_count = statement.values.size() - 1;
+        std::vector<int> fixed_values;
+        fixed_values.reserve(fixed_count);
+        for (std::size_t i = 0; i < fixed_count; ++i) {
+            fixed_values.push_back(compile_expr(*statement.values[i]));
+        }
+        int result_base = 0;
+        if (!fixed_values.empty()) {
+            result_base = allocate_register();
+            for (std::size_t i = 1; i < fixed_values.size(); ++i)
+                allocate_register();
+            for (std::size_t i = 0; i < fixed_values.size(); ++i) {
+                emit(iMove(result_base + static_cast<int>(i), fixed_values[i]));
+            }
+        }
+        emit(iReturnVarargs(result_base, static_cast<int>(fixed_count)));
+        return;
+    }
+
     const std::vector<int> values = compile_value_list(statement.values, statement.values.size());
     if (values.empty()) {
         emit_null_return();
@@ -541,7 +617,7 @@ void Compiler::compile_return(const ReturnStatement& statement) {
     emit(iReturnValues(result_base, static_cast<int>(values.size())));
 }
 
-void Compiler::compile_closure_into(int destination, const std::vector<std::string>& parameters,
+void Compiler::compile_closure_into(int destination, const std::vector<std::string>& parameters, bool variadic,
     const StatementList& body) {
     const std::size_t arity = parameters.size();
     if (arity > MASK_C) {
@@ -554,8 +630,9 @@ void Compiler::compile_closure_into(int destination, const std::vector<std::stri
     const std::size_t skip_body = emit(iJump(0));
     const std::size_t entry = vm.code.size();
     const std::size_t prototype_index = vm.function_prototypes.size();
-    vm.function_prototypes.push_back(FunctionPrototype{static_cast<std::uint64_t>(entry), arity, {}});
+    vm.function_prototypes.push_back(FunctionPrototype{static_cast<std::uint64_t>(entry), arity, {}, variadic});
     FunctionContext child(active_context, true);
+    child.variadic = variadic;
     FunctionContext* outer = active_context;
     active_context = &child;
     try {
@@ -579,7 +656,7 @@ void Compiler::compile_closure_into(int destination, const std::vector<std::stri
 
 int Compiler::compile_function_expression(const FunctionExpr& expression) {
     const int destination = allocate_register();
-    compile_closure_into(destination, expression.parameters, expression.body);
+    compile_closure_into(destination, expression.parameters, expression.variadic, expression.body);
     return destination;
 }
 
@@ -595,8 +672,9 @@ ClassMethodPrototype Compiler::compile_class_method(const ClassMethod& method) {
     const std::size_t skip_body = emit(iJump(0));
     const std::uint64_t entry = static_cast<std::uint64_t>(vm.code.size());
     const std::size_t prototype_index = vm.function_prototypes.size();
-    vm.function_prototypes.push_back(FunctionPrototype{entry, arity, {}});
+    vm.function_prototypes.push_back(FunctionPrototype{entry, arity, {}, method.variadic});
     FunctionContext child(active_context, true);
+    child.variadic = method.variadic;
     FunctionContext* outer = active_context;
     active_context = &child;
     try {

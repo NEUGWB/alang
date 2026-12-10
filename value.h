@@ -365,12 +365,14 @@ struct ClosureObject final : Object {
         alang::CFunction c_function;
     };
     std::size_t arity;
+    bool variadic;
     std::vector<UpvalueObject*> upvalues;
 
-    ClosureObject(std::uint64_t entry, std::size_t arity) : kind(Kind::Bytecode), entry(entry), arity(arity) {}
+    ClosureObject(std::uint64_t entry, std::size_t arity, bool variadic = false)
+        : kind(Kind::Bytecode), entry(entry), arity(arity), variadic(variadic) {}
 
     ClosureObject(alang::CFunction function, std::size_t arity)
-        : kind(Kind::CFunction), c_function(function), arity(arity) {
+        : kind(Kind::CFunction), c_function(function), arity(arity), variadic(true) {
         assert(c_function != nullptr);
     }
 

@@ -100,12 +100,23 @@ static void test_variable_declaration() {
     assert(statement->type == StatementType::VarDecl);
 
     const auto& declaration = static_cast<const VarDeclStatement&>(*statement);
-    assert(declaration.name == "total");
-    const BinaryExpr& add = binary(*declaration.initializer, "+");
+    assert(declaration.names.size() == 1);
+    assert(declaration.names[0] == "total");
+    assert(declaration.values.size() == 1);
+    const BinaryExpr& add = binary(*declaration.values[0], "+");
     const BinaryExpr& multiply = binary(*add.right, "*");
     assert(std::get<std::int64_t>(literal(*add.left).value) == 1);
     assert(std::get<std::int64_t>(literal(*multiply.left).value) == 2);
     assert(std::get<std::int64_t>(literal(*multiply.right).value) == 3);
+
+    const std::unique_ptr<Statement> multiple = Parser("var left, right = 1, pair()").parse_statement();
+    const auto& declarations = static_cast<const VarDeclStatement&>(*multiple);
+    assert(declarations.names.size() == 2);
+    assert(declarations.names[0] == "left");
+    assert(declarations.names[1] == "right");
+    assert(declarations.values.size() == 2);
+    assert(std::get<std::int64_t>(literal(*declarations.values[0]).value) == 1);
+    (void)call(*declarations.values[1], 0);
 }
 
 static void test_assignment() {
@@ -246,9 +257,11 @@ fun add(left, right) {
 
     assert(definition->type == StatementType::VarDecl);
     const auto& declaration = static_cast<const VarDeclStatement&>(*definition);
-    assert(declaration.name == "add");
-    assert(declaration.initializer->type == ExprType::Function);
-    const auto& function = static_cast<const FunctionExpr&>(*declaration.initializer);
+    assert(declaration.names.size() == 1);
+    assert(declaration.names[0] == "add");
+    assert(declaration.values.size() == 1);
+    assert(declaration.values[0]->type == ExprType::Function);
+    const auto& function = static_cast<const FunctionExpr&>(*declaration.values[0]);
     assert(function.parameters.size() == 2);
     assert(function.parameters[0] == "left");
     assert(function.parameters[1] == "right");
@@ -273,7 +286,7 @@ fun add(left, right) {
 
     const std::unique_ptr<Statement> empty = Parser("fun noop( ) { return }").parse_statement();
     const auto& noop_declaration = static_cast<const VarDeclStatement&>(*empty);
-    const auto& noop = static_cast<const FunctionExpr&>(*noop_declaration.initializer);
+    const auto& noop = static_cast<const FunctionExpr&>(*noop_declaration.values[0]);
     assert(noop.parameters.empty());
     const auto& empty_return = static_cast<const ReturnStatement&>(*noop.body[0]);
     assert(empty_return.values.empty());
@@ -281,7 +294,7 @@ fun add(left, right) {
     const std::unique_ptr<Statement> multiple_return =
         Parser("fun pair(left, right) { return left, right }").parse_statement();
     const auto& pair_declaration = static_cast<const VarDeclStatement&>(*multiple_return);
-    const auto& pair = static_cast<const FunctionExpr&>(*pair_declaration.initializer);
+    const auto& pair = static_cast<const FunctionExpr&>(*pair_declaration.values[0]);
     const auto& pair_return = static_cast<const ReturnStatement&>(*pair.body[0]);
     assert(pair_return.values.size() == 2);
     (void)identifier(*pair_return.values[0], "left");
@@ -296,9 +309,9 @@ var add = fun(left, right) {
                                                                  .parse_statement();
     assert(anonymous_declaration->type == StatementType::VarDecl);
     const auto& anonymous_var = static_cast<const VarDeclStatement&>(*anonymous_declaration);
-    assert(anonymous_var.name == declaration.name);
-    assert(anonymous_var.initializer->type == declaration.initializer->type);
-    const auto& anonymous = static_cast<const FunctionExpr&>(*anonymous_var.initializer);
+    assert(anonymous_var.names == declaration.names);
+    assert(anonymous_var.values[0]->type == declaration.values[0]->type);
+    const auto& anonymous = static_cast<const FunctionExpr&>(*anonymous_var.values[0]);
     assert(anonymous.parameters == function.parameters);
     assert(anonymous.body.size() == function.body.size());
 
@@ -308,6 +321,50 @@ var add = fun(left, right) {
     const auto& callee = static_cast<const FunctionExpr&>(*anonymous_call.callee);
     assert(callee.parameters.size() == 1);
     assert(callee.parameters[0] == "value");
+}
+
+static void test_variadic_functions() {
+    const std::unique_ptr<Statement> definition = Parser(R"(
+fun collect(...) {
+    var first, second = ...
+    return first, second, ...
+}
+)")
+                                                      .parse_statement();
+    const auto& declaration = static_cast<const VarDeclStatement&>(*definition);
+    const auto& function = static_cast<const FunctionExpr&>(*declaration.values[0]);
+    assert(function.variadic);
+    assert(function.parameters.empty());
+    const auto& capture = static_cast<const VarDeclStatement&>(*function.body[0]);
+    assert(capture.values.size() == 1);
+    assert(capture.values[0]->type == ExprType::Varargs);
+    const auto& result = static_cast<const ReturnStatement&>(*function.body[1]);
+    assert(result.values.size() == 3);
+    assert(result.values[2]->type == ExprType::Varargs);
+
+    const std::unique_ptr<Expr> anonymous_expression = Parser("fun(...) { return ... }").parse_exp();
+    const auto& anonymous = static_cast<const FunctionExpr&>(*anonymous_expression);
+    assert(anonymous.variadic);
+    assert(anonymous.parameters.empty());
+
+    const std::unique_ptr<Statement> class_definition =
+        Parser("class Collector { fun collect(...) { return ... } }").parse_statement();
+    const auto& collector = static_cast<const ClassDefinitionStatement&>(*class_definition);
+    assert(collector.methods.size() == 1);
+    assert(collector.methods[0].variadic);
+    assert(collector.methods[0].parameters.empty());
+
+    const std::unique_ptr<Expr> forwarding = Parser("collect(0, ...)").parse_exp();
+    const CallExpr& invocation = call(*forwarding, 2);
+    assert(invocation.arguments[1]->type == ExprType::Varargs);
+
+    bool mixed_parameters_rejected = false;
+    try {
+        (void)Parser("fun invalid(value, ...) { return value }").parse_statement();
+    } catch (const ParseError&) {
+        mixed_parameters_rejected = true;
+    }
+    assert(mixed_parameters_rejected);
 }
 
 static void test_member_access_and_call() {
@@ -569,6 +626,7 @@ int main() {
     test_if_statement();
     test_while_statement();
     test_function_definition_and_call();
+    test_variadic_functions();
     test_member_access_and_call();
     test_class_new_and_member_assignment();
     test_lua_operator_precedence();

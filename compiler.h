@@ -49,6 +49,7 @@ private:
         std::unordered_map<std::string, int> locals;
         std::vector<UpvalueDescriptor> upvalues;
         std::vector<LoopContext> loops;
+        bool variadic{false};
         int next_register{0};
 
         FunctionContext(FunctionContext* parent, bool is_function) : parent(parent), is_function(is_function) {}
@@ -123,6 +124,8 @@ private:
 
     int compile_identifier(std::string_view name);
 
+    int compile_varargs();
+
     int compile_new(const NewExpr& expression);
 
     int compile_unary(const UnaryExpr& expression);
@@ -159,7 +162,8 @@ private:
 
     void compile_return(const ReturnStatement& statement);
 
-    void compile_closure_into(int destination, const std::vector<std::string>& parameters, const StatementList& body);
+    void compile_closure_into(int destination, const std::vector<std::string>& parameters, bool variadic,
+        const StatementList& body);
 
     int compile_function_expression(const FunctionExpr& expression);
 

@@ -35,49 +35,53 @@ std::string version_string();
 using Instruction = uint32_t;
 
 enum class Op : uint8_t {
-    Move,          // iABC  A,B    : local[A] = local[B]
-    LoadConst,     // iABx  A,Bx   : local[A] = constants[Bx]
-    Add,           // iABC  A,B,C  : local[A] = local[B] + local[C]
-    Sub,           // iABC  A,B,C  : local[A] = local[B] - local[C]
-    Mul,           // iABC  A,B,C  : local[A] = local[B] * local[C]
-    Div,           // iABC  A,B,C  : local[A] = local[B] / local[C]
-    IDiv,          // iABC  A,B,C  : local[A] = local[B] // local[C]
-    Mod,           // iABC  A,B,C  : local[A] = local[B] % local[C]
-    BitAnd,        // iABC  A,B,C  : local[A] = local[B] & local[C]
-    BitOr,         // iABC  A,B,C  : local[A] = local[B] | local[C]
-    BitXor,        // iABC  A,B,C  : local[A] = local[B] ~ local[C]
-    Shl,           // iABC  A,B,C  : local[A] = local[B] << local[C]
-    Shr,           // iABC  A,B,C  : local[A] = local[B] >> local[C]
-    Concat,        // iABC  A,B,C  : local[A] = local[B] .. local[C]
-    Pos,           // iABC  A,B    : local[A] = +local[B]
-    Neg,           // iABC  A,B    : local[A] = -local[B]
-    BitNot,        // iABC  A,B    : local[A] = ~local[B]
-    Not,           // iABC  A,B    : local[A] = !local[B]
-    ToBool,        // iABC  A,B    : local[A] = bool(local[B])
-    GetMember,     // iABC  A,B,C  : local[A] = local[B].member_sites[C]
-    SetMember,     // iABC  A,B,C  : local[A].member_sites[C] = local[B]
-    CallMember,    // iABC  A,B,C  : 调用字段函数或方法；local[A] 是 receiver/返回槽
-    Eq,            // iABC  A,B,C  : local[A] = local[B] == local[C]
-    Ne,            // iABC  A,B,C  : local[A] = local[B] != local[C]
-    Lt,            // iABC  A,B,C  : local[A] = local[B] <  local[C]
-    Le,            // iABC  A,B,C  : local[A] = local[B] <= local[C]
-    Gt,            // iABC  A,B,C  : local[A] = local[B] >  local[C]
-    Ge,            // iABC  A,B,C  : local[A] = local[B] >= local[C]
-    Jump,          // iABx  Bx     : jump to Bx
-    JumpIfFalse,   // iABx  A,Bx   : local[A] 为假则跳到 Bx
-    JumpIfTrue,    // iABx  A,Bx   : local[A] 为真则跳到 Bx
-    MakeClosure,   // iABx  A,Bx   : local[A] = closure(function_prototypes[Bx])
-    MakeClass,     // iABx  A,Bx   : local[A] = class(class_prototypes[Bx])
-    NewObject,     // iABC  A,B    : local[A] = new local[B]
-    GetUpvalue,    // iABC  A,B    : local[A] = current_closure.upvalues[B]
-    SetUpvalue,    // iABC  A,B    : current_closure.upvalues[A] = local[B]
-    GetGlobal,     // iABx  A,Bx   : local[A] = globals[global_names[Bx]]
-    Call,          // iABx  A,Bx   : 调用指令下标 Bx 处的代码块，A=参数个数
-    CallValue,     // iABC  A,B,C  : 调用 local[B]，参数在 local[A..A+C)，结果返回 local[A]
-    AdjustResults, // iABC A,B   : 将 local[A] 开始的上次调用结果调整为 B 个
-    Ret,           // iABC  A      : 从当前调用返回，A=返回值个数（取自 local[0..A-1]）
-    ReturnValue,   // iABC  A,B    : 返回 local[A..A+B)，关闭 upvalue 后写回调用位置
-    Halt,          // iABC         : 停止执行
+    Move,             // iABC  A,B    : local[A] = local[B]
+    LoadConst,        // iABx  A,Bx   : local[A] = constants[Bx]
+    Add,              // iABC  A,B,C  : local[A] = local[B] + local[C]
+    Sub,              // iABC  A,B,C  : local[A] = local[B] - local[C]
+    Mul,              // iABC  A,B,C  : local[A] = local[B] * local[C]
+    Div,              // iABC  A,B,C  : local[A] = local[B] / local[C]
+    IDiv,             // iABC  A,B,C  : local[A] = local[B] // local[C]
+    Mod,              // iABC  A,B,C  : local[A] = local[B] % local[C]
+    BitAnd,           // iABC  A,B,C  : local[A] = local[B] & local[C]
+    BitOr,            // iABC  A,B,C  : local[A] = local[B] | local[C]
+    BitXor,           // iABC  A,B,C  : local[A] = local[B] ~ local[C]
+    Shl,              // iABC  A,B,C  : local[A] = local[B] << local[C]
+    Shr,              // iABC  A,B,C  : local[A] = local[B] >> local[C]
+    Concat,           // iABC  A,B,C  : local[A] = local[B] .. local[C]
+    Pos,              // iABC  A,B    : local[A] = +local[B]
+    Neg,              // iABC  A,B    : local[A] = -local[B]
+    BitNot,           // iABC  A,B    : local[A] = ~local[B]
+    Not,              // iABC  A,B    : local[A] = !local[B]
+    ToBool,           // iABC  A,B    : local[A] = bool(local[B])
+    GetMember,        // iABC  A,B,C  : local[A] = local[B].member_sites[C]
+    SetMember,        // iABC  A,B,C  : local[A].member_sites[C] = local[B]
+    CallMember,       // iABC  A,B,C  : 调用字段函数或方法；local[A] 是 receiver/返回槽
+    Eq,               // iABC  A,B,C  : local[A] = local[B] == local[C]
+    Ne,               // iABC  A,B,C  : local[A] = local[B] != local[C]
+    Lt,               // iABC  A,B,C  : local[A] = local[B] <  local[C]
+    Le,               // iABC  A,B,C  : local[A] = local[B] <= local[C]
+    Gt,               // iABC  A,B,C  : local[A] = local[B] >  local[C]
+    Ge,               // iABC  A,B,C  : local[A] = local[B] >= local[C]
+    Jump,             // iABx  Bx     : jump to Bx
+    JumpIfFalse,      // iABx  A,Bx   : local[A] 为假则跳到 Bx
+    JumpIfTrue,       // iABx  A,Bx   : local[A] 为真则跳到 Bx
+    MakeClosure,      // iABx  A,Bx   : local[A] = closure(function_prototypes[Bx])
+    MakeClass,        // iABx  A,Bx   : local[A] = class(class_prototypes[Bx])
+    NewObject,        // iABC  A,B    : local[A] = new local[B]
+    GetUpvalue,       // iABC  A,B    : local[A] = current_closure.upvalues[B]
+    SetUpvalue,       // iABC  A,B    : current_closure.upvalues[A] = local[B]
+    GetGlobal,        // iABx  A,Bx   : local[A] = globals[global_names[Bx]]
+    GetVararg,        // iABC  A,B    : local[A] = varargs[B]，越界补 null
+    Call,             // iABx  A,Bx   : 调用指令下标 Bx 处的代码块，A=参数个数
+    CallValue,        // iABC  A,B,C  : 调用 local[B]，参数在 local[A..A+C)，结果返回 local[A]
+    CallValueVararg,  // iABC A,B,C : 在 C 个固定参数后展开 ... 并调用 local[B]
+    CallMemberVararg, // iABC A,B,C : 在成员调用的固定参数后展开 ...
+    AdjustResults,    // iABC A,B   : 将 local[A] 开始的上次调用结果调整为 B 个
+    Ret,              // iABC  A      : 从当前调用返回，A=返回值个数（取自 local[0..A-1]）
+    ReturnValue,      // iABC  A,B    : 返回 local[A..A+B)，关闭 upvalue 后写回调用位置
+    ReturnVararg,     // iABC  A,B    : 返回 B 个固定值，随后展开当前 ...
+    Halt,             // iABC         : 停止执行
 };
 
 // ---- 位域参数 ----
@@ -156,13 +160,21 @@ inline Instruction iNewObject(int dst, int class_value) { return makeABC(Op::New
 inline Instruction iGetUpvalue(int dst, int upvalue) { return makeABC(Op::GetUpvalue, dst, upvalue, 0); }
 inline Instruction iSetUpvalue(int upvalue, int src) { return makeABC(Op::SetUpvalue, upvalue, src, 0); }
 inline Instruction iGetGlobal(int dst, int global) { return makeABx(Op::GetGlobal, dst, global); }
+inline Instruction iGetVararg(int dst, int index) { return makeABC(Op::GetVararg, dst, index, 0); }
 inline Instruction iCall(int nargs, int target) { return makeABx(Op::Call, nargs, target); }
 inline Instruction iCallValue(int base, int function, int nargs) {
     return makeABC(Op::CallValue, base, function, nargs);
 }
+inline Instruction iCallValueVararg(int base, int function, int fixed_count) {
+    return makeABC(Op::CallValueVararg, base, function, fixed_count);
+}
+inline Instruction iCallMemberVararg(int base, int receiver, int site) {
+    return makeABC(Op::CallMemberVararg, base, receiver, site);
+}
 inline Instruction iAdjustResults(int base, int count) { return makeABC(Op::AdjustResults, base, count, 0); }
 inline Instruction iRet(int nret) { return makeABC(Op::Ret, nret, 0, 0); }
 inline Instruction iReturnValues(int src, int count) { return makeABC(Op::ReturnValue, src, count, 0); }
+inline Instruction iReturnVarargs(int src, int fixed_count) { return makeABC(Op::ReturnVararg, src, fixed_count, 0); }
 inline Instruction iReturnValue(int src) { return iReturnValues(src, 1); }
 inline Instruction iHalt() { return makeABC(Op::Halt, 0, 0, 0); }
 
@@ -192,10 +204,12 @@ Value cmp_eval(char op, const Value& lhs, const Value& rhs, const char*& out_err
 // 这样值栈上参数与局部变量连续，返回值可直接覆盖参数位置，天然栈平衡。
 // ============================================================================
 struct FrameInfo {
-    int ret_ip;                 // 返回地址（调用指令的下一条）
-    int old_fp;                 // 调用者的帧指针
-    int return_slot;            // 返回值在整个值栈中的绝对下标
-    ClosureObject* old_closure; // 调用者闭包；call_stack 是 GC 根之一
+    int ret_ip;                         // 返回地址（调用指令的下一条）
+    int old_fp;                         // 调用者的帧指针
+    int return_slot;                    // 返回值在整个值栈中的绝对下标
+    ClosureObject* old_closure;         // 调用者闭包；call_stack 是 GC 根之一
+    std::size_t old_argument_count = 0; // 调用者收到的实际参数数量
+    std::vector<Value> old_varargs;     // 调用者的 ...；独立保存，避免被被调帧覆盖
 };
 
 struct UpvalueDescriptor {
@@ -207,6 +221,7 @@ struct FunctionPrototype {
     std::uint64_t entry{0};
     std::size_t arity{0};
     std::vector<UpvalueDescriptor> upvalues;
+    bool variadic{false};
 };
 
 struct ClassMethodPrototype {
@@ -252,6 +267,8 @@ struct VM {
     int ip = 0;
     Stack stack;
     ClosureObject* current_closure = nullptr; // 当前调用闭包；是 GC 根之一
+    std::size_t argument_count = 0;           // 当前帧收到的实际参数数量
+    std::vector<Value> varargs;               // 当前变参字节码帧的 ... 值
     MemberResolver resolve_members = member_definition;
 
     VM();
@@ -267,8 +284,8 @@ struct VM {
 
     Value make_string(std::string_view string);
 
-    Value make_function(std::uint64_t entry, std::size_t arity = 0) {
-        return Value::from_function(allocate<ClosureObject>(entry, arity));
+    Value make_function(std::uint64_t entry, std::size_t arity = 0, bool variadic = false) {
+        return Value::from_function(allocate<ClosureObject>(entry, arity, variadic));
     }
 
     Value make_c_function(CFunction function, std::size_t arity = 0) {
@@ -298,29 +315,29 @@ struct VM {
     ClosureObject* instantiate_closure(const FunctionPrototype& prototype, const char* kind);
 
     bool begin_code_call(int base, int return_slot, std::uint64_t target, std::size_t arity, int nargs,
-        ClosureObject* closure, const char* kind, std::size_t hidden_arguments = 0);
+        ClosureObject* closure, const char* kind);
 
-    bool begin_c_function_call(int base, int return_slot, ClosureObject* closure, int nargs, const char* kind,
-        std::size_t hidden_arguments = 0);
+    bool begin_c_function_call(int base, int return_slot, ClosureObject* closure, int nargs);
 
-    bool begin_closure_call(int base, int return_slot, ClosureObject* closure, int nargs, const char* kind,
-        std::size_t hidden_arguments = 0);
+    bool begin_closure_call(int base, int return_slot, ClosureObject* closure, int nargs, const char* kind);
 
-    bool begin_value_call(int base, int return_slot, const Value& callee, int nargs, const char* kind = "function",
-        std::size_t hidden_arguments = 0);
+    bool begin_value_call(int base, int return_slot, const Value& callee, int nargs, const char* kind = "function");
 
-    int push_closure(std::uint64_t entry, std::size_t arity = 0);
+    void finish_code_return(std::vector<Value> results);
+
+    int push_closure(std::uint64_t entry, std::size_t arity = 0, bool variadic = false);
 
     // 调用宿主栈上的函数值。参数紧跟函数，但调用区间不必位于栈顶；
     // 调用完成后，函数和参数会被实际返回值替换，后面的值保持不变。
     // 因此多个 compile 结果可以同时留在栈上，并按任意顺序调用。
-    bool call(int function_slot, int argument_count = 0);
+    bool call(int function_slot, int nargs = 0);
 
     void run();
 };
 
-// CFunction ABI：参数位于当前帧 local[0..arity)，返回值由函数写入
-// local[0..result_count)，C++ 返回值是结果数量。
+// CFunction ABI：命名参数位于当前帧 local[0..arity)，缺少的参数为 null；
+// argument_count 保存实际实参数量。返回值由函数写入 local[0..result_count)，
+// C++ 返回值是结果数量。
 
 const char* op_name(Op op);
 

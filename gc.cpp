@@ -100,8 +100,14 @@ void GarbageCollector::trace_roots() {
     }
     mark(vm.globals);
     mark(vm.current_closure);
+    for (const Value& value : vm.varargs) {
+        mark(value);
+    }
     for (const FrameInfo& frame : vm.call_stack) {
         mark(frame.old_closure);
+        for (const Value& value : frame.old_varargs) {
+            mark(value);
+        }
     }
     for (const auto& item : vm.open_upvalues) {
         mark(item.second);

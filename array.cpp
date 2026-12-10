@@ -89,6 +89,12 @@ int builtin_array_create(VM& vm) {
         return 0;
     }
     Value result = Value::from_instance(vm.allocate<ArrayObject>(array_class->as_class()));
+    auto root = vm.gc.root(result);
+    ArrayObject* array = dynamic_cast<ArrayObject*>(result.as_instance());
+    assert(array != nullptr);
+    for (std::size_t i = 0; i < vm.argument_count; ++i) {
+        array->push(vm.stack.local(static_cast<int>(i)));
+    }
     vm.stack.set_local(0, result);
     return 1;
 }

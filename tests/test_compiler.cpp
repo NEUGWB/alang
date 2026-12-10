@@ -316,14 +316,209 @@ return add
 
     assert(vm.error.empty());
     assert(vm.stack.local(add_slot).is_function());
-    assert(vm.stack.local(add_slot).as_function() == 1);
+    const std::uint64_t add_entry = vm.stack.local(add_slot).as_function();
+    assert(add_entry < vm.code.size());
     const std::vector<std::string> expected = {
-        "function@1",
+        "function@" + std::to_string(add_entry),
         "42",
         "7",
         "20",
         "17",
         "true",
+    };
+    assert(output.lines() == expected);
+}
+
+static void test_flexible_function_arguments() {
+    auto program = Parser(R"(
+fun take3(first, second, third) {
+    return first, second, third
+}
+
+var a, b, c = take3(1, 2)
+print(a)
+print(b)
+print(c)
+
+var d, e, f = take3(3, 4, 5, 6)
+print(d)
+print(e)
+print(f)
+
+class Picker {
+    fun pick(first, second) {
+        return this.label, first, second
+    }
+}
+var picker = new Picker
+picker.label = 'tag'
+var g, h, i = picker.pick(7)
+print(g)
+print(h)
+print(i)
+var j, k, l = picker.pick(8, 9, 10)
+print(j)
+print(k)
+print(l)
+
+print()
+print('first', 'ignored')
+)")
+                       .parse_program();
+
+    VM vm;
+    StdoutCapture output;
+    Compiler compiler(vm);
+    const int chunk_slot = compiler.compile(program);
+    assert(vm.call(chunk_slot));
+
+    assert(vm.error.empty());
+    const std::vector<std::string> expected = {
+        "1",
+        "2",
+        "null",
+        "3",
+        "4",
+        "5",
+        "tag",
+        "7",
+        "null",
+        "tag",
+        "8",
+        "9",
+        "null",
+        "first",
+    };
+    assert(output.lines() == expected);
+}
+
+static void test_variadic_functions_and_forwarding() {
+    auto program = Parser(R"(
+fun values(...) {
+    return ...
+}
+
+var a, b, c = values(1, 2)
+print(a)
+print(b)
+print(c)
+
+fun assign_varargs(...) {
+    var first = null
+    var second = null
+    first, second = ...
+    return first, second
+}
+var assigned_a, assigned_b = assign_varargs(3, 4, 5)
+print(assigned_a)
+print(assigned_b)
+
+fun ordinary(first, second, third) {
+    return first, second, third
+}
+fun forward_to_ordinary(...) {
+    var first, second, third = ordinary(...)
+    return first, second, third
+}
+
+var d, e, f = forward_to_ordinary(6, 7)
+print(d)
+print(e)
+print(f)
+var g, h, i = forward_to_ordinary(8, 9, 10, 11)
+print(g)
+print(h)
+print(i)
+
+var anonymous = fun(...) {
+    return ...
+}
+var j, k = anonymous(12, 13)
+print(j)
+print(k)
+)")
+                       .parse_program();
+
+    VM vm;
+    StdoutCapture output;
+    Compiler compiler(vm);
+    const int chunk_slot = compiler.compile(program);
+    assert(vm.call(chunk_slot));
+
+    assert(vm.error.empty());
+    const std::vector<std::string> expected = {
+        "1", "2", "null", // declaration captures ... and pads the missing value
+        "3", "4",         // assignment captures ... and ignores the extra value
+        "6", "7", "null", // forwarding to an ordinary function pads missing arguments
+        "8", "9", "10",   // forwarding to an ordinary function hides extra arguments
+        "12", "13",       // anonymous variadic functions share the same ABI
+    };
+    assert(output.lines() == expected);
+}
+
+static void test_variadic_c_functions_and_methods() {
+    auto program = Parser(R"(
+fun create_array(...) {
+    return array.create('prefix', ...)
+}
+var direct = create_array(1, 2, 3)
+print(direct.size())
+print(direct.get(0))
+print(direct.get(3))
+
+class Collector {
+    fun collect(...) {
+        return array.create(...)
+    }
+    fun relay(...) {
+        return this.collect(...)
+    }
+}
+var collector = new Collector
+var method_values = collector.collect(4, 5, 6)
+print(method_values.size())
+print(method_values.get(0))
+print(method_values.get(2))
+var relayed = collector.relay(7, 8)
+print(relayed.size())
+print(relayed.get(0))
+print(relayed.get(1))
+
+fun preserve_outer(...) {
+    var first, second = ...
+    var nested = collector.collect('nested')
+    var after = array.create(...)
+    return first, second, after
+}
+var before_first, before_second, after = preserve_outer(9, 10)
+print(before_first)
+print(before_second)
+print(after.size())
+print(after.get(0))
+print(after.get(1))
+
+fun forward_to_sub(...) {
+    return 'abcd'.sub(...)
+}
+print(forward_to_sub(1, 3))
+)")
+                       .parse_program();
+
+    VM vm;
+    register_array(vm);
+    StdoutCapture output;
+    Compiler compiler(vm);
+    const int chunk_slot = compiler.compile(program);
+    assert(vm.call(chunk_slot));
+
+    assert(vm.error.empty());
+    const std::vector<std::string> expected = {
+        "4", "prefix", "3", // array.create CFunction receives prefix plus every expanded value
+        "3", "4", "6",      // a variadic method excludes its hidden receiver from ...
+        "2", "7", "8",      // method-to-method forwarding preserves all explicit arguments
+        "9", "10",          // a nested call does not replace the caller's ...
+        "2", "9", "10",
+        "bcd", // native MethodDefinition calls also accept expanded ...
     };
     assert(output.lines() == expected);
 }
@@ -534,6 +729,54 @@ print(b)
         "null", "null",                       // zero returns are padded
         "right", "left",                      // upvalue swap
         "30", "40",                           // method multi-return
+    };
+    assert(output.lines() == expected);
+}
+
+static void test_multiple_variable_declaration() {
+    auto program = Parser(R"(
+fun pair() {
+    return 10, 20
+}
+
+var effects = 0
+fun mark(value) {
+    effects = effects + 1
+    return value
+}
+
+var a, b = pair()
+print(a)
+print(b)
+
+var c, d, e = pair()
+print(c)
+print(d)
+print(e)
+
+var f, g = 1, 2, mark(99)
+print(f)
+print(g)
+print(effects)
+
+var h, i = i, h
+print(h)
+print(i)
+)")
+                       .parse_program();
+
+    VM vm;
+    StdoutCapture output;
+    Compiler compiler(vm);
+    const int chunk_slot = compiler.compile(program);
+    assert(vm.call(chunk_slot));
+
+    assert(vm.error.empty());
+    const std::vector<std::string> expected = {
+        "10", "20",         // matching declaration and expanded call
+        "10", "20", "null", // missing value is padded
+        "1", "2", "1",      // extra value is ignored after its side effect
+        "null", "null",     // all declared names start as null before RHS evaluation
     };
     assert(output.lines() == expected);
 }
@@ -1164,6 +1407,17 @@ static void test_compile_errors() {
     }
     assert(redeclared);
 
+    bool duplicate_declaration = false;
+    try {
+        auto statement = Parser("var value, value = 1, 2").parse_statement();
+        VM vm;
+        Compiler compiler(vm);
+        compiler.compile(*statement);
+    } catch (const CompileError&) {
+        duplicate_declaration = true;
+    }
+    assert(duplicate_declaration);
+
     for (const char* source : {"break", "continue"}) {
         bool outside_loop = false;
         try {
@@ -1187,6 +1441,22 @@ static void test_compile_errors() {
         duplicate_parameter = true;
     }
     assert(duplicate_parameter);
+
+    for (const char* source : {
+             "var value = ...",
+             "fun invalid() { return ... }",
+         }) {
+        bool varargs_outside_variadic_function = false;
+        try {
+            auto statement = Parser(source).parse_statement();
+            VM vm;
+            Compiler compiler(vm);
+            compiler.compile(*statement);
+        } catch (const CompileError&) {
+            varargs_outside_variadic_function = true;
+        }
+        assert(varargs_outside_variadic_function);
+    }
 
     for (const char* source : {
              "class Bad { fun value() { return 1 }; fun value() { return 2 } }",
@@ -1214,10 +1484,14 @@ int main() {
     test_while_break_and_continue();
     test_nested_while();
     test_function_definition_and_call();
+    test_flexible_function_arguments();
+    test_variadic_functions_and_forwarding();
+    test_variadic_c_functions_and_methods();
     test_recursive_function();
     test_function_implicit_return_and_call_statement();
     test_anonymous_functions();
     test_multiple_assignment_and_returns();
+    test_multiple_variable_declaration();
     test_lua_style_closures_and_multilevel_upvalues();
     test_string_members();
     test_class_and_object_runtime();
@@ -1229,11 +1503,7 @@ int main() {
     test_c_function_method_override();
     assert_bool_runtime_error("if ( 1 ) { print(true) }");
     assert_bool_runtime_error("while ( 1 ) { break }");
-    assert_function_runtime_error("fun one(value) { return value } ; print(one( ))",
-        "function expects 1 arguments, got 0");
     assert_function_runtime_error("var value = 1; value( )", "call target must be function");
-    assert_function_runtime_error("print()", "function expects 1 arguments, got 0");
-    assert_function_runtime_error("print('a', 'b')", "function expects 1 arguments, got 2");
     assert_function_runtime_error("print('text'.missing)", "string has no member 'missing'");
     assert_function_runtime_error("print(1.size)", "int has no member 'size'");
     assert_function_runtime_error("print('text'.sub)", "member 'sub' is a method and must be called");
@@ -1250,8 +1520,6 @@ int main() {
     assert_function_runtime_error("class Item {}; var item = new Item; print(item.missing)", "has no member 'missing'");
     assert_function_runtime_error("class Item { fun get() { return 1 } }; var item = new Item; print(item.get)",
         "member 'get' is a method and must be called");
-    assert_function_runtime_error("class Item { fun get() { return 1 } }; var item = new Item; print(item.get(1))",
-        "method expects 0 arguments, got 1");
     assert_function_runtime_error("class Item {}; var item = new Item; item.value = 1; print(item.value())",
         "member 'value' is not callable");
     assert_function_runtime_error(

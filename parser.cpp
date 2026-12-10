@@ -147,9 +147,13 @@ void Parser::expect_op(std::string_view op) {
 
 std::unique_ptr<Statement> Parser::parse_var_decl() {
     tokens.next(); // var
-    std::string name = expect_type(TokenType::Id, "identifier").text;
+    std::vector<std::string> names;
+    names.push_back(expect_type(TokenType::Id, "identifier").text);
+    while (take_op(",")) {
+        names.push_back(expect_type(TokenType::Id, "identifier").text);
+    }
     expect_op("=");
-    return std::make_unique<VarDeclStatement>(std::move(name), parse_subexpr(0));
+    return std::make_unique<VarDeclStatement>(std::move(names), parse_expression_list());
 }
 
 std::unique_ptr<Statement> Parser::parse_assignment_or_expression_statement() {
@@ -256,9 +260,15 @@ std::unique_ptr<Statement> Parser::parse_while_statement() {
     return std::make_unique<WhileStatement>(std::move(condition), parse_block());
 }
 
-std::vector<std::string> Parser::parse_parameter_list() {
+std::vector<std::string> Parser::parse_parameter_list(bool& variadic) {
     expect_op("(");
+    variadic = false;
     std::vector<std::string> parameters;
+    if (take_op("...")) {
+        variadic = true;
+        expect_op(")");
+        return parameters;
+    }
     if (!take_op(")")) {
         while (true) {
             parameters.push_back(expect_type(TokenType::Id, "parameter name").text);
@@ -273,14 +283,18 @@ std::vector<std::string> Parser::parse_parameter_list() {
 
 std::unique_ptr<Statement> Parser::parse_function_definition() {
     tokens.next(); // fun
-    std::string name = expect_type(TokenType::Id, "function name").text;
-    return std::make_unique<VarDeclStatement>(std::move(name), parse_function_after_keyword());
+    std::vector<std::string> names;
+    names.push_back(expect_type(TokenType::Id, "function name").text);
+    std::vector<std::unique_ptr<Expr>> values;
+    values.push_back(parse_function_after_keyword());
+    return std::make_unique<VarDeclStatement>(std::move(names), std::move(values));
 }
 
 std::unique_ptr<Expr> Parser::parse_function_after_keyword() {
-    std::vector<std::string> parameters = parse_parameter_list();
+    bool variadic = false;
+    std::vector<std::string> parameters = parse_parameter_list(variadic);
     consume_newlines();
-    return std::make_unique<FunctionExpr>(std::move(parameters), parse_block());
+    return std::make_unique<FunctionExpr>(std::move(parameters), variadic, parse_block());
 }
 
 std::unique_ptr<Expr> Parser::parse_function_expression() {
@@ -291,9 +305,10 @@ std::unique_ptr<Expr> Parser::parse_function_expression() {
 ClassMethod Parser::parse_class_method() {
     tokens.next(); // fun
     std::string name = expect_type(TokenType::Id, "method name").text;
-    std::vector<std::string> parameters = parse_parameter_list();
+    bool variadic = false;
+    std::vector<std::string> parameters = parse_parameter_list(variadic);
     consume_newlines();
-    return ClassMethod(std::move(name), std::move(parameters), parse_block());
+    return ClassMethod(std::move(name), std::move(parameters), variadic, parse_block());
 }
 
 std::unique_ptr<Statement> Parser::parse_class_definition() {
@@ -414,6 +429,9 @@ std::unique_ptr<Expr> Parser::parse_primary_atom() {
     }
     if (is_key("fun")) {
         return parse_function_expression();
+    }
+    if (take_op("...")) {
+        return std::make_unique<VarargsExpr>();
     }
     if (is_type(TokenType::Id)) {
         return std::make_unique<IdentifierExpr>(tokens.consume().text);

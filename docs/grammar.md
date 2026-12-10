@@ -223,11 +223,13 @@ CallArguments  = "(", [ Exp, { ",", Exp } ], ")" ;
 CallExpression = Primary, { MemberAccess | CallArguments }, CallArguments ;
 Primary        = Literal
                | Identifier
+               | VarargsExpression
                | NewExpression
                | FunctionExpression
                | "(", Exp, ")" ;
 NewExpression  = "new", Identifier ;
-FunctionExpression = "fun", "(", [ ParameterList ], ")", Block ;
+FunctionExpression = "fun", "(", [ ParameterList | "..." ], ")", Block ;
+VarargsExpression = "..." ;
 Literal        = Number | String | "null" | "true" | "false" ;
 ```
 
@@ -319,7 +321,7 @@ Statement      = VarDecl | Assign | MemberAssign | IfStatement
                | WhileStatement | BreakStatement | ContinueStatement
                | FunctionDefinition | ClassDefinition | ReturnStatement
                | ExpressionStatement ;
-VarDecl        = "var", Identifier, "=", Exp ;
+VarDecl        = "var", IdentifierList, "=", ExpressionList ;
 Assign         = IdentifierList, "=", ExpressionList ;
 IdentifierList = Identifier, { ",", Identifier } ;
 ExpressionList = Exp, { ",", Exp } ;
@@ -331,12 +333,12 @@ IfStatement    = "if", "(", Exp, ")", Block,
 WhileStatement = "while", "(", Exp, ")", Block ;
 BreakStatement = "break" ;
 ContinueStatement = "continue" ;
-FunctionDefinition = "fun", Identifier, "(", [ ParameterList ], ")", Block ;
+FunctionDefinition = "fun", Identifier, "(", [ ParameterList | "..." ], ")", Block ;
 ClassDefinition = "class", Identifier, "{", { Separator },
                   [ ClassMember, { Separators, ClassMember } ],
                   { Separator }, "}" ;
 ClassMember    = ClassMethod ;
-ClassMethod    = "fun", Identifier, "(", [ ParameterList ], ")", Block ;
+ClassMethod    = "fun", Identifier, "(", [ ParameterList | "..." ], ")", Block ;
 ParameterList  = Identifier, { ",", Identifier } ;
 ReturnStatement = "return", [ ExpressionList ] ;
 ExpressionStatement = CallExpression ;
@@ -426,11 +428,13 @@ StatementList program = Parser(source).parse_program();
 
 `while` 的条件必须使用小括号，循环体必须使用大括号，两者都不能省略。条件在每轮开始前求值；结果为假时结束循环。`continue` 跳过本轮剩余语句并重新求值条件，`break` 直接跳到循环之后。二者可以出现在嵌套的 `if` 中，并始终作用于最近一层 `while`；在循环外使用会产生编译错误。
 
-普通变量赋值支持逗号分隔的目标和值，例如 `a, b = b, a`。右侧表达式严格从左到右完整求值并保存，然后才从左到右写入目标，因此目标和右值变量重合不会提前覆盖。非最后一个右侧表达式各提供一个值；最后一个表达式若是函数或方法调用，则展开以填充尚未赋值的目标。左侧较少时仍会执行所有右侧表达式及其副作用，只丢弃多余结果；左侧较多时用 `null` 补齐。当前多重赋值目标只支持普通变量，成员赋值仍是单独的 `object.name = Exp`。
+变量声明和普通变量赋值都支持逗号分隔的名字和值，例如 `var a, b = 1, 2` 和 `a, b = b, a`。右侧表达式严格从左到右完整求值并保存，然后才从左到右写入目标，因此目标和右值变量重合不会提前覆盖。非最后一个右侧表达式各提供一个值；最后一个表达式若是函数或方法调用，则展开以填充尚未赋值的目标。左侧较少时仍会执行所有右侧表达式及其副作用，只丢弃多余结果；左侧较多时用 `null` 补齐。多变量声明在编译时等价于先把所有名字声明并初始化为 `null`，再执行一次多重赋值，因此同一条声明的名字在右侧均已可见。当前多重赋值目标只支持普通变量，成员赋值仍是单独的 `object.name = Exp`。
 
-匿名函数表达式使用 `fun(parameters) { statements }`，求值时创建普通 `Function` Value，可以作为变量初始值、赋值右侧、参数、返回值或调用目标，例如 `var add = fun(a, b) { return a + b }`。`fun name(parameters) { statements }` 只是 `var name = fun(parameters) { statements }` 的语法糖；解析器对两者都生成 `VarDeclStatement(name, FunctionExpr)`，不存在单独的命名函数 AST 节点。函数变量会在函数体编译前进入当前作用域，因此两种写法都支持通过变量名自递归。
+匿名函数表达式使用 `fun(parameters) { statements }`，求值时创建普通 `Function` Value，可以作为变量初始值、赋值右侧、参数、返回值或调用目标，例如 `var add = fun(a, b) { return a + b }`。`fun name(parameters) { statements }` 只是 `var name = fun(parameters) { statements }` 的语法糖；解析器对两者都生成只含一个名字和一个值的 `VarDeclStatement`，不存在单独的命名函数 AST 节点。声明名字会在初始值编译前进入当前作用域，因此两种写法都支持通过变量名自递归。
 
-函数参数按位置传递且数量必须完全一致；函数体可使用 `return Exp, ...` 返回零个、一个或多个值。裸 `return` 和执行到函数体末尾产生零个返回值，在要求单值或多个值的调用位置会按上述规则补成 `null`。函数调用本身是表达式，也允许单独作为语句使用，此时返回值被忽略。普通单值表达式上下文只取函数的第一个返回值。每段顶层代码也会被编译成 chunk closure，因此顶层 `return` 合法，可把零个、一个或多个结果返回给宿主，后续可用作模块导出值。
+函数参数按位置宽松绑定。函数声明的 `arity` 只表示命名形参数量，不再限制调用时的实参数量：实参不足时，未绑定的形参为 `null`；实参过多时，普通函数只通过命名形参访问前面的值，多余实参被忽略。函数体可使用表达式列表返回零个、一个或多个值。裸 `return` 和执行到函数体末尾产生零个返回值，在要求单值或多个值的调用位置会按上述规则补成 `null`。函数调用本身是表达式，也允许单独作为语句使用，此时返回值被忽略。普通单值表达式上下文只取函数的第一个返回值。每段顶层代码也会被编译成 chunk closure，因此顶层 `return` 合法，可把零个、一个或多个结果返回给宿主，后续可用作模块导出值。
+
+Lua 风格变参函数把整个形参列表写成 `...`，例如 `fun collect(...) { return array.create(...) }`；当前不允许把命名形参与 `...` 混写。`...` 只允许出现在当前变参函数或变参方法的函数体内。它是多值表达式：位于实参列表末尾时展开给普通函数、变参函数、CFunction 或 member call；位于声明/赋值右侧末尾时按左侧目标数量提取，不足补 `null`、多余丢弃；位于 `return` 列表末尾时返回全部剩余值。非末尾或普通单值上下文只取第一个值。调用 `fun empty(...) { return ... }` 时若没有实参，`...` 表示零个值，而不是一个 `null`。
 
 函数定义执行后，函数名对应一个普通 `Function` Value，因此可以赋给其他变量再间接调用。当前支持自递归、嵌套函数以及闭包；嵌套函数可以读取和修改任意层祖先函数中的局部变量。名称仍按定义顺序解析，因此尚不支持引用后面才声明的函数或变量。
 
@@ -438,7 +442,7 @@ StatementList program = Parser(source).parse_program();
 
 `new` 得到的 Object 起初没有任何字段。执行 `object.name = value` 时，字段不存在就动态添加，已经存在就覆盖；不同 Object 的字段表彼此独立。运行时不限制字段集合，类似 Python `__slots__` 的固定布局约束以后交给 lint 或静态分析实现，不进入当前运行时语义。字段可以与 Class method 同名，并优先于 method，因此赋值后会遮蔽该对象上的同名 method。
 
-Object 保存自己的 fields，并保留其 Class；fields 和 methods 都使用按名称索引的 `std::unordered_map`，methods 只保存在 Class 上，由该类的所有 Object 共享。语言方法会隐式获得局部变量 `this`，显式形参从它之后开始。`object.method(arguments)` 调用 method 时会把 Object 作为 `this` 注入。
+Object 保存自己的 fields，并保留其 Class；fields 和 methods 都使用按名称索引的 `std::unordered_map`，methods 只保存在 Class 上，由该类的所有 Object 共享。语言方法会隐式获得局部变量 `this`，显式形参从它之后开始。`object.method(arguments)` 调用 method 时会把 Object 作为 `this` 注入。`fun method(...)` 中的 `...` 只包含源码中显式传入的实参，不包含隐藏的 `this`。
 
 调用函数字段时由 Class method 槽决定调用约定：若该字段与 Class method 同名，它就是对象级 method override，调用时仍注入 Object；否则它是普通 callback，只接收括号内的显式参数。这使 `object.method = replacement` 可以只覆盖一个 Object 的方法，同时保留 `object.callback = callback` 的普通函数语义。覆盖方法的闭包需要把 receiver 声明为自己的第一个形参，例如 `fun replacement(self, value) { ... }`。
 
@@ -454,16 +458,17 @@ Object 保存自己的 fields，并保留其 Class；fields 和 methods 都使�
 Expr
 ├── LiteralExpr  原始常量对应的 C++ 值
 ├── IdentifierExpr 变量名
+├── VarargsExpr   当前变参函数的 `...`
 ├── NewExpr      保存 Class Value 的变量名
-├── FunctionExpr 形参数组 + 函数体
+├── FunctionExpr 形参数组 + 变参标记 + 函数体
 ├── UnaryExpr    运算符 + 一个操作数
 ├── BinaryExpr   运算符 + 左右操作数
 ├── MemberExpr   接收表达式 + 成员名
 └── CallExpr     被调用表达式 + 实参数组
 
 Statement
-├── VarDeclStatement    变量名 + 初始值表达式
-├── AssignStatement     变量名 + 右值表达式
+├── VarDeclStatement    变量名数组 + 初始值表达式数组
+├── AssignStatement     变量名数组 + 右值表达式数组
 ├── MemberAssignStatement 接收表达式 + 字段名 + 右值表达式
 ├── IfStatement         一个或多个条件分支 + 可选 else 分支
 ├── WhileStatement      条件表达式 + 循环体语句列表
@@ -478,7 +483,7 @@ Statement
 
 `WhileStatement` 保存条件表达式和一个 `StatementList`。`BreakStatement` 与 `ContinueStatement` 不保存额外数据；它们所属的循环由编译器遍历 AST 时维护的循环上下文栈决定。
 
-`MemberExpr` 保存任意接收表达式和成员名；`CallExpr` 的被调用者本身也是 `Expr`，因此普通调用和成员方法调用共用同一种后缀语法。`NewExpr` 只保存一个类值变量名。`FunctionExpr` 保存形参名称和函数体，命名函数语法糖使用普通 `VarDeclStatement` 保存名称；`ClassDefinitionStatement` 保存 `ClassMethod` 数组。重复参数、重复方法等语义错误由编译器检查。
+`MemberExpr` 保存任意接收表达式和成员名；`CallExpr` 的被调用者本身也是 `Expr`，因此普通调用和成员方法调用共用同一种后缀语法。`NewExpr` 只保存一个类值变量名。`VarargsExpr` 不保存名称，其可用性由编译器按当前函数上下文检查。`FunctionExpr` 保存形参名称、变参标记和函数体，命名函数语法糖使用普通 `VarDeclStatement` 保存名称；`ClassDefinitionStatement` 保存 `ClassMethod` 数组，每个 method 也有独立的变参标记。重复参数、重复方法等语义错误由编译器检查。
 
 解析器只建立 AST，不执行类型检查或算术计算。因此类似 `'a' * false` 当前可以形成 AST，是否合法应由后续语义分析阶段判断。
 
@@ -499,7 +504,7 @@ vm.call(chunk);                              // 需要执行时再调用
 
 VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任意 `Value`。标识符由编译器按 `local -> upvalue -> global` 的顺序解析；解析器只负责生成标识符 AST。读取 global 生成 `GetGlobal`，因此运行时读取的是 VM 表中的当前值，而不是编译时复制的常量。显式 `var name = value` 总是在当前词法作用域声明并遮蔽同名 global；普通赋值若解析到 global 则产生编译错误，语言目前不提供隐式或显式的 global 写入语法。找不到这三类名字也会产生编译错误。
 
-`array.h` 提供可选的原生 Class `array`。裸 `VM` 不认识数组；宿主应在编译使用数组的脚本前显式执行 `register_array(vm)`，由扩展自行向 globals 注册类型，不修改 VM 实现。数组由 `array.create()` 创建，实例提供 `push(value)`、`set(index, value)`、`get(index)`、`size()`、`resize(size)` 和 `clear()`；下标从 `0` 开始，`get`/`set` 要求下标是范围内的非负 `Int`。`set` 只替换已有元素，追加使用 `push`。`resize` 缩小时释放被移除的值，扩大时用 `null` 填充新位置。数组可保存任意 `Value`，变量复制数组时共享同一实例。`array.create` 是 Class 静态函数字段，不接收隐式参数；其余操作是实例 method，会隐式接收 `this`。原生实例沿用普通 Object 的成员分派，但由宿主派生的 `ArrayObject` 保存实际数据；`new array` 会在运行时报错，避免生成不带原生存储的普通 `ObjectInstance`。
+`array.h` 提供可选的原生 Class `array`。裸 `VM` 不认识数组；宿主应在编译使用数组的脚本前显式执行 `register_array(vm)`，由扩展自行向 globals 注册类型，不修改 VM 实现。数组由 `array.create(values...)` 创建，初始元素按实参顺序保存，零参数时仍创建空数组；实例提供 `push(value)`、`set(index, value)`、`get(index)`、`size()`、`resize(size)` 和 `clear()`。下标从 `0` 开始，`get`/`set` 要求下标是范围内的非负 `Int`。`set` 只替换已有元素，追加使用 `push`。`resize` 缩小时释放被移除的值，扩大时用 `null` 填充新位置。数组可保存任意 `Value`，变量复制数组时共享同一实例。`array.create` 是 Class 静态 CFunction 字段，不接收隐式参数；其余操作是实例 method，会隐式接收 `this`。原生实例沿用普通 Object 的成员分派，但由宿主派生的 `ArrayObject` 保存实际数据；`new array` 会在运行时报错，避免生成不带原生存储的普通 `ObjectInstance`。
 
 每个 VM 默认注册字符串 global `__version__`，内容采用 `alang 0.1.0 (build date, build time) [compiler architecture] on platform` 格式；例如在 VS 2022 的 64 位 Windows 构建中，`print(__version__)` 会输出类似 `alang 0.1.0 (Dec  9 2026, 18:00:00) [MSC v.1944 64 bit (AMD64)] on win32`。完整启动展示文本可以称为 interpreter banner，这个可查询的值本身称为 version string。VM 还注册单参数 `print` CFunction；string 直接输出内容，其他 Value 输出其普通文本表示，例如 `null`、`true`、`42`、`1.5`、`function@12`、`cfunction@0x7ff...`、`class Counter` 或 `object of Counter`，最后写入换行。CFunction 后的十六进制数是实际宿主函数入口地址；`object of Counter` 明确表示该值是 `Counter` Class 的 Object 实例。`print` 返回零个值，因而在单值上下文中，`var result = print('text')` 经 `AdjustResults` 补齐后得到 `null`。globals 可保存字符串、基本值、字节码 closure、CFunction、Class 或 Object，后续内置函数和加载入口沿用同一张表。
 
@@ -509,19 +514,21 @@ VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任�
 
 `while` 在条件代码之前记录循环起点，条件同样先生成 `ToBool`，再以 `JumpIfFalse` 跳到循环末尾。循环体正常执行完成或遇到 `continue` 时，以 `Jump` 回到条件起点；`break` 生成待回填的 `Jump`，循环体编译完成后统一回填到循环末尾。编译器使用循环上下文栈保存这些目标，因此嵌套循环中的 `break` 和 `continue` 只影响最内层循环。
 
-函数表达式的函数体字节码放在创建闭包的代码之前，并由一条跳转在正常求值路径中跳过；随后 `MakeClosure` 根据函数原型创建闭包并写入表达式结果 local。命名语法糖和显式匿名函数变量初始化共用这条编译路径。调用表达式把实参复制到连续 local 槽，并使用 `CallValue` 创建新调用帧；参数成为新帧的 `local[0..n)`。编译器生成的 `ReturnValue` 会先保存一段连续结果并关闭当前帧的 open upvalue，再把结果写回调用者的调用基址。调用后的 `AdjustResults` 按当前上下文所需数量截断多余结果或用 `null` 补齐不足结果。
+函数表达式的函数体字节码放在创建闭包的代码之前，并由一条跳转在正常求值路径中跳过；随后 `MakeClosure` 根据函数原型创建闭包并写入表达式结果 local。命名语法糖和显式匿名函数变量初始化共用这条编译路径。调用表达式把实参复制到连续 local 槽，并使用 `CallValue` 创建新调用帧；实际参数成为新帧的 `local[0..argument_count)`。VM 根据 closure 的 `arity` 把缺少的命名参数槽显式填成 `null`，但不截断多余实参。编译器生成的 `ReturnValue` 会先保存一段连续结果并关闭当前帧的 open upvalue，再把结果写回调用者的调用基址。调用后的 `AdjustResults` 按当前上下文所需数量截断多余结果或用 `null` 补齐不足结果。
 
-多重赋值编译时先解析全部目标，再把每个保留的右值复制到新的临时 local，最后统一写入目标 local 或 upvalue。这保证 `a, b = b, a` 以及闭包变量之间的交换都不会受到写入顺序影响。右侧最后一次调用会按剩余目标数预留连续返回槽；非最后一次调用处于单值上下文，只保留第一个结果。
+变参字节码 closure 在进入函数时把变参部分复制到 VM 的独立 `varargs` 数组，不与 local 槽重叠。这一点很重要：变参函数没有命名形参，第一个普通 local 很快就可能覆盖原始 `local[0]`。`GetVararg` 按下标取单个值，越界得到 `null`；`CallValueVararg` 和 `CallMemberVararg` 把当前 `varargs` 追加到固定实参之后；`ReturnVararg` 在固定返回值之后追加全部变参。每个 `FrameInfo` 保存调用者的 `varargs` 和 `argument_count`，因此嵌套普通调用、CFunction 调用或 method 调用都不会丢失外层 `...`。
 
-`ClassPrototype` 记录类名以及每个方法对应的函数原型；`MakeClass` 根据函数原型创建 `ClosureObject` 并存入 Class 的方法哈希表。Class method 与普通函数复用相同的入口、arity、upvalue 和 GC 对象实现。`NewObject` 检查操作数确实是 Class，再创建空字段哈希表并让 Object 引用该 Class。成员读取、赋值和调用分别使用 `GetMember`、`SetMember` 和 `CallMember`。
+多重赋值编译时先解析全部目标，再把每个保留的右值复制到新的临时 local，最后统一写入目标 local 或 upvalue。这保证 `a, b = b, a` 以及闭包变量之间的交换都不会受到写入顺序影响。右侧最后一次调用会按剩余目标数预留连续返回槽；非最后一次调用处于单值上下文，只保留第一个结果。多变量声明复用同一个多值求值过程：编译器先检查全部名字并为其分配已初始化为 `null` 的 local，再求值右侧并写回，因此不需要新增 VM 指令。
 
-编译成员调用时会直接生成固定布局：调用基址 `base` 保存 receiver，并同时作为返回值槽；显式实参依次放在 `base+1` 开始的位置。命中 Object method 后，`CallMember` 直接以 `base` 建立 VM 帧，因此方法看到的 `local[0]` 是 `this`，源码第一个显式形参是 `local[1]`，不需要在运行时移动参数。方法的运行时 arity 等于“显式形参数量 + 1”，隐藏参数仍由调用 ABI 提供，不需要用户显式填写。
+`ClassPrototype` 记录类名以及每个方法对应的函数原型；`MakeClass` 根据函数原型创建 `ClosureObject` 并存入 Class 的方法哈希表。Class method 与普通函数复用相同的入口、arity、变参标记、upvalue 和 GC 对象实现。`NewObject` 检查操作数确实是 Class，再创建空字段哈希表并让 Object 引用该 Class。成员读取、赋值和调用分别使用 `GetMember`、`SetMember` 和 `CallMember`；末尾 `...` 的成员调用使用 `CallMemberVararg`。
 
-如果同名 Object field 是 Function，VM 会继续查询 Class 是否存在同名 method。存在时字段闭包作为 method override 从 `base` 建帧并接收 receiver；不存在时作为普通 callback 从 `base+1` 建帧，只接收源码中写出的显式参数。调用帧会单独记录返回槽，所以两者的返回值都写回 `base`，且都不需要搬移参数。
+编译成员调用时会直接生成固定布局：调用基址 `base` 保存 receiver，并同时作为返回值槽；显式实参依次放在 `base+1` 开始的位置。命中 Object method 后，`CallMember` 直接以 `base` 建立 VM 帧，因此方法看到的 `local[0]` 是 `this`，源码第一个显式形参是 `local[1]`，不需要在运行时移动参数。方法的运行时 arity 等于“显式形参数量 + 1”，实际参数数量也包含这个隐藏 receiver；显式实参不足时相应形参为 `null`，多出的显式实参普通方法体不可见。变参 Class method 的 arity 只保留这个隐藏 receiver，VM 从 `local[1]` 起收集 `...`，所以 receiver 不会混入变参。
 
-`Function` 与 `CFunction` 是不同的 `ValueType`，但都是可调用值，payload 开头都保存 `ClosureObject*`。`ClosureObject` 使用 `Kind` 标记实现类型，并以 union 互斥保存 64 位字节码入口或 `int (*)(VM&)` C/C++ 函数指针；参数数量、GC 追踪和可调用性检查由两类函数共享。字节码 closure 还使用 `UpvalueObject*` 数组，CFunction 当前不捕获 upvalue。函数复制和赋值共享同一个 closure，函数相等比较采用 closure 对象身份。
+如果同名 Object field 是 Function，VM 会继续查询 Class 是否存在同名 method。存在时字段闭包作为 method override 从 `base` 建帧并接收 receiver；不存在时作为普通 callback 从 `base+1` 建帧，只接收源码中写出的显式参数。调用帧会单独记录返回槽，所以两者的返回值都写回 `base`，且都不需要搬移参数。两条路径都采用相同的宽松实参绑定规则。
 
-CFunction 同步执行并遵守与字节码函数一致的帧布局：参数位于当前帧 `local[0..arity)`；宿主函数把结果写入 `local[0..result_count)`，其 C++ 返回值表示结果数量。VM 随后把结果写回调用基址，调用点之后仍统一使用 `AdjustResults` 处理结果数量不匹配。CFunction 因此可以返回零个、一个或多个值，且普通调用、成员字段 callback、method override 和 `VM::call` 都走同一套分派。
+`Function` 与 `CFunction` 是不同的 `ValueType`，但都是可调用值，payload 开头都保存 `ClosureObject*`。`ClosureObject` 使用 `Kind` 标记实现类型，并以 union 互斥保存 64 位字节码入口或 `int (*)(VM&)` C/C++ 函数指针；命名形参数量 `arity`、变参标记、GC 追踪和可调用性检查由两类函数共享。字节码 closure 还使用 `UpvalueObject*` 数组，CFunction 当前不捕获 upvalue。函数复制和赋值共享同一个 closure，函数相等比较采用 closure 对象身份。
+
+CFunction 同步执行并遵守与字节码函数一致的帧布局：命名参数位于当前帧 `local[0..arity)`，缺少的槽为 `null`；`vm.argument_count` 保存本次调用的实际参数数量，多出的实参继续位于后续 local，因此原生扩展可以读取全部实参，包括由 `...` 展开的参数。宿主函数把结果写入 `local[0..result_count)`，其 C++ 返回值表示结果数量。VM 随后把结果写回调用基址，调用点之后仍统一使用 `AdjustResults` 处理结果数量不匹配。CFunction 因此可以返回零个、一个或多个值，且普通调用、成员字段 callback、method override 和 `VM::call` 都走同一套分派。CFunction method 的 `argument_count` 包含隐藏 receiver，静态字段函数则不包含。嵌套调用返回时会恢复调用者的 `argument_count`。固定参数、变参、多返回值和 Class 注册的完整扩展示例见 [`cfunction-extension.md`](cfunction-extension.md)。
 
 ### 12.1 Lua 风格 open/closed upvalue
 
@@ -585,7 +592,7 @@ print(Counter.combine(20, 22))
 
 `ClassObject` 与 `ObjectInstance` 是并列的运行时对象，而不是继承关系。`ObjectInstance` 必须引用其 `class_value`，并具有隐式 `this` 的方法调用约定；Class 自身不满足这两项语义。二者只共享 `ValueFields` 容器及字段查找、赋值辅助函数。它们之间的引用由追踪式 GC 扫描，不再要求析构函数逐项释放。
 
-字段读取函数只接收对象并返回字段 `Value`，字段值可以是任意类型。字段与方法同名时字段优先；若这个字段是 `Function`，它会作为 method override 调用并隐式传入 `obj`。不与 method 同名的函数字段是普通 callback，不隐式传入 `obj`。两种路径都检查各自包含或不包含隐藏 receiver 后的参数数量。
+字段读取函数只接收对象并返回字段 `Value`，字段值可以是任意类型。字段与方法同名时字段优先；若这个字段是 `Function`，它会作为 method override 调用并隐式传入 `obj`。不与 method 同名的函数字段是普通 callback，不隐式传入 `obj`。两种路径都按各自包含或不包含隐藏 receiver 的帧布局宽松绑定参数。
 
 字符串当前提供：
 
@@ -621,7 +628,7 @@ print(Counter.combine(20, 22))
 - `..` 当前要求两侧都是 `String`；
 - 顺序比较接受两个数值或两个字符串；
 - `==` 和 `!=` 支持全部当前 Value 类型；
-- 函数、Class 和 Object 相等比较使用各自的堆对象身份；调用非函数值或参数数量不匹配会产生运行时错误；
+- 函数、Class 和 Object 相等比较使用各自的堆对象身份；调用非函数值会产生运行时错误；ClosureObject 调用不因实参与形参数量不同而报错，具体内置成员仍可自行检查参数数量和类型；
 - 编译器报告变量重复声明和未声明变量；
 - VM 运行错误写入 `vm.error`；内置 `print` 通过标准 C++ `std::cout` 将值的普通文本写入标准输出，不附加类型前缀。VM 不保存输出副本；测试在 VM 外部临时替换 `std::cout` 的 `streambuf`，直接检查 `print` 实际产生的输出。该捕获方式仅使用标准 C++ I/O API，不依赖平台文件描述符。
 
@@ -631,19 +638,19 @@ print(Counter.combine(20, 22))
 
 `allocate<T>` 在申请对象内存之前检查阈值并按需执行 mark-sweep，然后构造对象并将完整对象指针加入 GC 的 `vector`。对象地址不随 `vector` 扩容而改变；若登记指针时分配失败，刚构造的对象会立即释放。GC 对象的构造函数不得再分配其他 GC 对象，从而避免扫描半构造对象。`from_instance`、`from_class`、`from_function` 等函数只把已经分配完成的指针包装成 `Value`，不会分配或触发 GC。sweep 使用 `remove_if` 删除未标记对象并压紧指针表，存活对象的标记同时清零以供下一轮收集。
 
-GC 根包括 VM 值栈、常量表、全局表、当前 closure、调用帧保存的 closure、open upvalue，以及显式 `RootGuard`。Class 追踪静态字段和方法 closure，Object 追踪 Class 与实例字段，closure 追踪 upvalue，closed upvalue 追踪保存的值，原生 Array 还追踪全部元素。因此 Class/Object、对象字段、数组和 closure 形成的循环引用都可以回收。
+GC 根包括 VM 值栈、常量表、全局表、当前 closure、当前变参数组、调用帧保存的 closure 与外层变参数组、open upvalue，以及显式 `RootGuard`。Class 追踪静态字段和方法 closure，Object 追踪 Class 与实例字段，closure 追踪 upvalue，closed upvalue 追踪保存的值，原生 Array 还追踪全部元素。因此 Class/Object、对象字段、数组和 closure 形成的循环引用都可以回收，变参中暂存的对象也不会被提前回收。
 
 单对象分配返回后若立即写入栈或全局表，不需要临时根。一个尚未进入 VM 根的对象创建完成后，如果还要继续分配其他 GC 对象，则必须在整个构建事务中使用 `auto root = vm.gc.root(object)`。closure 捕获多个 upvalue、Class 创建多个 method closure，以及原生 Class 注册都遵循这个规则。宿主持有跨分配存活的裸 `Object*` 或 `Value` 时也应使用同一 guard。
 
 ## 13. 后续实现路线
 
-当前执行核心已经具有表达式、控制流、闭包、多返回值、Class/Object、CFunction、原生 Array 和追踪式 GC。后续工作优先补齐词法作用域和对象协议，再完成模块与诊断能力。以下顺序表示当前开发优先级，不要求被词法层预留 Token 的先后顺序约束。
+当前执行核心已经具有表达式、控制流、闭包、多返回值、Lua 式变参、Class/Object、CFunction、原生 Array 和追踪式 GC。后续工作优先补齐词法作用域和对象协议，再完成模块与诊断能力。以下顺序表示当前开发优先级，不要求被词法层预留 Token 的先后顺序约束。
 
 ### 13.1 已确定的取舍
 
 - 暂不处理整数溢出，也不把它设计成语言异常或运行时错误；算术错误中只保留除零错误。是否定义固定的回绕结果以后再决定，当前路线图不包含大整数或溢出异常。实现层仍应避免让宿主 C++ 的未定义行为破坏 VM，但这属于底层实现细节，不改变语言层“不报告溢出错误”的约定。当前 VM 对 `INT64_MIN / -1` 和 `-INT64_MIN` 仍有显式保护并报告 overflow，这是现有实现与目标约定的已知差异；以后整理算术实现时移除，不把它单列成新功能。
 - 词法表允许提前保留尚未实现的关键字、关键字运算符和符号运算符。当前语言远未定型，不安排专门工作把词法表收缩到解析器已经支持的子集。
-- 不计划增加数组字面量。数组采用 `array.create()` 创建；实现可变参数后，`array.create(1, 2, 3)` 直接创建并填充数组，作为 `[1, 2, 3]` 的替代形式。
+- 不计划增加数组字面量。`array.create(1, 2, 3)` 直接创建并填充数组，作为 `[1, 2, 3]` 的替代形式；`array.create()` 创建空数组。
 - 不计划增加独立构造函数语法。当前使用显式 `object.init(...)`；若以后需要自动构造行为，优先通过元方法接入 `new`。
 - 函数和变量仍可以按定义顺序绑定，前向引用不是当前必须支持的能力。静态类型与赋值类型检查也不是动态运行时的前置条件，可以以后作为独立 lint 或可选分析层实现。
 
@@ -653,25 +660,21 @@ GC 根包括 VM 值栈、常量表、全局表、当前 closure、调用帧保�
 
    `if`、`elseif`、`else`、`while` 和普通 Block 应建立嵌套作用域，允许内层变量遮蔽外层变量，并在离开块后恢复外层绑定。实现重点是 Compiler 的 local 作用域栈、局部槽生命周期，以及离开块时关闭仍被闭包捕获的 open upvalue。若同时进行临时寄存器复用，还必须保证已逃逸 local 不会被过早覆盖。预计需要修改编译器作用域模型和闭包测试，约 3–6 天。
 
-2. **函数可变参数**（中等难度）
-
-   字节码函数和 CFunction 都需要从“固定 arity”扩展为“固定前缀参数 + 可变尾部参数”。调用帧必须保存实际参数数量，原生函数也要能读取全部实参。脚本函数的声明语法及函数体内取得剩余参数的形式在实现时再最终确定，词法层已经保留 `...`。首个使用场景是让 `array.create()` 接受任意数量参数，例如 `array.create(1, 2, 3)`；零参数仍创建空数组。预计约 2–5 天，取决于脚本侧是否立即把剩余参数收集成 Array。
-
-3. **魔术方法／元方法协议**（较大难度）
+2. **魔术方法／元方法协议**（较大难度）
 
    为 Class 建立统一的运行时协议，使运算、下标、成员缺失、调用、布尔转换、打印以及可选的 `new` 初始化行为能够委托给 Class 定义的方法。重点不是逐个添加特殊名字，而是集中分派入口、规定查找顺序、防止元方法递归、统一普通 Function/CFunction 的 `this` 调用约定，并明确错误回退规则。通用下标访问应建立在这套协议上，使 Array、String 和未来用户类型共用一种机制。预计约 1–2 周。
 
-4. **Class 继承**（高优先级、较大难度）
+3. **Class 继承**（高优先级、较大难度）
 
    继承不是简单地给语法增加父类名称。当前 Object 只保存一个 Class，字段遮蔽、method override、`CallMember` 和 Class 静态字段查找都直接面向单个 Class；要支持继承，需要给 Class 增加父类关系、让 GC 追踪父类、统一整条继承链的成员与元方法查找，并检测循环继承。还需要决定 `super` 或等价的显式父类调用方式，以及对象级函数字段覆盖继承 method 时的调用约定。该能力应在元方法查找规则稳定后尽早实现，否则后续成员协议会再次重构。预计约 1–2 周。
 
 ### 13.3 随后的主线
 
-5. **模块与加载**（中等到较大难度）
+4. **模块与加载**（中等到较大难度）
 
    模块基础已经存在：Compiler 可多次编译独立 chunk，chunk 本身是 ClosureObject；VM 具有 globals、共享代码和常量/原型区，宿主也能注入 CFunction 与 Class。剩余工作主要是 ModuleObject、模块自己的名称环境、文件查找与加载入口、模块缓存、循环导入状态，以及导出规则。它不是从零重做前后端，但仍需确定模块字段读写如何映射到字节码。预计约 4–8 天。
 
-6. **源码位置与调用栈**（中等难度）
+5. **源码位置与调用栈**（中等难度）
 
    在模块边界确定后，为每段代码保存文件/模块身份，为字节码建立紧凑的行号映射，并给函数原型保存可读名称。运行时错误由当前 `ip=...` 提升为文件、行列和调用链；编译错误也应关联源码位置。把它放在模块之后可以避免先做一次仅支持匿名 chunk 的位置模型，再因多文件加载重构。预计约 3–6 天。
 
@@ -679,7 +682,7 @@ GC 根包括 VM 值栈、常量表、全局表、当前 closure、调用帧保�
 
 - 临时寄存器复用，避免较长函数持续占用新的 8 位 local 槽；它可与块级作用域一起设计，也可在其后单独完成。
 - Map/字典及其原生扩展；下标行为复用元方法协议。
-- `for` 和迭代协议；应建立在可变参数、元方法和通用容器协议稳定之后。
+- `for` 和迭代协议；应建立在元方法和通用容器协议稳定之后。
 - CLI、REPL 和逐步扩充的标准库。
 - 异常处理、生成器／`yield` 等会改变调用帧生命周期的功能，放在调用约定稳定之后。
 - AST 静态类型检查、固定字段布局等能力优先作为 lint/分析工具，不要求进入动态运行时。

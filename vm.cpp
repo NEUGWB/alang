@@ -1,5 +1,6 @@
 #include "vm.h"
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -399,6 +400,8 @@ const char* op_name(Op op) {
             return "SetMember";
         case Op::CallMember:
             return "CallMember";
+        case Op::CallMemberVararg:
+            return "CallMemberVararg";
         case Op::Eq:
             return "Eq";
         case Op::Ne:
@@ -429,16 +432,22 @@ const char* op_name(Op op) {
             return "SetUpvalue";
         case Op::GetGlobal:
             return "GetGlobal";
+        case Op::GetVararg:
+            return "GetVararg";
         case Op::Call:
             return "Call";
         case Op::CallValue:
             return "CallValue";
+        case Op::CallValueVararg:
+            return "CallValueVararg";
         case Op::AdjustResults:
             return "AdjustResults";
         case Op::Ret:
             return "Ret";
         case Op::ReturnValue:
             return "ReturnValue";
+        case Op::ReturnVararg:
+            return "ReturnVararg";
         case Op::Halt:
             return "Halt";
     }
@@ -461,8 +470,9 @@ void dump_bytecode(const VM& vm, std::FILE* output) {
     std::fprintf(output, "\n=== function prototypes (%zu) ===\n", vm.function_prototypes.size());
     for (std::size_t i = 0; i < vm.function_prototypes.size(); ++i) {
         const FunctionPrototype& prototype = vm.function_prototypes[i];
-        std::fprintf(output, "P%-3zu entry=%llu arity=%zu upvalues=%zu", i,
-            static_cast<unsigned long long>(prototype.entry), prototype.arity, prototype.upvalues.size());
+        std::fprintf(output, "P%-3zu entry=%llu arity=%zu variadic=%s upvalues=%zu", i,
+            static_cast<unsigned long long>(prototype.entry), prototype.arity, prototype.variadic ? "true" : "false",
+            prototype.upvalues.size());
         for (const UpvalueDescriptor& upvalue : prototype.upvalues) {
             std::fprintf(output, " [%s:%u]", upvalue.from_local ? "local" : "upvalue",
                 static_cast<unsigned>(upvalue.index));
@@ -541,6 +551,7 @@ void dump_bytecode(const VM& vm, std::FILE* output) {
                 std::fprintf(output, "r%d, r%d, M%d", a, b, c);
                 break;
             case Op::CallMember:
+            case Op::CallMemberVararg:
                 std::fprintf(output, "base=r%d, receiver=r%d, M%d", a, b, c);
                 break;
             case Op::Jump:
@@ -568,10 +579,14 @@ void dump_bytecode(const VM& vm, std::FILE* output) {
             case Op::GetGlobal:
                 std::fprintf(output, "r%d, G%d", a, bx);
                 break;
+            case Op::GetVararg:
+                std::fprintf(output, "r%d, vararg[%d]", a, b);
+                break;
             case Op::Call:
                 std::fprintf(output, "nargs=%d, entry=%d", a, bx);
                 break;
             case Op::CallValue:
+            case Op::CallValueVararg:
                 std::fprintf(output, "base=r%d, function=r%d, nargs=%d", a, b, c);
                 break;
             case Op::AdjustResults:
@@ -581,6 +596,7 @@ void dump_bytecode(const VM& vm, std::FILE* output) {
                 std::fprintf(output, "nret=%d", a);
                 break;
             case Op::ReturnValue:
+            case Op::ReturnVararg:
                 std::fprintf(output, "base=r%d, count=%d", a, b);
                 break;
             case Op::Halt:
@@ -626,7 +642,7 @@ ClosureObject* VM::instantiate_closure(const FunctionPrototype& prototype, const
         return nullptr;
     }
 
-    ClosureObject* closure = allocate<ClosureObject>(prototype.entry, prototype.arity);
+    ClosureObject* closure = allocate<ClosureObject>(prototype.entry, prototype.arity, prototype.variadic);
     auto root = gc.root(closure);
     for (const UpvalueDescriptor& descriptor : prototype.upvalues) {
         UpvalueObject* upvalue = nullptr;
@@ -644,21 +660,10 @@ ClosureObject* VM::instantiate_closure(const FunctionPrototype& prototype, const
 }
 
 bool VM::begin_code_call(int base, int return_slot, std::uint64_t target, std::size_t arity, int nargs,
-    ClosureObject* closure, const char* kind, std::size_t hidden_arguments) {
+    ClosureObject* closure, const char* kind) {
     if (target >= code.size()) {
         char buf[128];
         std::snprintf(buf, sizeof(buf), "ip=%d: invalid %s entry", ip, kind);
-        error = buf;
-        return false;
-    }
-    if (arity != static_cast<std::size_t>(nargs)) {
-        char buf[160];
-        const std::size_t visible_arity = arity >= hidden_arguments ? arity - hidden_arguments : arity;
-        const std::size_t visible_arguments = static_cast<std::size_t>(nargs) >= hidden_arguments
-                                                  ? static_cast<std::size_t>(nargs) - hidden_arguments
-                                                  : static_cast<std::size_t>(nargs);
-        std::snprintf(buf, sizeof(buf), "ip=%d: %s expects %zu arguments, got %zu", ip, kind, visible_arity,
-            visible_arguments);
         error = buf;
         return false;
     }
@@ -666,35 +671,43 @@ bool VM::begin_code_call(int base, int return_slot, std::uint64_t target, std::s
     // current_closure 移入 FrameInfo；两者都会由 GC 作为根扫描。
     // 普通函数和 Class 方法共用 ClosureObject。
     const int caller_fp = stack.fp;
-    call_stack.push_back({ip + 1, caller_fp, caller_fp + return_slot, current_closure});
-    stack.fp = caller_fp + base;
+    const int frame_base = caller_fp + base;
+    std::vector<Value> next_varargs;
+    if (closure != nullptr && closure->variadic) {
+        const int first_vararg = std::min<int>(nargs, static_cast<int>(arity));
+        next_varargs.reserve(static_cast<std::size_t>(nargs - first_vararg));
+        for (int i = first_vararg; i < nargs; ++i) {
+            next_varargs.push_back(stack.at(frame_base + i));
+        }
+    }
+    for (std::size_t i = static_cast<std::size_t>(nargs); i < arity; ++i) {
+        stack.set_at(frame_base + static_cast<int>(i), Value::null());
+    }
+    call_stack.push_back({ip + 1, caller_fp, caller_fp + return_slot, current_closure, argument_count,
+        std::move(varargs)});
+    stack.fp = frame_base;
     current_closure = closure;
+    argument_count = static_cast<std::size_t>(nargs);
+    varargs = std::move(next_varargs);
     ip = static_cast<int>(target);
     return true;
 }
 
-bool VM::begin_c_function_call(int base, int return_slot, ClosureObject* closure, int nargs, const char* kind,
-    std::size_t hidden_arguments) {
+bool VM::begin_c_function_call(int base, int return_slot, ClosureObject* closure, int nargs) {
     assert(closure != nullptr && closure->is_c_function());
-    if (closure->arity != static_cast<std::size_t>(nargs)) {
-        char buf[160];
-        const std::size_t visible_arity =
-            closure->arity >= hidden_arguments ? closure->arity - hidden_arguments : closure->arity;
-        const std::size_t visible_arguments = static_cast<std::size_t>(nargs) >= hidden_arguments
-                                                  ? static_cast<std::size_t>(nargs) - hidden_arguments
-                                                  : static_cast<std::size_t>(nargs);
-        std::snprintf(buf, sizeof(buf), "ip=%d: %s expects %zu arguments, got %zu", ip, kind, visible_arity,
-            visible_arguments);
-        error = buf;
-        return false;
-    }
 
     const int caller_fp = stack.fp;
     const int caller_ip = ip;
     const int original_stack_size = stack.size();
     ClosureObject* caller_closure = current_closure;
-    stack.fp = caller_fp + base;
+    const std::size_t caller_argument_count = argument_count;
+    const int frame_base = caller_fp + base;
+    for (std::size_t i = static_cast<std::size_t>(nargs); i < closure->arity; ++i) {
+        stack.set_at(frame_base + static_cast<int>(i), Value::null());
+    }
+    stack.fp = frame_base;
     current_closure = closure;
+    argument_count = static_cast<std::size_t>(nargs);
 
     int result_count = 0;
     try {
@@ -703,6 +716,7 @@ bool VM::begin_c_function_call(int base, int return_slot, ClosureObject* closure
         stack.truncate(original_stack_size);
         stack.fp = caller_fp;
         current_closure = caller_closure;
+        argument_count = caller_argument_count;
         throw;
     }
 
@@ -710,6 +724,7 @@ bool VM::begin_c_function_call(int base, int return_slot, ClosureObject* closure
         stack.truncate(original_stack_size);
         stack.fp = caller_fp;
         current_closure = caller_closure;
+        argument_count = caller_argument_count;
         return false;
     }
     if (result_count < 0 || result_count > stack.size() - stack.fp) {
@@ -717,6 +732,7 @@ bool VM::begin_c_function_call(int base, int return_slot, ClosureObject* closure
         stack.truncate(original_stack_size);
         stack.fp = caller_fp;
         current_closure = caller_closure;
+        argument_count = caller_argument_count;
         return false;
     }
 
@@ -728,6 +744,7 @@ bool VM::begin_c_function_call(int base, int return_slot, ClosureObject* closure
 
     stack.fp = caller_fp;
     current_closure = caller_closure;
+    argument_count = caller_argument_count;
     const int absolute_return_slot = caller_fp + return_slot;
     for (int i = 0; i < result_count; ++i) {
         stack.set_at(absolute_return_slot + i, results[static_cast<std::size_t>(i)]);
@@ -737,17 +754,15 @@ bool VM::begin_c_function_call(int base, int return_slot, ClosureObject* closure
     return true;
 }
 
-bool VM::begin_closure_call(int base, int return_slot, ClosureObject* closure, int nargs, const char* kind,
-    std::size_t hidden_arguments) {
+bool VM::begin_closure_call(int base, int return_slot, ClosureObject* closure, int nargs, const char* kind) {
     assert(closure != nullptr);
     if (closure->is_c_function()) {
-        return begin_c_function_call(base, return_slot, closure, nargs, kind, hidden_arguments);
+        return begin_c_function_call(base, return_slot, closure, nargs);
     }
-    return begin_code_call(base, return_slot, closure->entry, closure->arity, nargs, closure, kind, hidden_arguments);
+    return begin_code_call(base, return_slot, closure->entry, closure->arity, nargs, closure, kind);
 }
 
-bool VM::begin_value_call(int base, int return_slot, const Value& callee, int nargs, const char* kind,
-    std::size_t hidden_arguments) {
+bool VM::begin_value_call(int base, int return_slot, const Value& callee, int nargs, const char* kind) {
     if (!callee.is_function()) {
         char buf[128];
         std::snprintf(buf, sizeof(buf), "ip=%d: call target must be function", ip);
@@ -756,28 +771,44 @@ bool VM::begin_value_call(int base, int return_slot, const Value& callee, int na
     }
 
     ClosureObject* closure = callee.as_closure();
-    return begin_closure_call(base, return_slot, closure, nargs, kind, hidden_arguments);
+    return begin_closure_call(base, return_slot, closure, nargs, kind);
 }
 
-int VM::push_closure(std::uint64_t entry, std::size_t arity) {
+void VM::finish_code_return(std::vector<Value> results) {
+    const int frame_base = stack.fp;
+    FrameInfo frame = std::move(call_stack.back());
+    close_upvalues(static_cast<std::size_t>(frame_base));
+    for (std::size_t i = 0; i < results.size(); ++i) {
+        stack.set_at(frame.return_slot + static_cast<int>(i), results[i]);
+    }
+    stack.truncate(frame.return_slot + static_cast<int>(results.size()));
+
+    call_stack.pop_back();
+    stack.fp = frame.old_fp;
+    current_closure = frame.old_closure;
+    argument_count = frame.old_argument_count;
+    varargs = std::move(frame.old_varargs);
+    ip = frame.ret_ip;
+}
+
+int VM::push_closure(std::uint64_t entry, std::size_t arity, bool variadic) {
     if (entry >= code.size()) {
         throw std::out_of_range("closure entry is outside VM code");
     }
-    Value closure = make_function(entry, arity);
+    Value closure = make_function(entry, arity, variadic);
     const int slot = stack.size();
     stack.push(closure);
     return slot;
 }
 
-bool VM::call(int function_slot, int argument_count) {
-    if (!call_stack.empty() || current_closure != nullptr || stack.fp != 0) {
+bool VM::call(int function_slot, int nargs) {
+    if (!call_stack.empty() || current_closure != nullptr || argument_count != 0 || !varargs.empty() || stack.fp != 0) {
         error = "VM is already executing a call";
         return false;
     }
     if (!error.empty())
         return false;
-    if (function_slot < 0 || function_slot >= stack.size() || argument_count < 0 ||
-        argument_count > stack.size() - function_slot - 1) {
+    if (function_slot < 0 || function_slot >= stack.size() || nargs < 0 || nargs > stack.size() - function_slot - 1) {
         error = "invalid host call stack range";
         return false;
     }
@@ -790,14 +821,14 @@ bool VM::call(int function_slot, int argument_count) {
         return false;
     }
 
-    const int consumed_end = function_slot + argument_count + 1;
+    const int consumed_end = function_slot + nargs + 1;
     const int call_base = stack.size();
 
     // 被调帧必须位于当前宿主值之后。先复制参数，既不要求调用区间在
     // 栈顶，也不会让被调函数的局部变量覆盖其后的其他 chunk/value。
     try {
         Stack arguments;
-        for (int i = 0; i < argument_count; ++i) {
+        for (int i = 0; i < nargs; ++i) {
             arguments.push(stack.at(function_slot + 1 + i));
         }
         for (const Value& argument : arguments.slots) {
@@ -812,12 +843,13 @@ bool VM::call(int function_slot, int argument_count) {
     // code 尾后，chunk 返回后 run 自然结束，而不会落入另一个 chunk。
     ip = static_cast<int>(code.size());
     const Value& callee = stack.at(function_slot);
-    if (!begin_value_call(call_base, call_base, callee, argument_count)) {
+    if (!begin_value_call(call_base, call_base, callee, nargs)) {
         stack.truncate(call_base);
         return false;
     }
     run();
-    if (error.empty() && (!call_stack.empty() || current_closure != nullptr || stack.fp != 0)) {
+    if (error.empty() && (!call_stack.empty() || current_closure != nullptr || argument_count != 0 ||
+                             !varargs.empty() || stack.fp != 0)) {
         error = "host-called function ended without returning";
     }
     if (!error.empty())
@@ -1047,7 +1079,8 @@ void VM::run() {
                 return;
             }
 
-            case Op::CallMember: {
+            case Op::CallMember:
+            case Op::CallMemberVararg: {
                 const int base = GET_A(ins);
                 const int receiver_index = GET_B(ins);
                 const int site_index = GET_C(ins);
@@ -1062,9 +1095,21 @@ void VM::run() {
                     return;
                 }
 
+                std::size_t explicit_count = site.argument_count;
+                if (GET_OP(ins) == Op::CallMemberVararg) {
+                    if (varargs.size() > MASK_C - explicit_count) {
+                        error = "ip=" + std::to_string(ip) + ": too many expanded member arguments";
+                        return;
+                    }
+                    for (std::size_t i = 0; i < varargs.size(); ++i) {
+                        stack.set_local(base + 1 + static_cast<int>(explicit_count + i), varargs[i]);
+                    }
+                    explicit_count += varargs.size();
+                }
+
                 // base 保存 receiver/返回值，显式参数位于 base+1 ... base+n。
                 // ensure 可能扩容，必须先于取 receiver 引用。
-                stack.local(base + static_cast<int>(site.argument_count));
+                stack.local(base + static_cast<int>(explicit_count));
                 const Value& receiver = stack.local(receiver_index);
                 if (receiver.is_instance()) {
                     ObjectInstance* instance = receiver.as_instance();
@@ -1082,10 +1127,10 @@ void VM::run() {
                             // 闭包覆盖方法后，仍以 local[0] = this 的方式调用。
                             ClosureObject* override_closure = callee.as_closure();
                             called = begin_closure_call(base, base, override_closure,
-                                static_cast<int>(site.argument_count + 1), "method", 1);
+                                static_cast<int>(explicit_count + 1), "method");
                         } else {
                             // 不对应方法槽的函数字段仍是普通 callback，不注入 this。
-                            called = begin_value_call(base + 1, base, callee, static_cast<int>(site.argument_count));
+                            called = begin_value_call(base + 1, base, callee, static_cast<int>(explicit_count));
                         }
                         if (!called)
                             return;
@@ -1098,7 +1143,7 @@ void VM::run() {
                         return;
                     }
                     const bool called =
-                        begin_closure_call(base, base, method, static_cast<int>(site.argument_count + 1), "method", 1);
+                        begin_closure_call(base, base, method, static_cast<int>(explicit_count + 1), "method");
                     if (!called)
                         return;
                     break;
@@ -1117,7 +1162,7 @@ void VM::run() {
                         error = "ip=" + std::to_string(ip) + ": member '" + site.name + "' is not callable";
                         return;
                     }
-                    const bool called = begin_value_call(base + 1, base, callee, static_cast<int>(site.argument_count));
+                    const bool called = begin_value_call(base + 1, base, callee, static_cast<int>(explicit_count));
                     if (!called)
                         return;
                     break;
@@ -1139,7 +1184,7 @@ void VM::run() {
                         return;
                     }
 
-                    const bool called = begin_value_call(base + 1, base, callee, static_cast<int>(site.argument_count));
+                    const bool called = begin_value_call(base + 1, base, callee, static_cast<int>(explicit_count));
                     if (!called) {
                         return;
                     }
@@ -1153,9 +1198,9 @@ void VM::run() {
                     return;
                 }
 
-                const Value* arguments = site.argument_count == 0 ? nullptr : &stack.local(base + 1);
+                const Value* arguments = explicit_count == 0 ? nullptr : &stack.local(base + 1);
                 const char* member_error = nullptr;
-                Value result = method->function(*this, receiver, arguments, site.argument_count, member_error);
+                Value result = method->function(*this, receiver, arguments, explicit_count, member_error);
                 if (member_error != nullptr) {
                     error = "ip=" + std::to_string(ip) + ": " + member_error;
                     return;
@@ -1327,15 +1372,29 @@ void VM::run() {
                 break;
             }
 
+            case Op::GetVararg: {
+                const int destination = GET_A(ins);
+                const int index = GET_B(ins);
+                const Value value = static_cast<std::size_t>(index) < varargs.size()
+                                        ? varargs[static_cast<std::size_t>(index)]
+                                        : Value::null();
+                stack.set_local(destination, value);
+                ++ip;
+                break;
+            }
+
             case Op::Call: {
                 int nargs = GET_A(ins);
                 int target = GET_Bx(ins);
                 // 参数已由调用者压在栈顶：stack[sp-nargs .. sp-1]
                 // 保存帧元信息到 call_stack，参数成为被调函数的 local[0..nargs-1]
                 const int frame_base = stack.size() - nargs;
-                call_stack.push_back({ip + 1, stack.fp, frame_base, current_closure});
+                call_stack.push_back({ip + 1, stack.fp, frame_base, current_closure, argument_count,
+                    std::move(varargs)});
                 stack.fp = frame_base;
                 current_closure = nullptr;
+                argument_count = static_cast<std::size_t>(nargs);
+                varargs.clear();
                 ip = target;
                 break;
             }
@@ -1345,6 +1404,24 @@ void VM::run() {
                 const int function = GET_B(ins);
                 const int nargs = GET_C(ins);
                 const Value& callee = stack.local(function);
+                if (!begin_value_call(base, base, callee, nargs))
+                    return;
+                break;
+            }
+
+            case Op::CallValueVararg: {
+                const int base = GET_A(ins);
+                const int function = GET_B(ins);
+                const int fixed_count = GET_C(ins);
+                if (varargs.size() > MASK_C - static_cast<std::size_t>(fixed_count)) {
+                    error = "ip=" + std::to_string(ip) + ": too many expanded function arguments";
+                    return;
+                }
+                const Value callee = stack.local(function);
+                for (std::size_t i = 0; i < varargs.size(); ++i) {
+                    stack.set_local(base + fixed_count + static_cast<int>(i), varargs[i]);
+                }
+                const int nargs = fixed_count + static_cast<int>(varargs.size());
                 if (!begin_value_call(base, base, callee, nargs))
                     return;
                 break;
@@ -1376,23 +1453,12 @@ void VM::run() {
                     error = buf;
                     return;
                 }
-                FrameInfo fi = call_stack.back();
                 std::vector<Value> results;
                 results.reserve(static_cast<std::size_t>(nret));
                 for (int i = 0; i < nret; ++i) {
                     results.push_back(stack.local(i));
                 }
-
-                // 必须在覆盖返回槽和截断栈之前关闭当前帧的 open upvalue。
-                close_upvalues(static_cast<std::size_t>(stack.fp));
-                for (int i = 0; i < nret; ++i) {
-                    stack.set_at(fi.return_slot + i, results[static_cast<std::size_t>(i)]);
-                }
-                stack.truncate(fi.return_slot + nret);
-                call_stack.pop_back();
-                stack.fp = fi.old_fp;
-                current_closure = fi.old_closure;
-                ip = fi.ret_ip;
+                finish_code_return(std::move(results));
                 break;
             }
 
@@ -1413,18 +1479,24 @@ void VM::run() {
                 for (int i = 0; i < count; ++i) {
                     results.push_back(stack.local(source + i));
                 }
-                const int frame_base = stack.fp;
-                FrameInfo fi = call_stack.back();
-                close_upvalues(static_cast<std::size_t>(frame_base));
-                for (int i = 0; i < count; ++i) {
-                    stack.set_at(fi.return_slot + i, results[static_cast<std::size_t>(i)]);
-                }
-                stack.truncate(fi.return_slot + count);
+                finish_code_return(std::move(results));
+                break;
+            }
 
-                call_stack.pop_back();
-                stack.fp = fi.old_fp;
-                current_closure = fi.old_closure;
-                ip = fi.ret_ip;
+            case Op::ReturnVararg: {
+                const int source = GET_A(ins);
+                const int fixed_count = GET_B(ins);
+                if (call_stack.empty()) {
+                    error = "ip=" + std::to_string(ip) + ": return outside function call";
+                    return;
+                }
+                std::vector<Value> results;
+                results.reserve(static_cast<std::size_t>(fixed_count) + varargs.size());
+                for (int i = 0; i < fixed_count; ++i) {
+                    results.push_back(stack.local(source + i));
+                }
+                results.insert(results.end(), varargs.begin(), varargs.end());
+                finish_code_return(std::move(results));
                 break;
             }
 

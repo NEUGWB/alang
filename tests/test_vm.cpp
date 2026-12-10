@@ -1,6 +1,9 @@
 #include "vm.h"
+
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
+#include <vector>
 
 using namespace alang;
 
@@ -9,6 +12,21 @@ static int c_increment_pair(VM& vm) {
     const Value incremented(vm.stack.local(0).as_int() + 1);
     vm.stack.set_local(1, incremented);
     return 2;
+}
+
+static int c_echo_actual_arguments(VM& vm) {
+    std::vector<Value> arguments;
+    const std::size_t result_arguments = std::max<std::size_t>(vm.argument_count, 3);
+    arguments.reserve(result_arguments);
+    for (std::size_t i = 0; i < result_arguments; ++i) {
+        arguments.push_back(vm.stack.local(static_cast<int>(i)));
+    }
+
+    vm.stack.set_local(0, Value(static_cast<std::int64_t>(vm.argument_count)));
+    for (std::size_t i = 0; i < arguments.size(); ++i) {
+        vm.stack.set_local(static_cast<int>(i + 1), arguments[i]);
+    }
+    return static_cast<int>(arguments.size() + 1);
 }
 
 // 场景 1：add(a, b) -> a+b，2 个参数，1 个返回值
@@ -172,6 +190,36 @@ static void test_host_call_api() {
     assert(vm.stack.at(function_slot + 1).as_int() == 99);
 }
 
+static void test_host_call_flexible_arity() {
+    VM missing_vm;
+    missing_vm.code = {iReturnValues(0, 3)};
+    const int missing_function = missing_vm.push_closure(0, 3);
+    missing_vm.stack.push(Value((int64_t)10));
+    missing_vm.stack.push(Value((int64_t)20));
+    assert(missing_vm.call(missing_function, 2));
+    assert(missing_vm.error.empty());
+    assert(missing_vm.argument_count == 0);
+    assert(missing_vm.stack.size() == 3);
+    assert(missing_vm.stack.at(0).as_int() == 10);
+    assert(missing_vm.stack.at(1).as_int() == 20);
+    assert(missing_vm.stack.at(2).is_null());
+
+    VM extra_vm;
+    extra_vm.code = {iReturnValues(0, 3)};
+    const int extra_function = extra_vm.push_closure(0, 3);
+    extra_vm.stack.push(Value((int64_t)10));
+    extra_vm.stack.push(Value((int64_t)20));
+    extra_vm.stack.push(Value((int64_t)30));
+    extra_vm.stack.push(Value((int64_t)40));
+    assert(extra_vm.call(extra_function, 4));
+    assert(extra_vm.error.empty());
+    assert(extra_vm.argument_count == 0);
+    assert(extra_vm.stack.size() == 3);
+    assert(extra_vm.stack.at(0).as_int() == 10);
+    assert(extra_vm.stack.at(1).as_int() == 20);
+    assert(extra_vm.stack.at(2).as_int() == 30);
+}
+
 static void test_host_call_requires_return() {
     VM vm;
     vm.constants = {Value((int64_t)1)};
@@ -218,6 +266,37 @@ static void test_c_function_call_paths() {
     assert(bytecode_vm.stack.local(3).as_int() == 8);
 }
 
+static void test_c_function_actual_argument_count() {
+    VM missing_vm;
+    missing_vm.stack.push(missing_vm.make_c_function(c_echo_actual_arguments, 3));
+    missing_vm.stack.push(Value((int64_t)10));
+    missing_vm.stack.push(Value((int64_t)20));
+    assert(missing_vm.call(0, 2));
+    assert(missing_vm.error.empty());
+    assert(missing_vm.argument_count == 0);
+    assert(missing_vm.stack.size() == 4);
+    assert(missing_vm.stack.at(0).as_int() == 2);
+    assert(missing_vm.stack.at(1).as_int() == 10);
+    assert(missing_vm.stack.at(2).as_int() == 20);
+    assert(missing_vm.stack.at(3).is_null());
+
+    VM extra_vm;
+    extra_vm.stack.push(extra_vm.make_c_function(c_echo_actual_arguments, 3));
+    extra_vm.stack.push(Value((int64_t)10));
+    extra_vm.stack.push(Value((int64_t)20));
+    extra_vm.stack.push(Value((int64_t)30));
+    extra_vm.stack.push(Value((int64_t)40));
+    assert(extra_vm.call(0, 4));
+    assert(extra_vm.error.empty());
+    assert(extra_vm.argument_count == 0);
+    assert(extra_vm.stack.size() == 5);
+    assert(extra_vm.stack.at(0).as_int() == 4);
+    assert(extra_vm.stack.at(1).as_int() == 10);
+    assert(extra_vm.stack.at(2).as_int() == 20);
+    assert(extra_vm.stack.at(3).as_int() == 30);
+    assert(extra_vm.stack.at(4).as_int() == 40);
+}
+
 static void test_closure_temporary_root_during_upvalue_allocation() {
     VM vm;
     vm.code = {iHalt()};
@@ -245,8 +324,10 @@ int main() {
     test_call_function_value();
     test_function_field_and_receiver_method();
     test_host_call_api();
+    test_host_call_flexible_arity();
     test_host_call_requires_return();
     test_c_function_call_paths();
+    test_c_function_actual_argument_count();
     test_closure_temporary_root_during_upvalue_allocation();
     return 0;
 }
