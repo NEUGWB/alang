@@ -4,11 +4,17 @@
         {
             "label": "C/C++: 编译当前文件",
             "type": "process",
-            "command": "C:\\Windows\\System32\\cmd.exe",
+            "command": "powershell.exe",
             "args": [
-                "/d",
-                "/c",
-                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && (if not exist \"${workspaceFolder}\\build\" mkdir \"${workspaceFolder}\\build\") && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\\src\" /c \"${file}\""
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}\\build.ps1",
+                "-Target",
+                "current",
+                "-SourceFile",
+                "${file}"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
@@ -20,16 +26,20 @@
                 "kind": "build",
                 "isDefault": true
             },
-            "detail": "Compile the active C++ source file with Visual Studio 2022 Community (x64)."
+            "detail": "Compile the active C++ source file with Visual Studio 2022 (x64)."
         },
         {
             "label": "C/C++: 构建 alang 库",
             "type": "process",
-            "command": "C:\\Windows\\System32\\cmd.exe",
+            "command": "powershell.exe",
             "args": [
-                "/d",
-                "/c",
-                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && (if not exist \"${workspaceFolder}\\build\" mkdir \"${workspaceFolder}\\build\") && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\\src\" /c \"${workspaceFolder}\\src\\alang\\token.cpp\" \"${workspaceFolder}\\src\\alang\\parser.cpp\" \"${workspaceFolder}\\src\\alang\\compiler.cpp\" \"${workspaceFolder}\\src\\alang\\value.cpp\" \"${workspaceFolder}\\src\\alang\\gc.cpp\" \"${workspaceFolder}\\src\\alang\\thread.cpp\" \"${workspaceFolder}\\src\\alang\\vm.cpp\" \"${workspaceFolder}\\src\\alang\\array.cpp\" \"${workspaceFolder}\\src\\alang\\loader.cpp\" && lib.exe /nologo /OUT:alang.lib token.obj parser.obj compiler.obj value.obj gc.obj thread.obj vm.obj array.obj loader.obj"
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}\\build.ps1",
+                "-Target",
+                "library"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
@@ -37,17 +47,20 @@
             "problemMatcher": [
                 "$msCompile"
             ],
-            "group": "build",
-            "detail": "Build the reusable alang static library with Visual Studio 2022 Community (x64)."
+            "group": "build"
         },
         {
             "label": "C/C++: 构建 al",
             "type": "process",
-            "command": "C:\\Windows\\System32\\cmd.exe",
+            "command": "powershell.exe",
             "args": [
-                "/d",
-                "/c",
-                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\\src\" /Fdal.pdb /Feal.exe \"${workspaceFolder}\\src\\al\\main.cpp\" alang.lib"
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}\\build.ps1",
+                "-Target",
+                "al"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
@@ -55,18 +68,20 @@
             "problemMatcher": [
                 "$msCompile"
             ],
-            "dependsOn": "C/C++: 构建 alang 库",
-            "dependsOrder": "sequence",
             "group": "build"
         },
         {
             "label": "C/C++: 构建 alang release 库",
             "type": "process",
-            "command": "C:\\Windows\\System32\\cmd.exe",
+            "command": "powershell.exe",
             "args": [
-                "/d",
-                "/c",
-                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && (if not exist \"${workspaceFolder}\\build\" mkdir \"${workspaceFolder}\\build\") && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /O2 /DNDEBUG /W4 /I\"${workspaceFolder}\\src\" /c \"${workspaceFolder}\\src\\alang\\token.cpp\" \"${workspaceFolder}\\src\\alang\\parser.cpp\" \"${workspaceFolder}\\src\\alang\\compiler.cpp\" \"${workspaceFolder}\\src\\alang\\value.cpp\" \"${workspaceFolder}\\src\\alang\\gc.cpp\" \"${workspaceFolder}\\src\\alang\\thread.cpp\" \"${workspaceFolder}\\src\\alang\\vm.cpp\" \"${workspaceFolder}\\src\\alang\\array.cpp\" \"${workspaceFolder}\\src\\alang\\loader.cpp\" && lib.exe /nologo /OUT:alang_release.lib token.obj parser.obj compiler.obj value.obj gc.obj thread.obj vm.obj array.obj loader.obj"
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}\\build.ps1",
+                "-Target",
+                "library-release"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
@@ -74,17 +89,20 @@
             "problemMatcher": [
                 "$msCompile"
             ],
-            "group": "build",
-            "detail": "Build the optimized alang static library for benchmarks."
+            "group": "build"
         },
         {
             "label": "C/C++: 构建 test_value",
             "type": "process",
-            "command": "C:\\Windows\\System32\\cmd.exe",
+            "command": "powershell.exe",
             "args": [
-                "/d",
-                "/c",
-                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\\src\" /Fdtest_value.pdb /Fetest_value.exe \"${workspaceFolder}\\tests\\test_value.cpp\" alang.lib"
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}\\build.ps1",
+                "-Target",
+                "test-value"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
@@ -92,18 +110,20 @@
             "problemMatcher": [
                 "$msCompile"
             ],
-            "dependsOn": "C/C++: 构建 alang 库",
-            "dependsOrder": "sequence",
             "group": "build"
         },
         {
             "label": "C/C++: 构建 test_vm",
             "type": "process",
-            "command": "C:\\Windows\\System32\\cmd.exe",
+            "command": "powershell.exe",
             "args": [
-                "/d",
-                "/c",
-                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\\src\" /Fdtest_vm.pdb /Fetest_vm.exe \"${workspaceFolder}\\tests\\test_vm.cpp\" alang.lib"
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}\\build.ps1",
+                "-Target",
+                "test-vm"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
@@ -111,18 +131,20 @@
             "problemMatcher": [
                 "$msCompile"
             ],
-            "dependsOn": "C/C++: 构建 alang 库",
-            "dependsOrder": "sequence",
             "group": "build"
         },
         {
             "label": "C/C++: 构建 test_token",
             "type": "process",
-            "command": "C:\\Windows\\System32\\cmd.exe",
+            "command": "powershell.exe",
             "args": [
-                "/d",
-                "/c",
-                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\\src\" /Fdtest_token.pdb /Fetest_token.exe \"${workspaceFolder}\\tests\\test_token.cpp\" alang.lib"
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}\\build.ps1",
+                "-Target",
+                "test-token"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
@@ -130,18 +152,20 @@
             "problemMatcher": [
                 "$msCompile"
             ],
-            "dependsOn": "C/C++: 构建 alang 库",
-            "dependsOrder": "sequence",
             "group": "build"
         },
         {
             "label": "C/C++: 构建 test_parser",
             "type": "process",
-            "command": "C:\\Windows\\System32\\cmd.exe",
+            "command": "powershell.exe",
             "args": [
-                "/d",
-                "/c",
-                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\\src\" /Fdtest_parser.pdb /Fetest_parser.exe \"${workspaceFolder}\\tests\\test_parser.cpp\" alang.lib"
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}\\build.ps1",
+                "-Target",
+                "test-parser"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
@@ -149,18 +173,20 @@
             "problemMatcher": [
                 "$msCompile"
             ],
-            "dependsOn": "C/C++: 构建 alang 库",
-            "dependsOrder": "sequence",
             "group": "build"
         },
         {
             "label": "C/C++: 构建 test_compiler",
             "type": "process",
-            "command": "C:\\Windows\\System32\\cmd.exe",
+            "command": "powershell.exe",
             "args": [
-                "/d",
-                "/c",
-                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\\src\" /Fdtest_compiler.pdb /Fetest_compiler.exe \"${workspaceFolder}\\tests\\test_compiler.cpp\" \"${workspaceFolder}\\tests\\test_aux.cpp\" alang.lib"
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}\\build.ps1",
+                "-Target",
+                "test-compiler"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
@@ -168,18 +194,20 @@
             "problemMatcher": [
                 "$msCompile"
             ],
-            "dependsOn": "C/C++: 构建 alang 库",
-            "dependsOrder": "sequence",
             "group": "build"
         },
         {
             "label": "C/C++: 构建 test_cli",
             "type": "process",
-            "command": "C:\\Windows\\System32\\cmd.exe",
+            "command": "powershell.exe",
             "args": [
-                "/d",
-                "/c",
-                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /Zi /Od /W4 /I\"${workspaceFolder}\\src\" /Fdtest_cli.pdb /Fetest_cli.exe \"${workspaceFolder}\\tests\\test_cli.cpp\" \"${workspaceFolder}\\tests\\subprocess.cpp\""
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}\\build.ps1",
+                "-Target",
+                "test-cli"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
@@ -187,18 +215,20 @@
             "problemMatcher": [
                 "$msCompile"
             ],
-            "dependsOn": "C/C++: 构建 al",
-            "dependsOrder": "sequence",
             "group": "build"
         },
         {
             "label": "C/C++: 构建 benchmark_fibonacci",
             "type": "process",
-            "command": "C:\\Windows\\System32\\cmd.exe",
+            "command": "powershell.exe",
             "args": [
-                "/d",
-                "/c",
-                "call \"C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat\" >nul && cd /d \"${workspaceFolder}\\build\" && cl.exe /nologo /std:c++17 /EHsc /utf-8 /O2 /DNDEBUG /W4 /I\"${workspaceFolder}\\src\" /Febenchmark_fibonacci.exe \"${workspaceFolder}\\benchmarks\\benchmark_fibonacci.cpp\" alang_release.lib"
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}\\build.ps1",
+                "-Target",
+                "benchmark-fibonacci"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
@@ -206,22 +236,27 @@
             "problemMatcher": [
                 "$msCompile"
             ],
-            "dependsOn": "C/C++: 构建 alang release 库",
-            "dependsOrder": "sequence",
             "group": "build"
         },
         {
             "label": "C/C++: 构建全部测试",
-            "dependsOrder": "sequence",
-            "dependsOn": [
-                "C/C++: 构建 test_value",
-                "C/C++: 构建 test_vm",
-                "C/C++: 构建 test_token",
-                "C/C++: 构建 test_parser",
-                "C/C++: 构建 test_compiler",
-                "C/C++: 构建 test_cli"
+            "type": "process",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}\\build.ps1",
+                "-Target",
+                "all-tests"
             ],
-            "problemMatcher": [],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": [
+                "$msCompile"
+            ],
             "group": "build"
         }
     ]
