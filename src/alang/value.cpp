@@ -60,6 +60,7 @@ void UpvalueObject::set_closed(const Value& value) {
 }
 
 void ClosureObject::trace(GarbageCollector& collector) {
+    collector.mark(unit);
     for (UpvalueObject* upvalue : upvalues) {
         collector.mark(upvalue);
     }

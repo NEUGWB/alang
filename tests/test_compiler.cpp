@@ -1,5 +1,6 @@
 #include "alang/array.h"
 #include "alang/compiler.h"
+#include "alang/loader.h"
 #include "stdout_capture.h"
 #include "test_aux.h"
 
@@ -14,6 +15,13 @@ using namespace alang;
 using alang::test::dofile;
 using alang::test::loadfile;
 using alang::test::StdoutCapture;
+
+static CompiledUnit& compiled_unit(VM& vm, int slot) {
+    assert(vm.stack.at(slot).is_bytecode_function());
+    CompiledUnit* unit = vm.stack.at(slot).as_closure()->unit;
+    assert(unit != nullptr);
+    return *unit;
+}
 
 static int native_method_echo(VM& vm) {
     assert(vm.stack.local(0).is_instance());
@@ -139,11 +147,14 @@ static void test_block_scopes_and_closed_upvalues() {
     StdoutCapture output;
     Compiler compiler(vm);
     const int chunk = loadfile(compiler, "compiler/block_scopes.al");
+    CompiledUnit& unit = compiled_unit(vm, chunk);
 
     std::size_t close_count = 0;
-    for (const Instruction instruction : vm.code) {
-        if (GET_OP(instruction) == Op::CloseUpvalues)
-            ++close_count;
+    for (const FunctionPrototype& prototype : unit.function_prototypes) {
+        for (const Instruction instruction : prototype.code) {
+            if (GET_OP(instruction) == Op::CloseUpvalues)
+                ++close_count;
+        }
     }
     assert(close_count >= 4);
     assert(vm.call(chunk));
@@ -188,8 +199,11 @@ while (true) {
 }
 )")
             .parse_program());
-    for (const Instruction instruction : no_capture_vm.code) {
-        assert(GET_OP(instruction) != Op::CloseUpvalues);
+    CompiledUnit& no_capture_unit = compiled_unit(no_capture_vm, no_capture_chunk);
+    for (const FunctionPrototype& prototype : no_capture_unit.function_prototypes) {
+        for (const Instruction instruction : prototype.code) {
+            assert(GET_OP(instruction) != Op::CloseUpvalues);
+        }
     }
     assert(no_capture_vm.call(no_capture_chunk));
     assert(no_capture_vm.error.empty());
@@ -203,8 +217,11 @@ fun identity(value) { return value }
 return identity(42)
 )")
             .parse_program());
-    for (const Instruction instruction : plain_vm.code) {
-        assert(GET_OP(instruction) != Op::CloseUpvalues);
+    CompiledUnit& plain_unit = compiled_unit(plain_vm, plain_chunk);
+    for (const FunctionPrototype& prototype : plain_unit.function_prototypes) {
+        for (const Instruction instruction : prototype.code) {
+            assert(GET_OP(instruction) != Op::CloseUpvalues);
+        }
     }
     assert(plain_vm.call(plain_chunk));
     assert(plain_vm.stack.at(plain_chunk).as_int() == 42);
@@ -223,14 +240,17 @@ return choose(true)
             .parse_program());
 
     bool found_deferred_close = false;
-    for (const Instruction instruction : captured_vm.code) {
-        if (GET_OP(instruction) != Op::Jump) {
-            continue;
-        }
-        const std::size_t target = static_cast<std::size_t>(GET_Bx(instruction));
-        if (target + 1 < captured_vm.code.size() && GET_OP(captured_vm.code[target]) == Op::CloseUpvalues &&
-            GET_OP(captured_vm.code[target + 1]) == Op::ReturnValue) {
-            found_deferred_close = true;
+    CompiledUnit& captured_unit = compiled_unit(captured_vm, captured_chunk);
+    for (const FunctionPrototype& prototype : captured_unit.function_prototypes) {
+        for (const Instruction instruction : prototype.code) {
+            if (GET_OP(instruction) != Op::Jump) {
+                continue;
+            }
+            const std::size_t target = static_cast<std::size_t>(GET_Bx(instruction));
+            if (target + 1 < prototype.code.size() && GET_OP(prototype.code[target]) == Op::CloseUpvalues &&
+                GET_OP(prototype.code[target + 1]) == Op::ReturnValue) {
+                found_deferred_close = true;
+            }
         }
     }
     assert(found_deferred_close);
@@ -390,7 +410,9 @@ static void test_target_registers_and_constant_reuse() {
     VM expression_vm;
     Compiler expression_compiler(expression_vm);
     const int expression_chunk = expression_compiler.compile(Parser("return 1 + 2").parse_program());
-    for (const Instruction instruction : expression_vm.code) {
+    const FunctionPrototype& expression_function =
+        compiled_unit(expression_vm, expression_chunk).function_prototypes[0];
+    for (const Instruction instruction : expression_function.code) {
         assert(GET_OP(instruction) != Op::Move);
     }
     assert(expression_vm.call(expression_chunk));
@@ -413,12 +435,13 @@ return integer1 + integer2
 )")
             .parse_program());
 
+    const FunctionPrototype& constants_function = compiled_unit(constants_vm, constants_chunk).function_prototypes[0];
     int null_constants = 0;
     int integer_constants = 0;
     int float_constants = 0;
     int short_string_constants = 0;
     int long_string_constants = 0;
-    for (const Value& constant : constants_vm.constants) {
+    for (const Value& constant : constants_function.constants) {
         null_constants += constant.is_null() ? 1 : 0;
         integer_constants += constant.is_int() && constant.as_int() == 1 ? 1 : 0;
         float_constants += constant.is_float() && constant.as_float() == 1.5 ? 1 : 0;
@@ -431,9 +454,9 @@ return integer1 + integer2
     assert(float_constants == 1);
     assert(short_string_constants == 1);
     assert(long_string_constants == 1);
-    assert(constants_vm.constants.size() == 5);
+    assert(constants_function.constants.size() == 5);
     // 一个堆字符串常量和 compile 产生的 chunk closure；重复长字符串不会额外分配。
-    assert(constants_vm.gc.object_count() == permanent_objects + 2);
+    assert(constants_vm.gc.object_count() == permanent_objects + 3);
 
     assert(constants_vm.call(constants_chunk));
     assert(constants_vm.error.empty());
@@ -475,8 +498,11 @@ static void test_function_definition_and_call() {
 
     assert(vm.error.empty());
     assert(vm.stack.local(add_slot).is_function());
-    const std::uint64_t add_entry = vm.stack.local(add_slot).as_function();
-    assert(add_entry < vm.code.size());
+    const ClosureObject* add = vm.stack.local(add_slot).as_closure();
+    const std::uint64_t add_entry = add->entry;
+    assert(add->unit != nullptr);
+    assert(add->function < add->unit->function_prototypes.size());
+    assert(add_entry < add->unit->function_prototypes[add->function].code.size());
     const std::vector<std::string> expected = {
         "function@" + std::to_string(add_entry),
         "42",
@@ -699,13 +725,15 @@ static void test_class_and_object_runtime() {
     const int second_slot = class_slot + 2;
 
     std::size_t member_call_count = 0;
-    for (const Instruction instruction : vm.code) {
-        if (GET_OP(instruction) != Op::CallMember)
-            continue;
-        ++member_call_count;
-        // 新的成员调用 ABI 在编译期把 receiver 放入 base，显式参数从
-        // base+1 开始；VM 不应再为了注入 receiver 而移动参数。
-        assert(GET_A(instruction) == GET_B(instruction));
+    for (const FunctionPrototype& prototype : compiled_unit(vm, class_slot).function_prototypes) {
+        for (const Instruction instruction : prototype.code) {
+            if (GET_OP(instruction) != Op::CallMember)
+                continue;
+            ++member_call_count;
+            // 新的成员调用 ABI 在编译期把 receiver 放入 base，显式参数从
+            // base+1 开始；VM 不应再为了注入 receiver 而移动参数。
+            assert(GET_A(instruction) == GET_B(instruction));
+        }
     }
     assert(member_call_count != 0);
 
@@ -796,19 +824,21 @@ static void test_multiple_compile_chunks() {
     Compiler compiler(vm);
 
     const int first_slot = loadfile(compiler, "compiler/chunks_first.al");
-    const std::uint64_t first_entry = vm.stack.at(first_slot).as_closure()->entry;
+    ClosureObject* first_closure = vm.stack.at(first_slot).as_closure();
     const int second_slot = loadfile(compiler, "compiler/chunks_second.al");
-    const std::uint64_t second_entry = vm.stack.at(second_slot).as_closure()->entry;
+    ClosureObject* second_closure = vm.stack.at(second_slot).as_closure();
 
     assert(first_slot == 0);
     assert(second_slot == 1);
-    assert(first_entry < second_entry);
+    assert(first_closure->unit != second_closure->unit);
+    assert(first_closure->entry == 0);
+    assert(second_closure->entry == 0);
     // first 并不在栈顶；调用它时，后面的 second closure 必须保留。
     const bool called_first = vm.call(first_slot);
     assert(called_first);
     assert(vm.stack.size() == 1);
     assert(vm.stack.at(first_slot).is_function());
-    assert(vm.stack.at(first_slot).as_closure()->entry == second_entry);
+    assert(vm.stack.at(first_slot).as_closure() == second_closure);
     const bool called_second = vm.call(first_slot);
     assert(called_second);
     assert(vm.stack.size() == 0);
@@ -817,11 +847,7 @@ static void test_multiple_compile_chunks() {
                                   "second",
                               }));
 
-    const std::size_t code_size = vm.code.size();
-    const std::size_t constant_count = vm.constants.size();
-    const std::size_t function_count = vm.function_prototypes.size();
-    const std::size_t class_count = vm.class_prototypes.size();
-    const std::size_t member_site_count = vm.member_sites.size();
+    const std::size_t object_count = vm.gc.object_count();
     bool failed = false;
     try {
         loadfile(compiler, "compiler/chunks_invalid.al");
@@ -829,11 +855,8 @@ static void test_multiple_compile_chunks() {
         failed = true;
     }
     assert(failed);
-    assert(vm.code.size() == code_size);
-    assert(vm.constants.size() == constant_count);
-    assert(vm.function_prototypes.size() == function_count);
-    assert(vm.class_prototypes.size() == class_count);
-    assert(vm.member_sites.size() == member_site_count);
+    vm.gc.collect();
+    assert(vm.gc.object_count() <= object_count);
     assert(vm.stack.size() == 0);
 
     const int result_slot = loadfile(compiler, "compiler/chunks_return.al");
@@ -859,7 +882,7 @@ static void test_vm_globals() {
     const int chunk_slot = loadfile(compiler, "compiler/globals.al");
 
     bool has_get_global = false;
-    for (const Instruction instruction : vm.code) {
+    for (const Instruction instruction : compiled_unit(vm, chunk_slot).function_prototypes[0].code) {
         has_get_global = has_get_global || GET_OP(instruction) == Op::GetGlobal;
     }
     assert(has_get_global);
@@ -1007,6 +1030,77 @@ static void test_builtin_loaders() {
     assert(vm.stack.at(6).is_null());
 }
 
+static void test_compiled_unit_lifetime_and_function_local_code() {
+    VM vm;
+    const Value* dostring = vm.find_global(DOSTRING_GLOBAL_NAME);
+    assert(dostring != nullptr);
+    const std::size_t permanent_objects = vm.gc.object_count();
+
+    for (int i = 0; i < 20; ++i) {
+        vm.stack.push(*dostring);
+        vm.stack.push(vm.make_string("return 1"));
+        assert(vm.call(0, 1));
+        assert(vm.stack.size() == 1);
+        assert(vm.stack.at(0).as_int() == 1);
+        vm.stack.truncate(0);
+        vm.gc.collect();
+        assert(vm.gc.object_count() == permanent_objects);
+    }
+
+    Compiler compiler(vm);
+    const int chunk = compiler.compile(Parser(R"(
+fun choose(value) {
+    if (value) { return 1 }
+    return 2
+}
+fun repeat(value) {
+    while (value < 3) { value = value + 1 }
+    return value
+}
+return fun() { return choose(true) + repeat(0) }
+)")
+            .parse_program());
+    CompiledUnit* unit = vm.stack.at(chunk).as_closure()->unit;
+    assert(unit != nullptr);
+    assert(unit->function_prototypes.size() == 4);
+    for (const FunctionPrototype& prototype : unit->function_prototypes) {
+        for (const Instruction instruction : prototype.code) {
+            const Op op = GET_OP(instruction);
+            if (op == Op::Jump || op == Op::JumpIfFalse || op == Op::JumpIfTrue) {
+                assert(static_cast<std::size_t>(GET_Bx(instruction)) < prototype.code.size());
+            }
+        }
+    }
+
+    assert(vm.call(chunk));
+    assert(vm.stack.at(chunk).is_function());
+    assert(vm.stack.at(chunk).as_closure()->unit == unit);
+    vm.gc.collect();
+    assert(vm.stack.at(chunk).as_closure()->unit == unit);
+    assert(vm.call(chunk));
+    assert(vm.stack.at(chunk).as_int() == 4);
+
+    VM class_vm;
+    Compiler class_compiler(class_vm);
+    const int class_chunk = class_compiler.compile(Parser(R"(
+class Retained {
+    fun value(self) { return 7 }
+}
+return Retained
+)")
+            .parse_program());
+    CompiledUnit* class_unit = class_vm.stack.at(class_chunk).as_closure()->unit;
+    assert(class_vm.call(class_chunk));
+    assert(class_vm.stack.at(class_chunk).is_class());
+    ClosureObject* method = class_vm.stack.at(class_chunk).as_class()->find_method("value");
+    assert(method != nullptr);
+    assert(method->unit == class_unit);
+    class_vm.gc.collect();
+    method = class_vm.stack.at(class_chunk).as_class()->find_method("value");
+    assert(method != nullptr);
+    assert(method->unit == class_unit);
+}
+
 static void assert_compile_error(std::string_view filename, std::string_view expected_error = {}) {
     bool failed = false;
     try {
@@ -1064,6 +1158,7 @@ int main() {
     test_multiple_compile_chunks();
     test_chunk_varargs();
     test_builtin_loaders();
+    test_compiled_unit_lifetime_and_function_local_code();
     test_vm_globals();
     test_builtin_print();
     test_builtin_array();

@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <deque>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -62,7 +63,7 @@ enum class Op : uint8_t {
     Le,               // iABC  A,B,C  : local[A] = local[B] <= local[C]
     Gt,               // iABC  A,B,C  : local[A] = local[B] >  local[C]
     Ge,               // iABC  A,B,C  : local[A] = local[B] >= local[C]
-    Jump,             // iABx  Bx     : jump to Bx
+    Jump,             // iABx  Bx     : jump to current function's instruction Bx
     JumpIfFalse,      // iABx  A,Bx   : local[A] 为假则跳到 Bx
     JumpIfTrue,       // iABx  A,Bx   : local[A] 为真则跳到 Bx
     MakeClosure,      // iABx  A,Bx   : local[A] = closure(function_prototypes[Bx])
@@ -74,7 +75,7 @@ enum class Op : uint8_t {
     CloseUpvalues,    // iABC  A      : close open upvalues for local[A..]
     GetGlobal,        // iABx  A,Bx   : local[A] = globals[global_names[Bx]]
     GetVararg,        // iABC  A,B    : local[A] = varargs[B]，越界补 null
-    Call,             // iABx  A,Bx   : 调用指令下标 Bx 处的代码块，A=参数个数
+    Call,             // iABx  A,Bx   : call a block in the current function, A = argument count
     CallValue,        // iABC  A,B,C  : 调用 local[B]，参数在 local[A..A+C)，结果返回 local[A]
     CallValueVararg,  // iABC A,B,C : 在 C 个固定参数后展开 ... 并调用 local[B]
     CallMemberVararg, // iABC A,B,C : 在成员调用的固定参数后展开 ...
@@ -214,6 +215,8 @@ struct FrameInfo {
     ClosureObject* old_closure;         // 调用者闭包；call_stack 是 GC 根之一
     std::size_t old_argument_count = 0; // 调用者收到的实际参数数量
     std::vector<Value> old_varargs;     // 调用者的 ...；独立保存，避免被被调帧覆盖
+    CompiledUnit* old_unit{nullptr};
+    std::size_t old_function{0};
 };
 
 struct UpvalueDescriptor {
@@ -221,11 +224,20 @@ struct UpvalueDescriptor {
     std::uint16_t index;
 };
 
+struct MemberSite {
+    std::string name;
+    std::size_t argument_count;
+};
+
 struct FunctionPrototype {
     std::uint64_t entry{0};
     std::size_t arity{0};
     std::vector<UpvalueDescriptor> upvalues;
     bool variadic{false};
+    std::vector<Instruction> code;
+    std::vector<Value> constants;
+    std::vector<MemberSite> member_sites;
+    std::vector<std::string> global_names;
 };
 
 struct ClassMethodPrototype {
@@ -238,9 +250,16 @@ struct ClassPrototype {
     std::vector<ClassMethodPrototype> methods;
 };
 
-struct MemberSite {
-    std::string name;
-    std::size_t argument_count;
+struct CompiledUnit final : Object {
+    // Appending nested prototypes must not move prototype 0: VM's handwritten
+    // bytecode compatibility fields reference its code and lookup tables.
+    std::deque<FunctionPrototype> function_prototypes;
+    std::vector<ClassPrototype> class_prototypes;
+
+    // Prototype 0 is the root chunk function. Nested functions use later slots.
+    CompiledUnit() : function_prototypes(1) {}
+
+    void trace(GarbageCollector& collector) override;
 };
 
 // ============================================================================
@@ -258,18 +277,23 @@ struct VM {
 
     // Declared before every root container so it is destroyed last.
     GarbageCollector gc;
-    std::vector<Instruction> code;
-    std::vector<Value> constants;
-    std::vector<FunctionPrototype> function_prototypes;
-    std::vector<ClassPrototype> class_prototypes;
-    std::vector<MemberSite> member_sites;
+    CompiledUnit* host_unit;
+    // Handwritten bytecode uses a permanent unit. Source compilation creates
+    // a separate garbage-collected unit for every chunk.
+    std::vector<Instruction>& code;
+    std::vector<Value>& constants;
+    std::deque<FunctionPrototype>& function_prototypes;
+    std::vector<ClassPrototype>& class_prototypes;
+    std::vector<MemberSite>& member_sites;
+    std::vector<std::string>& global_names;
     ValueFields globals;
-    std::vector<std::string> global_names;
     std::vector<FrameInfo> call_stack;
     std::unordered_map<std::size_t, UpvalueObject*> open_upvalues;
     std::string error;
     int ip = 0;
     Stack stack;
+    CompiledUnit* current_unit = nullptr;
+    std::size_t current_function = 0;
     ClosureObject* current_closure = nullptr; // 当前调用闭包；是 GC 根之一
     std::size_t argument_count = 0;           // 当前帧收到的实际参数数量
     std::vector<Value> varargs;               // 当前变参字节码帧的 ... 值
@@ -289,8 +313,10 @@ struct VM {
     Value make_string(std::string_view string);
 
     Value make_function(std::uint64_t entry, std::size_t arity = 0, bool variadic = false) {
-        return Value::from_function(allocate<ClosureObject>(entry, arity, variadic));
+        return Value::from_function(allocate<ClosureObject>(host_unit, 0, entry, arity, variadic));
     }
+
+    Value make_function(CompiledUnit* unit, std::size_t function, std::uint64_t entry = 0);
 
     Value make_c_function(CFunction function, std::size_t arity = 0) {
         return Value::from_function(allocate<ClosureObject>(function, arity));
@@ -316,10 +342,9 @@ struct VM {
 
     void close_upvalues(std::size_t first_stack_index);
 
-    ClosureObject* instantiate_closure(const FunctionPrototype& prototype, const char* kind);
+    ClosureObject* instantiate_closure(CompiledUnit* unit, std::size_t function, const char* kind);
 
-    bool begin_code_call(int base, int return_slot, std::uint64_t target, std::size_t arity, int nargs,
-        ClosureObject* closure, const char* kind);
+    bool begin_code_call(int base, int return_slot, int nargs, ClosureObject* closure, const char* kind);
 
     bool begin_c_function_call(int base, int return_slot, ClosureObject* closure, int nargs);
 
@@ -338,6 +363,8 @@ struct VM {
     void run_until(std::size_t call_depth);
 
     int push_closure(std::uint64_t entry, std::size_t arity = 0, bool variadic = false);
+
+    int push_compiled_closure(CompiledUnit* unit, std::size_t function, std::uint64_t entry = 0);
 
     // 调用宿主栈上的函数值。参数紧跟函数，但调用区间不必位于栈顶；
     // 调用完成后，函数和参数会被实际返回值替换，后面的值保持不变。
@@ -358,5 +385,7 @@ struct VM {
 const char* op_name(Op op);
 
 void dump_bytecode(const VM& vm, std::FILE* output = stdout);
+
+void dump_bytecode(const CompiledUnit& unit, std::FILE* output = stdout);
 
 } // namespace alang

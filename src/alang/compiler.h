@@ -65,6 +65,7 @@ private:
     struct FunctionContext {
         FunctionContext* parent;
         bool is_function;
+        std::size_t function;
         std::vector<LocalScope> scopes;
         std::vector<UpvalueDescriptor> upvalues;
         std::vector<LoopContext> loops;
@@ -75,7 +76,8 @@ private:
         int local_register_top{0};
         int next_register{0};
 
-        FunctionContext(FunctionContext* parent, bool is_function) : parent(parent), is_function(is_function) {
+        FunctionContext(FunctionContext* parent, bool is_function, std::size_t function)
+            : parent(parent), is_function(is_function), function(function) {
             captured_registers.push_back(std::nullopt);
             scopes.push_back({{}, 0, 0});
         }
@@ -88,27 +90,18 @@ private:
         int index;
     };
 
-    struct CompileCheckpoint {
-        std::size_t code;
-        std::size_t constants;
-        std::size_t functions;
-        std::size_t classes;
-        std::size_t member_sites;
-        std::size_t global_names;
-    };
-
-    CompileCheckpoint checkpoint() const noexcept;
-
-    void rollback(const CompileCheckpoint& saved) noexcept;
-
     template <typename EmitBody> int compile_chunk(EmitBody emit_body) {
         if (active_context != nullptr) {
             throw CompileError("compiler is already compiling a chunk");
         }
 
-        const CompileCheckpoint saved = checkpoint();
-        const std::uint64_t entry = static_cast<std::uint64_t>(vm.code.size());
-        FunctionContext root(nullptr, true);
+        CompiledUnit* compiled = vm.allocate<CompiledUnit>();
+        auto compiled_root = vm.gc.root(compiled);
+        active_unit = compiled;
+        FunctionPrototype& prototype = compiled->function_prototypes.front();
+        prototype.arity = 0;
+        prototype.variadic = true;
+        FunctionContext root(nullptr, true, 0);
         root.variadic = true;
         active_context = &root;
         try {
@@ -116,13 +109,20 @@ private:
             emit_null_return();
             finalize_returns();
             active_context = nullptr;
-            return vm.push_closure(entry, 0, true);
+            active_unit = nullptr;
+            return vm.push_compiled_closure(compiled, 0);
         } catch (...) {
             active_context = nullptr;
-            rollback(saved);
+            active_unit = nullptr;
             throw;
         }
     }
+
+    FunctionPrototype& active_prototype();
+
+    const FunctionPrototype& active_prototype() const;
+
+    std::vector<Instruction>& active_code();
 
     int allocate_register();
 
@@ -233,6 +233,7 @@ private:
     void compile_class_definition(const ClassDefinitionStatement& statement);
 
     VM& vm;
+    CompiledUnit* active_unit{nullptr};
     FunctionContext* active_context{nullptr};
 };
 

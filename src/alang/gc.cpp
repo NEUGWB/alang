@@ -95,9 +95,8 @@ void GarbageCollector::trace_roots() {
     for (const Value& value : vm.stack.slots) {
         mark(value);
     }
-    for (const Value& value : vm.constants) {
-        mark(value);
-    }
+    mark(vm.host_unit);
+    mark(vm.current_unit);
     mark(vm.globals);
     mark(vm.current_closure);
     for (const Value& value : vm.varargs) {
@@ -105,6 +104,7 @@ void GarbageCollector::trace_roots() {
     }
     for (const FrameInfo& frame : vm.call_stack) {
         mark(frame.old_closure);
+        mark(frame.old_unit);
         for (const Value& value : frame.old_varargs) {
             mark(value);
         }

@@ -504,7 +504,7 @@ Statement
 
 ## 12. AST 到 VM 字节码
 
-`src/alang/compiler.h` 中的 `Compiler` 把每段顶层代码编译成独立、无命名形参的变参 chunk closure。编译只追加字节码、常量和原型，并把 closure 压到 VM 栈顶，不会自动执行：
+`src/alang/compiler.h` 中的 `Compiler` 把每段顶层代码编译成独立、无命名形参的变参 chunk closure。每次编译创建一个独立的 GC `CompiledUnit`，并把引用该单元根函数的 closure 压到 VM 栈顶，不会自动执行：
 
 ```cpp
 VM vm;
@@ -513,25 +513,27 @@ const int chunk = compiler.compile(program); // stack[chunk] 是 Function
 vm.call(chunk, argument_count);              // 参数紧跟 closure，通过 ... 读取
 ```
 
-顶层变量映射到 chunk 调用帧的 local 槽，表达式中间值使用后续 local 槽。Literal 进入常量池；变量读取可以复用变量槽，表达式也可以直接生成到调用参数、返回值或最终赋值目标。每个函数编译上下文分别维护持久 local 顶部和当前临时顶部：具名 local 活到所在 scope 结束，临时值按表达式或语句生命周期回收。同一函数内类型和值均相同的常量复用同一个常量池索引；字符串按内容查找，只有首次出现时才创建短字符串值或 GC `StringObject`。嵌套函数具有独立的常量复用域，但 `LoadConst` 仍引用 VM 共享常量数组中的全局索引。chunk 返回时顶层 local 与普通函数 local 一样被释放，只有显式返回值或被逃逸闭包捕获的值继续存活。输出不再有专用 AST 或 VM 指令；`print(value)` 与其他 global 函数一样生成 `GetGlobal`、`CallValue` 和 `AdjustResults`。
+顶层变量映射到 chunk 调用帧的 local 槽，表达式中间值使用后续 local 槽。Literal 进入当前函数自己的常量池；变量读取可以复用变量槽，表达式也可以直接生成到调用参数、返回值或最终赋值目标。每个函数编译上下文分别维护持久 local 顶部和当前临时顶部：具名 local 活到所在 scope 结束，临时值按表达式或语句生命周期回收。同一函数内类型和值均相同的常量复用同一个常量池索引；字符串按内容查找，只有首次出现时才创建短字符串值或 GC `StringObject`。嵌套函数具有独立的代码、常量、member site 和 global 引用表，`LoadConst`、成员指令与 `GetGlobal` 的索引都只在所属函数内解释。chunk 返回时顶层 local 与普通函数 local 一样被释放，只有显式返回值或被逃逸闭包捕获的值继续存活。输出不再有专用 AST 或 VM 指令；`print(value)` 与其他 global 函数一样生成 `GetGlobal`、`CallValue` 和 `AdjustResults`。
 
-`Compiler` 可以复用：每次 `compile` 都建立新的根词法作用域，在同一个 VM 的共享代码区和常量/原型表末尾继续追加，并返回新 closure 的绝对栈位置。编译与调用相互独立，closure 可以暂留在栈上或复制给其他变量，以后再执行。多个尚未调用的 chunk 可以同时留在栈上；`VM::call(function_slot, argument_count)` 可调用任意绝对栈位置，参数紧跟函数，但调用区间不必位于栈顶。调用完成后目标和参数被实际返回值替换，其后的其他值保持原有顺序。chunk 的 `arity` 为零且 `variadic` 为真，所以没有命名形参，全部实际参数通过顶层 `...` 读取；顶层 `return` 可以像普通函数一样返回一个或多个结果。
+`Compiler` 可以复用：每次 `compile` 都建立新的根词法作用域和 `CompiledUnit`，并返回新 closure 的绝对栈位置。一个单元保存该 chunk 的函数原型和 Class 原型；每个函数原型再保存自己的字节码及局部索引表。编译与调用相互独立，closure 可以暂留在栈上或复制给其他变量，以后再执行。多个尚未调用的 chunk 可以同时留在栈上；`VM::call(function_slot, argument_count)` 可调用任意绝对栈位置，参数紧跟函数，但调用区间不必位于栈顶。调用完成后目标和参数被实际返回值替换，其后的其他值保持原有顺序。chunk 的 `arity` 为零且 `variadic` 为真，所以没有命名形参，全部实际参数通过顶层 `...` 读取；顶层 `return` 可以像普通函数一样返回一个或多个结果。
+
+`CompiledUnit` 是 GC Object。字节码 `ClosureObject` 直接保存单元指针和函数原型索引；编译期间的临时 root、VM 的当前执行状态、调用帧保存的调用者状态，以及兼容手写字节码的永久 `host_unit` 也会直接保活单元。Class method、Object、global、字段、upvalue 或栈若让代码继续可达，实际都是先持有 closure，再由 closure 间接持有单元；没有方法 closure 的 Class/Object 不需要单独保存单元。函数原型中的常量也接受任意 `Value`，因此其中若保存 closure，同样会沿 closure 继续追踪另一个单元。VM 同时缓存当前 `FunctionPrototype*`，只在进入函数、返回或错误展开切换执行上下文时更新；分派循环不在每条字节码前重复比较单元与函数索引。
 
 VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任意 `Value`。标识符由编译器按 `local -> upvalue -> global` 的顺序解析；解析器只负责生成标识符 AST。读取 global 生成 `GetGlobal`，因此运行时读取的是 VM 表中的当前值，而不是编译时复制的常量。显式 `var name = value` 总是在当前词法作用域声明并遮蔽同名 global；普通赋值若解析到 global 则产生编译错误，语言目前不提供隐式或显式的 global 写入语法。找不到这三类名字也会产生编译错误。
 
-裸 `VM` 默认提供 `dostring(source, ...)` 与 `dofile(filename, ...)` 两个 global CFunction。两者都把第一个 string 实参用于加载，将其余实参原样传给新 chunk 的 `...`，并把 chunk 的全部实际返回值交还调用点；普通多值规则随后按上下文截断多余结果或用 `null` 补齐不足结果。`dofile` 按宿主进程当前工作目录解析相对路径，不缓存已加载文件。动态源码与当前 VM 共享 globals、字节码和原型区，但拥有独立的 chunk local；解析、编译、文件读取或嵌套运行错误会终止当前执行并标明由 `dostring` 或 `dofile` 产生。
+裸 `VM` 默认提供 `dostring(source, ...)` 与 `dofile(filename, ...)` 两个 global CFunction。两者都把第一个 string 实参用于加载，将其余实参原样传给新 chunk 的 `...`，并把 chunk 的全部实际返回值交还调用点；普通多值规则随后按上下文截断多余结果或用 `null` 补齐不足结果。`dofile` 按宿主进程当前工作目录解析相对路径，不缓存已加载文件。动态源码与当前 VM 只共享 globals，每次加载拥有独立的 `CompiledUnit` 和 chunk local；执行完毕后若没有返回的 closure、Class method 或其他可达值间接引用该单元，下一次 GC 会自动回收整份代码和元数据。解析、编译、文件读取或嵌套运行错误会终止当前执行并标明由 `dostring` 或 `dofile` 产生。
 
 `src/alang/array.h` 提供可选的原生 Class `array`。裸 `VM` 不认识数组；宿主应在编译使用数组的脚本前显式执行 `register_array(vm)`，由扩展自行向 globals 注册类型，不修改 VM 实现。数组由 `array.create(values...)` 创建，初始元素按实参顺序保存，零参数时仍创建空数组；实例提供 `push(value)`、`set(index, value)`、`get(index)`、`size()`、`resize(size)` 和 `clear()`。下标从 `0` 开始，`get`/`set` 要求下标是范围内的非负 `Int`。`set` 只替换已有元素，追加使用 `push`。`resize` 缩小时释放被移除的值，扩大时用 `null` 填充新位置。数组可保存任意 `Value`，变量复制数组时共享同一实例。`array.create` 是 Class 静态 CFunction 字段，不接收 receiver；其余操作是实例 method，VM 会把 Array Object 放入参数 0。原生实例沿用普通 Object 的成员分派，但由宿主派生的 `ArrayObject` 保存实际数据；`new array` 会在运行时报错，避免生成不带原生存储的普通 `ObjectInstance`。
 
 每个 VM 默认注册字符串 global `__version__`，内容采用 `alang 0.1.0 (build date, build time) [compiler architecture] on platform` 格式；例如在 VS 2022 的 64 位 Windows 构建中，`print(__version__)` 会输出类似 `alang 0.1.0 (Dec  9 2026, 18:00:00) [MSC v.1944 64 bit (AMD64)] on win32`。完整启动展示文本可以称为 interpreter banner，这个可查询的值本身称为 version string。VM 还注册单参数 `print` CFunction；string 直接输出内容，其他 Value 输出其普通文本表示，例如 `null`、`true`、`42`、`1.5`、`function@12`、`cfunction@0x7ff...`、`class Counter` 或 `object of Counter`，最后写入换行。CFunction 后的十六进制数是实际宿主函数入口地址；`object of Counter` 明确表示该值是 `Counter` Class 的 Object 实例。`print` 返回零个值，因而在单值上下文中，`var result = print('text')` 经 `AdjustResults` 补齐后得到 `null`。globals 可保存字符串、基本值、字节码 closure、CFunction、Class 或 Object，后续内置函数和加载入口沿用同一张表。
 
-一次编译若失败，Compiler 会回滚该 chunk 追加的字节码、常量、函数原型、Class 原型、member site 和 global 引用项，因此同一个 Compiler 与 VM 可以继续编译下一段代码。不同 chunk 当前不直接共享词法变量；它们只共享 VM 的代码、globals 和元数据存储。模块名、模块缓存、导入解析与导出约定仍留给后续多文件层实现。
+一次编译若失败，尚未发布的 `CompiledUnit` 会失去临时 GC 根，后续收集即可整体回收，因此同一个 Compiler 与 VM 可以继续编译下一段代码。不同 chunk 当前不直接共享词法变量或编译存储，只共享 VM globals。模块名、模块缓存、导入解析与导出约定仍留给后续多文件层实现。
 
 `if` 和 `elseif` 的条件直接由 `JumpIfFalse` 判断并跳到下一个分支；跳转指令内部按统一真值规则检查源 `Value`，不修改源寄存器。某个分支执行完成后以无条件 `Jump` 跳到整个条件语句末尾。因此最多执行一个分支，未选中的分支不会求值。条件使用与逻辑运算相同的严格布尔转换规则。
 
 `while` 在条件代码之前记录循环起点，条件由 `JumpIfFalse` 直接判断并跳到循环末尾。循环体正常执行完成或遇到 `continue` 时，以 `Jump` 回到条件起点；`break` 生成待回填的 `Jump`，循环体编译完成后统一回填到循环末尾。编译器使用循环上下文栈保存这些目标，因此嵌套循环中的 `break` 和 `continue` 只影响最内层循环。
 
-函数表达式的函数体字节码放在创建闭包的代码之前，并由一条跳转在正常求值路径中跳过；随后 `MakeClosure` 根据函数原型创建闭包并写入表达式结果 local。命名语法糖和显式匿名函数变量初始化共用这条编译路径。调用表达式先预留连续实参／结果区，再按源码顺序求值 callee 和实参；receiver 与普通实参尽量直接生成到保留区，各自额外产生的临时槽随后即可复用。若实参可能调用函数或进行成员访问，local callee 会在求值实参前快照；全部实参均无副作用时则直接读取原 local，省略该 `Move`。`CallValue` 使用连续区创建新调用帧，实际参数成为新帧的 `local[0..argument_count)`。VM 根据 closure 的 `arity` 把缺少的命名参数槽显式填成 `null`，但不截断多余实参。`ReturnValue` 和 `ReturnVararg` 直接把当前栈帧中的连续结果按重叠方向搬到调用者的返回槽，不为任意数量的返回值创建临时 `std::vector<Value>`。调用后的 `AdjustResults` 按当前上下文所需数量截断多余结果或用 `null` 补齐不足结果；调用结果已经位于表达式 checkpoint 的起始位置，不再需要额外压缩复制。
+函数表达式的函数体编译到独立的 `FunctionPrototype::code`，外层函数只生成 `MakeClosure`，不再需要用跳转越过内嵌函数体。所有 `Jump`、`JumpIfFalse` 和 `JumpIfTrue` 目标都是当前函数内的指令下标，不是整个 chunk 或 VM 的绝对地址，因此 18 位 `Bx` 限制只约束单个函数。命名语法糖和显式匿名函数变量初始化共用这条编译路径。调用表达式先预留连续实参／结果区，再按源码顺序求值 callee 和实参；receiver 与普通实参尽量直接生成到保留区，各自额外产生的临时槽随后即可复用。若实参可能调用函数或进行成员访问，local callee 会在求值实参前快照；全部实参均无副作用时则直接读取原 local，省略该 `Move`。`CallValue` 使用连续区创建新调用帧，实际参数成为新帧的 `local[0..argument_count)`。VM 根据 closure 的 `arity` 把缺少的命名参数槽显式填成 `null`，但不截断多余实参。`ReturnValue` 和 `ReturnVararg` 直接把当前栈帧中的连续结果按重叠方向搬到调用者的返回槽，不为任意数量的返回值创建临时 `std::vector<Value>`。调用后的 `AdjustResults` 按当前上下文所需数量截断多余结果或用 `null` 补齐不足结果；调用结果已经位于表达式 checkpoint 的起始位置，不再需要额外压缩复制。
 
 变参字节码 closure 在进入函数时把变参部分复制到 VM 的独立 `varargs` 数组，不与 local 槽重叠。这一点很重要：变参函数和 chunk 没有命名形参，第一个普通 local 很快就可能覆盖原始 `local[0]`。`GetVararg` 按下标取单个值，越界得到 `null`；`CallValueVararg` 和 `CallMemberVararg` 把当前 `varargs` 追加到固定实参之后；`ReturnVararg` 在固定返回值之后追加全部变参。每个 `FrameInfo` 保存调用者的 `varargs` 和 `argument_count`，因此嵌套普通调用、CFunction 调用或 method 调用都不会丢失外层 `...`。
 
@@ -543,7 +545,7 @@ VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任�
 
 如果同名 Object field 是 Function，VM 会先沿 Class 继承链查询是否存在同名 method。存在时字段闭包作为 method override 从调用基址建帧并接收 receiver；不存在时作为普通 callback 从 `base+1` 建帧，只接收源码中写出的显式参数。调用帧会单独记录返回槽，所以两者的返回值都写回调用基址，且都不需要搬移参数。两条路径都采用相同的宽松实参绑定规则。
 
-`Function` 与 `CFunction` 是不同的 `ValueType`，但都是可调用值，payload 开头都保存 `ClosureObject*`。`ClosureObject` 使用 `Kind` 标记实现类型，并以 union 互斥保存 64 位字节码入口或 `int (*)(VM&)` C/C++ 函数指针；命名形参数量 `arity`、变参标记、GC 追踪和可调用性检查由两类函数共享。字节码 closure 还使用 `UpvalueObject*` 数组，CFunction 当前不捕获 upvalue。函数复制和赋值共享同一个 closure，函数相等比较采用 closure 对象身份。需要同步执行脚本 closure 的 CFunction 可以使用 `VM::call_from_c_function`；VM 会运行到该嵌套调用返回，再恢复原生调用帧，因而 `dostring`、`dofile` 以及它们的递归嵌套不会继续误执行外层帧。
+`Function` 与 `CFunction` 是不同的 `ValueType`，但都是可调用值，payload 开头都保存 `ClosureObject*`。`ClosureObject` 使用 `Kind` 标记实现类型；字节码 closure 保存 `CompiledUnit*`、函数原型索引和函数内入口，CFunction 保存 `int (*)(VM&)` C/C++ 函数指针。命名形参数量 `arity`、变参标记、GC 追踪和可调用性检查由两类函数共享。字节码 closure 还使用 `UpvalueObject*` 数组，CFunction 当前不捕获 upvalue。函数复制和赋值共享同一个 closure，函数相等比较采用 closure 对象身份。需要同步执行脚本 closure 的 CFunction 可以使用 `VM::call_from_c_function`；VM 会运行到该嵌套调用返回，再恢复原生调用帧、编译单元与函数索引，因而 `dostring`、`dofile` 以及它们的递归嵌套不会继续误执行外层帧。
 
 CFunction 同步执行并遵守与字节码函数一致的帧布局：命名参数位于当前帧 `local[0..arity)`，缺少的槽为 `null`；`vm.argument_count` 保存本次调用的实际参数数量，多出的实参继续位于后续 local，因此原生扩展可以读取全部实参，包括由 `...` 展开的参数。宿主函数把结果写入 `local[0..result_count)`，其 C++ 返回值表示结果数量。VM 随后把结果写回调用基址，调用点之后仍统一使用 `AdjustResults` 处理结果数量不匹配。CFunction 因此可以返回零个、一个或多个值，且普通调用、成员字段 callback、method override 和 `VM::call` 都走同一套分派。CFunction method 的 `argument_count` 和 `arity` 都包含位于参数 0 的 receiver，静态字段函数则不包含。嵌套调用返回时会恢复调用者的 `argument_count`。固定参数、变参、多返回值和 Class 注册的完整扩展示例见 [`cfunction-extension.md`](cfunction-extension.md)。
 
@@ -591,7 +593,7 @@ fun outer(start) {
 
 ### 12.3 内置成员协议
 
-成员名和实参数量记录在 VM 的 member site 表中。内置类型的每种 `ValueType` 对应一份 `MemberDefinition`，其中分别保存 `fields` 和 `methods` 两个数组。字段访问生成 `GetMember`，成员调用生成 `CallMember`；执行时先查字段数组，再查方法数组。该机制不依赖接收者必须是堆对象，因此 `Int`、`Bool` 等基本类型以后也可以直接提供成员定义。
+成员名和实参数量记录在当前函数的 member site 表中。内置类型的每种 `ValueType` 对应一份 `MemberDefinition`，其中分别保存 `fields` 和 `methods` 两个数组。字段访问生成 `GetMember`，成员调用生成 `CallMember`；执行时先查字段数组，再查方法数组。该机制不依赖接收者必须是堆对象，因此 `Int`、`Bool` 等基本类型以后也可以直接提供成员定义。
 
 用户定义 Object 使用同样的字段优先规则，但成员数据来自运行时对象：`ValueFields`（即 `std::unordered_map<std::string, Value>`）保存在 Object 上，`std::unordered_map<std::string, ClosureObject*>` methods 分别保存在继承链中的各个 Class 上。`SetMember` 会覆盖已有 Object field，或者按名称动态创建一个新 field。
 
@@ -701,7 +703,7 @@ GC 根包括 VM 值栈、常量表、全局表、当前 closure、当前变参�
 
 4. **模块与加载**（中等到较大难度）
 
-   模块基础已经存在：Compiler 可多次编译独立 chunk，chunk 本身是 ClosureObject；VM 具有 globals、共享代码和常量/原型区，宿主也能注入 CFunction 与 Class。剩余工作主要是 ModuleObject、模块自己的名称环境、文件查找与加载入口、模块缓存、循环导入状态，以及导出规则。它不是从零重做前后端，但仍需确定模块字段读写如何映射到字节码。预计约 4–8 天。
+   模块基础已经存在：Compiler 可多次编译独立 chunk，chunk 本身是 ClosureObject，并通过独立 `CompiledUnit` 持有函数级代码和索引表；VM 具有 globals，宿主也能注入 CFunction 与 Class。剩余工作主要是 ModuleObject、模块自己的名称环境、文件查找与加载入口、模块缓存、循环导入状态，以及导出规则。它不是从零重做前后端，但仍需确定模块字段读写如何映射到字节码。预计约 4–8 天。
 
 5. **源码位置与调用栈**（中等难度）
 
@@ -709,6 +711,7 @@ GC 根包括 VM 值栈、常量表、全局表、当前 closure、当前变参�
 
 ### 13.4 后续与可选能力
 
+- 低优先级字节码扩展：为无条件跳转新增 `[opcode:6][Bx:26]` 的 `iBx` 格式，把单函数跳转目标上限从 18 位提高到 26 位。当前 `JumpIfFalse` / `JumpIfTrue` 的 `A` 字段不是冗余字段，而是条件所在的明确寄存器；寄存器 VM 没有独立的运行时表达式栈顶，`Stack::slots` 的物理末尾还可能保留已被编译器回收的旧临时值，因此不能简单去掉 `A` 并改读现有栈尾。编译器额外生成 `Push A`、再由 `JumpIfFalse iBx` / `JumpIfTrue iBx` 读取并弹出真正物理栈顶，在当前调用帧布局下可以实现，但 A 只是被移到前一条指令；两条指令在每条路径上都要分派，还增加一次 16 字节 `Value` 复制、vector push/pop 和字节码栈平衡约束，不适合仅为长跳转给寄存器 VM 引入。若以后确实需要 26 位条件跳转，优先改成 Lua 风格的 `TestFalse A` / `TestTrue A` 加下一条 `Jump iBx`：`Test` 仍读取任意条件寄存器，并根据真值执行或跳过后一条长跳转，因此不跳转路径只分派一条指令。统一采用这种形式会让条件分支占用两条编码；若届时性能测试证明值得，也可保留短 `iABx` 条件跳转，仅对超范围目标做长跳转展开和指令布局松弛。
 - Map/字典及其原生扩展；下标行为复用元方法协议。
 - 可选的 `super` 便利语法；父实现已经可以通过 `Base.method(receiver, arguments)` 明确调用，因此它只会是避免硬编码直接父类名的语法糖，不是继承功能的前置条件。
 - `for` 和迭代协议；应建立在元方法和通用容器协议稳定之后。

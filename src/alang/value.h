@@ -13,6 +13,7 @@
 namespace alang {
 
 struct VM;
+struct CompiledUnit;
 class GarbageCollector;
 struct ClosureObject;
 struct UpvalueObject;
@@ -365,6 +366,8 @@ struct ClosureObject final : Object {
     };
 
     Kind kind;
+    CompiledUnit* unit;
+    std::size_t function;
     union {
         std::uint64_t entry;
         alang::CFunction c_function;
@@ -373,11 +376,19 @@ struct ClosureObject final : Object {
     bool variadic;
     std::vector<UpvalueObject*> upvalues;
 
+    ClosureObject(CompiledUnit* unit, std::size_t function, std::uint64_t entry, std::size_t arity,
+        bool variadic = false)
+        : kind(Kind::Bytecode), unit(unit), function(function), entry(entry), arity(arity), variadic(variadic) {
+        assert(unit != nullptr);
+    }
+
+    // Only useful for detached metadata tests. Executable bytecode closures are
+    // always created by VM with a CompiledUnit.
     ClosureObject(std::uint64_t entry, std::size_t arity, bool variadic = false)
-        : kind(Kind::Bytecode), entry(entry), arity(arity), variadic(variadic) {}
+        : kind(Kind::Bytecode), unit(nullptr), function(0), entry(entry), arity(arity), variadic(variadic) {}
 
     ClosureObject(alang::CFunction function, std::size_t arity)
-        : kind(Kind::CFunction), c_function(function), arity(arity), variadic(true) {
+        : kind(Kind::CFunction), unit(nullptr), function(0), c_function(function), arity(arity), variadic(true) {
         assert(c_function != nullptr);
     }
 
