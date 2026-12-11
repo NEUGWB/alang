@@ -1,0 +1,26 @@
+# alang
+
+alang 是一个使用 C++17 实现的实验性动态脚本语言。目前包含表达式与控制流、词法作用域、闭包、多返回值与变参、Class/Object 和单继承、CFunction、追踪式 GC，以及支持 `yield` 的有栈 Thread。
+
+## 构建与运行
+
+开发环境需要 Visual Studio 2022、Desktop development with C++ 工作负载和 PowerShell。项目根目录的构建脚本会自动进入 x64 MSVC 环境：
+
+```powershell
+.\build.ps1 -Target al
+.\build.ps1 -Target all-tests
+```
+
+生成的解释器位于 `build/al.exe`：
+
+```powershell
+.\build\al.exe path\to\program.al arg1 arg2
+.\build\al.exe -c "print('hello')"
+```
+
+## 文档
+
+- [语法、运行时与构建说明](docs/grammar.md)
+- [实现路线图与 TODO 优先级](docs/roadmap.md)
+- [CFunction 扩展指南](docs/cfunction-extension.md)
+- [VS Code 语法高亮](editors/vscode/README.md)
