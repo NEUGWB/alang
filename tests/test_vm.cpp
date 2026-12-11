@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
+#include <limits>
 #include <vector>
 
 using namespace alang;
@@ -111,6 +112,37 @@ static void test_conditional_jumps_evaluate_truthiness() {
     };
     invalid_vm.run();
     assert(invalid_vm.error.find("number cannot be converted to bool") != std::string::npos);
+}
+
+static void test_int64_arithmetic_and_comparison_precision() {
+    constexpr std::int64_t exactly_representable = 9007199254740992LL;
+    const Value lower(exactly_representable);
+    const Value upper(exactly_representable + 1);
+    const Value one(static_cast<std::int64_t>(1));
+    const char* error = nullptr;
+
+    const Value sum = arith_eval(Op::Add, lower, one, error);
+    assert(error == nullptr);
+    assert(sum.is_int());
+    assert(sum.as_int() == exactly_representable + 1);
+
+    assert(!cmp_eval('=', lower, upper, error).as_bool());
+    assert(error == nullptr);
+    assert(cmp_eval('<', lower, upper, error).as_bool());
+    assert(error == nullptr);
+
+    const Value rounded_float(static_cast<double>(exactly_representable));
+    assert(!cmp_eval('=', upper, rounded_float, error).as_bool());
+    assert(error == nullptr);
+    assert(cmp_eval('>', upper, rounded_float, error).as_bool());
+    assert(error == nullptr);
+
+    const Value max_int(std::numeric_limits<std::int64_t>::max());
+    const Value rounded_above_max(static_cast<double>(std::numeric_limits<std::int64_t>::max()));
+    assert(!cmp_eval('=', max_int, rounded_above_max, error).as_bool());
+    assert(error == nullptr);
+    assert(cmp_eval('<', max_int, rounded_above_max, error).as_bool());
+    assert(error == nullptr);
 }
 
 static void test_call_function_value() {
@@ -356,6 +388,7 @@ int main() {
     test_call_add();
     test_call_multi_ret();
     test_conditional_jumps_evaluate_truthiness();
+    test_int64_arithmetic_and_comparison_precision();
     test_call_function_value();
     test_function_field_and_receiver_method();
     test_host_call_api();

@@ -150,43 +150,68 @@ Value arith_eval(Op op, const Value& lhs, const Value& rhs, const char*& out_err
         out_error = "arithmetic operand must be int or float";
         return Value::null();
     }
-    const bool to_float = lf || rf;
-    const double dl = lf ? lhs.as_float() : (double)lhs.as_int();
-    const double dr = rf ? rhs.as_float() : (double)rhs.as_int();
+
+    if (!lf && !rf) {
+        const std::int64_t left = lhs.as_int();
+        const std::int64_t right = rhs.as_int();
+        switch (op) {
+            case Op::Add:
+                return Value(left + right);
+            case Op::Sub:
+                return Value(left - right);
+            case Op::Mul:
+                return Value(left * right);
+            case Op::Div:
+                if (right == 0) {
+                    out_error = "division by zero";
+                    return Value::null();
+                }
+                return Value(left / right);
+            case Op::IDiv:
+            case Op::Mod: {
+                if (right == 0) {
+                    out_error = "division by zero";
+                    return Value::null();
+                }
+                if (left == std::numeric_limits<std::int64_t>::min() && right == -1) {
+                    out_error = "integer division overflow";
+                    return Value::null();
+                }
+                std::int64_t quotient = left / right;
+                const std::int64_t remainder = left % right;
+                if (remainder != 0 && ((remainder < 0) != (right < 0))) {
+                    --quotient;
+                }
+                return op == Op::IDiv ? Value(quotient) : Value(left - quotient * right);
+            }
+            default:
+                out_error = "unknown arithmetic operator";
+                return Value::null();
+        }
+    }
+
+    const double left = lf ? lhs.as_float() : static_cast<double>(lhs.as_int());
+    const double right = rf ? rhs.as_float() : static_cast<double>(rhs.as_int());
     switch (op) {
         case Op::Add:
-            return to_float ? Value(dl + dr) : Value(lhs.as_int() + rhs.as_int());
+            return Value(left + right);
         case Op::Sub:
-            return to_float ? Value(dl - dr) : Value(lhs.as_int() - rhs.as_int());
+            return Value(left - right);
         case Op::Mul:
-            return to_float ? Value(dl * dr) : Value(lhs.as_int() * rhs.as_int());
+            return Value(left * right);
         case Op::Div:
-            if (dr == 0.0) {
+            if (right == 0.0) {
                 out_error = "division by zero";
                 return Value::null();
             }
-            return to_float ? Value(dl / dr) : Value(lhs.as_int() / rhs.as_int());
+            return Value(left / right);
         case Op::IDiv:
         case Op::Mod: {
-            if (dr == 0.0) {
+            if (right == 0.0) {
                 out_error = "division by zero";
                 return Value::null();
             }
-            if (to_float) {
-                const double quotient = std::floor(dl / dr);
-                return op == Op::IDiv ? Value(quotient) : Value(dl - quotient * dr);
-            }
-            const std::int64_t left = lhs.as_int();
-            const std::int64_t right = rhs.as_int();
-            if (left == std::numeric_limits<std::int64_t>::min() && right == -1) {
-                out_error = "integer division overflow";
-                return Value::null();
-            }
-            std::int64_t quotient = left / right;
-            const std::int64_t remainder = left % right;
-            if (remainder != 0 && ((remainder < 0) != (right < 0))) {
-                --quotient;
-            }
+            const double quotient = std::floor(left / right);
             return op == Op::IDiv ? Value(quotient) : Value(left - quotient * right);
         }
         default:
@@ -261,15 +286,73 @@ Value unary_eval(Op op, const Value& operand, const char*& out_error) {
     return Value::null();
 }
 
+enum class NumericOrder {
+    Less,
+    Equal,
+    Greater,
+    Unordered,
+};
+
+NumericOrder compare_int_float(std::int64_t integer, double floating) noexcept {
+    if (std::isnan(floating)) {
+        return NumericOrder::Unordered;
+    }
+
+    constexpr double int64_min = -9223372036854775808.0;
+    constexpr double int64_limit = 9223372036854775808.0;
+    if (floating < int64_min) {
+        return NumericOrder::Greater;
+    }
+    if (floating >= int64_limit) {
+        return NumericOrder::Less;
+    }
+
+    const std::int64_t truncated = static_cast<std::int64_t>(floating);
+    if (integer < truncated) {
+        return NumericOrder::Less;
+    }
+    if (integer > truncated) {
+        return NumericOrder::Greater;
+    }
+
+    const double integral = static_cast<double>(truncated);
+    if (floating == integral) {
+        return NumericOrder::Equal;
+    }
+    return floating > integral ? NumericOrder::Less : NumericOrder::Greater;
+}
+
+NumericOrder compare_numeric(const Value& lhs, const Value& rhs) noexcept {
+    if (lhs.is_int() && rhs.is_int()) {
+        const std::int64_t left = lhs.as_int();
+        const std::int64_t right = rhs.as_int();
+        return left < right ? NumericOrder::Less : left > right ? NumericOrder::Greater : NumericOrder::Equal;
+    }
+    if (lhs.is_int()) {
+        return compare_int_float(lhs.as_int(), rhs.as_float());
+    }
+    if (rhs.is_int()) {
+        const NumericOrder order = compare_int_float(rhs.as_int(), lhs.as_float());
+        return order == NumericOrder::Less      ? NumericOrder::Greater
+               : order == NumericOrder::Greater ? NumericOrder::Less
+                                                : order;
+    }
+
+    const double left = lhs.as_float();
+    const double right = rhs.as_float();
+    if (std::isnan(left) || std::isnan(right)) {
+        return NumericOrder::Unordered;
+    }
+    return left < right ? NumericOrder::Less : left > right ? NumericOrder::Greater : NumericOrder::Equal;
+}
+
 Value cmp_eval(char op, const Value& lhs, const Value& rhs, const char*& out_error) {
     out_error = nullptr;
     const bool numeric = (lhs.is_int() || lhs.is_float()) && (rhs.is_int() || rhs.is_float());
     if (op == '=' || op == '!') {
         bool equal = false;
         if (numeric) {
-            const double left = lhs.is_float() ? lhs.as_float() : (double)lhs.as_int();
-            const double right = rhs.is_float() ? rhs.as_float() : (double)rhs.as_int();
-            equal = left == right;
+            equal = compare_numeric(lhs, rhs) == NumericOrder::Equal;
         } else if (lhs.is_string() && rhs.is_string()) {
             equal = lhs.as_string_view() == rhs.as_string_view();
         } else if (lhs.type == rhs.type) {
@@ -302,20 +385,19 @@ Value cmp_eval(char op, const Value& lhs, const Value& rhs, const char*& out_err
 
     bool result = false;
     if (numeric) {
-        const double dl = lhs.is_float() ? lhs.as_float() : (double)lhs.as_int();
-        const double dr = rhs.is_float() ? rhs.as_float() : (double)rhs.as_int();
+        const NumericOrder order = compare_numeric(lhs, rhs);
         switch (op) {
             case '<':
-                result = dl < dr;
+                result = order == NumericOrder::Less;
                 break;
             case 'm':
-                result = dl <= dr;
+                result = order == NumericOrder::Less || order == NumericOrder::Equal;
                 break;
             case '>':
-                result = dl > dr;
+                result = order == NumericOrder::Greater;
                 break;
             case 'g':
-                result = dl >= dr;
+                result = order == NumericOrder::Greater || order == NumericOrder::Equal;
                 break;
             default:
                 out_error = "unknown comparison operator";
