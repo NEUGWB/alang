@@ -17,16 +17,16 @@ using alang::test::loadfile;
 using alang::test::StdoutCapture;
 
 static CompiledUnit& compiled_unit(VM& vm, int slot) {
-    assert(vm.stack.at(slot).is_bytecode_function());
-    CompiledUnit* unit = vm.stack.at(slot).as_closure()->unit;
+    assert(vm.current_thread()->stack.at(slot).is_bytecode_function());
+    CompiledUnit* unit = vm.current_thread()->stack.at(slot).as_closure()->unit;
     assert(unit != nullptr);
     return *unit;
 }
 
 static int native_method_echo(VM& vm) {
-    assert(vm.stack.local(0).is_instance());
-    assert(vm.stack.local(1).is_string());
-    vm.stack.set_local(0, vm.stack.local(1));
+    assert(vm.current_thread()->stack.local(0).is_instance());
+    assert(vm.current_thread()->stack.local(1).is_string());
+    vm.current_thread()->stack.set_local(0, vm.current_thread()->stack.local(1));
     return 1;
 }
 
@@ -37,9 +37,9 @@ static void test_compile_and_run_program() {
     const int total_slot = loadfile(compiler, "compiler/compile_and_run.al");
     assert(vm.call(total_slot));
 
-    assert(vm.error.empty());
-    assert(vm.stack.local(total_slot).is_int());
-    assert(vm.stack.local(total_slot).as_int() == 15);
+    assert(vm.current_thread()->error.empty());
+    assert(vm.current_thread()->stack.local(total_slot).is_int());
+    assert(vm.current_thread()->stack.local(total_slot).as_int() == 15);
 
     const std::vector<std::string> expected = {
         "15",
@@ -61,7 +61,7 @@ static void test_boolean_operations() {
     StdoutCapture output;
     assert(dofile(vm, "compiler/boolean_operations.al"));
 
-    assert(vm.error.empty());
+    assert(vm.current_thread()->error.empty());
     const std::vector<std::string> expected = {
         "true",  // true and true
         "false", // true and false
@@ -94,7 +94,7 @@ static void assert_bool_runtime_error(std::string_view filename) {
     VM vm;
     assert(!dofile(vm, filename));
 
-    assert(vm.error.find("number cannot be converted to bool") != std::string::npos);
+    assert(vm.current_thread()->error.find("number cannot be converted to bool") != std::string::npos);
 }
 
 static void test_number_cannot_convert_to_bool() {
@@ -131,9 +131,9 @@ static void test_if_statement() {
     const int result_slot = loadfile(compiler, "compiler/if_statement.al");
     assert(vm.call(result_slot));
 
-    assert(vm.error.empty());
-    assert(vm.stack.local(result_slot).is_int());
-    assert(vm.stack.local(result_slot).as_int() == 2);
+    assert(vm.current_thread()->error.empty());
+    assert(vm.current_thread()->stack.local(result_slot).is_int());
+    assert(vm.current_thread()->stack.local(result_slot).as_int() == 2);
     const std::vector<std::string> expected = {
         "2",
         "else",
@@ -158,7 +158,7 @@ static void test_block_scopes_and_closed_upvalues() {
     }
     assert(close_count >= 4);
     assert(vm.call(chunk));
-    assert(vm.error.empty());
+    assert(vm.current_thread()->error.empty());
 
     const std::vector<std::string> expected = {
         "standalone-inner",
@@ -206,7 +206,7 @@ while (true) {
         }
     }
     assert(no_capture_vm.call(no_capture_chunk));
-    assert(no_capture_vm.error.empty());
+    assert(no_capture_vm.current_thread()->error.empty());
 }
 
 static void test_returns_close_upvalues_only_when_compiled() {
@@ -224,7 +224,7 @@ return identity(42)
         }
     }
     assert(plain_vm.call(plain_chunk));
-    assert(plain_vm.stack.at(plain_chunk).as_int() == 42);
+    assert(plain_vm.current_thread()->stack.at(plain_chunk).as_int() == 42);
 
     VM captured_vm;
     Compiler captured_compiler(captured_vm);
@@ -255,8 +255,8 @@ return choose(true)
     }
     assert(found_deferred_close);
     assert(captured_vm.call(captured_chunk));
-    assert(captured_vm.error.empty());
-    assert(captured_vm.stack.at(captured_chunk).as_int() == 41);
+    assert(captured_vm.current_thread()->error.empty());
+    assert(captured_vm.current_thread()->stack.at(captured_chunk).as_int() == 41);
 }
 
 static void test_runtime_error_unwind_closes_upvalues() {
@@ -274,11 +274,11 @@ return holder, fail
 )")
             .parse_program());
     assert(vm.call(chunk));
-    assert(vm.error.empty());
+    assert(vm.current_thread()->error.empty());
 
-    ArrayObject* holder = static_cast<ArrayObject*>(vm.stack.at(chunk).as_instance());
+    ArrayObject* holder = static_cast<ArrayObject*>(vm.current_thread()->stack.at(chunk).as_instance());
     assert(vm.call(chunk + 1) == false);
-    assert(vm.error.find("division by zero") != std::string::npos);
+    assert(vm.current_thread()->error.find("division by zero") != std::string::npos);
     assert(holder->elements.size() == 1);
     ClosureObject* saved = holder->elements[0].as_closure();
     assert(saved->upvalues.size() == 1);
@@ -292,9 +292,9 @@ static void test_register_reuse() {
         Compiler compiler(vm);
         const int chunk = compiler.compile(Parser(source).parse_program());
         assert(vm.call(chunk));
-        assert(vm.error.empty());
-        assert(vm.stack.local(chunk).is_int());
-        assert(vm.stack.local(chunk).as_int() == expected);
+        assert(vm.current_thread()->error.empty());
+        assert(vm.current_thread()->stack.local(chunk).is_int());
+        assert(vm.current_thread()->stack.local(chunk).as_int() == expected);
     };
 
     std::string long_expression = "return 1";
@@ -371,9 +371,9 @@ return first(), second()
 )")
             .parse_program());
     assert(closure_vm.call(closure_chunk));
-    assert(closure_vm.error.empty());
-    assert(closure_vm.stack.local(closure_chunk).as_int() == 11);
-    assert(closure_vm.stack.local(closure_chunk + 1).as_int() == 22);
+    assert(closure_vm.current_thread()->error.empty());
+    assert(closure_vm.current_thread()->stack.local(closure_chunk).as_int() == 11);
+    assert(closure_vm.current_thread()->stack.local(closure_chunk + 1).as_int() == 22);
 
     VM evaluation_vm;
     Compiler evaluation_compiler(evaluation_vm);
@@ -400,10 +400,10 @@ return arithmetic, called, argument
 )")
             .parse_program());
     assert(evaluation_vm.call(evaluation_chunk));
-    assert(evaluation_vm.error.empty());
-    assert(evaluation_vm.stack.local(evaluation_chunk).as_int() == 11);
-    assert(evaluation_vm.stack.local(evaluation_chunk + 1).as_string_view() == "first");
-    assert(evaluation_vm.stack.local(evaluation_chunk + 2).as_int() == 30);
+    assert(evaluation_vm.current_thread()->error.empty());
+    assert(evaluation_vm.current_thread()->stack.local(evaluation_chunk).as_int() == 11);
+    assert(evaluation_vm.current_thread()->stack.local(evaluation_chunk + 1).as_string_view() == "first");
+    assert(evaluation_vm.current_thread()->stack.local(evaluation_chunk + 2).as_int() == 30);
 }
 
 static void test_target_registers_and_constant_reuse() {
@@ -416,8 +416,8 @@ static void test_target_registers_and_constant_reuse() {
         assert(GET_OP(instruction) != Op::Move);
     }
     assert(expression_vm.call(expression_chunk));
-    assert(expression_vm.error.empty());
-    assert(expression_vm.stack.local(expression_chunk).as_int() == 3);
+    assert(expression_vm.current_thread()->error.empty());
+    assert(expression_vm.current_thread()->stack.local(expression_chunk).as_int() == 3);
 
     VM constants_vm;
     const std::size_t permanent_objects = constants_vm.gc.object_count();
@@ -459,8 +459,8 @@ return integer1 + integer2
     assert(constants_vm.gc.object_count() == permanent_objects + 3);
 
     assert(constants_vm.call(constants_chunk));
-    assert(constants_vm.error.empty());
-    assert(constants_vm.stack.local(constants_chunk).as_int() == 2);
+    assert(constants_vm.current_thread()->error.empty());
+    assert(constants_vm.current_thread()->stack.local(constants_chunk).as_int() == 2);
 }
 
 static void test_while_break_and_continue() {
@@ -468,7 +468,7 @@ static void test_while_break_and_continue() {
     StdoutCapture output;
     assert(dofile(vm, "compiler/while_break_continue.al"));
 
-    assert(vm.error.empty());
+    assert(vm.current_thread()->error.empty());
     const std::vector<std::string> expected = {
         "5",
         "8",
@@ -481,7 +481,7 @@ static void test_nested_while() {
     StdoutCapture output;
     assert(dofile(vm, "compiler/nested_while.al"));
 
-    assert(vm.error.empty());
+    assert(vm.current_thread()->error.empty());
     const std::vector<std::string> expected = {
         "3",
         "23",
@@ -496,9 +496,9 @@ static void test_function_definition_and_call() {
     const int add_slot = loadfile(compiler, "compiler/function_definition_call.al");
     assert(vm.call(add_slot));
 
-    assert(vm.error.empty());
-    assert(vm.stack.local(add_slot).is_function());
-    const ClosureObject* add = vm.stack.local(add_slot).as_closure();
+    assert(vm.current_thread()->error.empty());
+    assert(vm.current_thread()->stack.local(add_slot).is_function());
+    const ClosureObject* add = vm.current_thread()->stack.local(add_slot).as_closure();
     const std::uint64_t add_entry = add->entry;
     assert(add->unit != nullptr);
     assert(add->function < add->unit->function_prototypes.size());
@@ -519,7 +519,7 @@ static void test_flexible_function_arguments() {
     StdoutCapture output;
     assert(dofile(vm, "compiler/flexible_function_arguments.al"));
 
-    assert(vm.error.empty());
+    assert(vm.current_thread()->error.empty());
     const std::vector<std::string> expected = {
         "1",
         "2",
@@ -544,7 +544,7 @@ static void test_variadic_functions_and_forwarding() {
     StdoutCapture output;
     assert(dofile(vm, "compiler/variadic_functions.al"));
 
-    assert(vm.error.empty());
+    assert(vm.current_thread()->error.empty());
     const std::vector<std::string> expected = {
         "1", "2", "null", // declaration captures ... and pads the missing value
         "3", "4",         // assignment captures ... and ignores the extra value
@@ -561,7 +561,7 @@ static void test_variadic_c_functions_and_methods() {
     StdoutCapture output;
     assert(dofile(vm, "compiler/variadic_c_functions.al"));
 
-    assert(vm.error.empty());
+    assert(vm.current_thread()->error.empty());
     const std::vector<std::string> expected = {
         "4", "prefix", "3",              // array.create CFunction receives prefix plus every expanded value
         "4", "object of Collector", "6", // ... starts with the method receiver
@@ -578,7 +578,7 @@ static void test_recursive_function() {
     StdoutCapture output;
     assert(dofile(vm, "compiler/recursive_function.al"));
 
-    assert(vm.error.empty());
+    assert(vm.current_thread()->error.empty());
     const std::vector<std::string> expected = {
         "120",
     };
@@ -590,7 +590,7 @@ static void test_function_implicit_return_and_call_statement() {
     StdoutCapture output;
     assert(dofile(vm, "compiler/implicit_return.al"));
 
-    assert(vm.error.empty());
+    assert(vm.current_thread()->error.empty());
     const std::vector<std::string> expected = {
         "called",
         "returned",
@@ -604,7 +604,7 @@ static void test_anonymous_functions() {
     StdoutCapture output;
     assert(dofile(vm, "compiler/anonymous_functions.al"));
 
-    assert(vm.error.empty());
+    assert(vm.current_thread()->error.empty());
     const std::vector<std::string> expected = {
         "42",
         "15",
@@ -620,7 +620,7 @@ static void test_multiple_assignment_and_returns() {
     StdoutCapture output;
     assert(dofile(vm, "compiler/multiple_assignment.al"));
 
-    assert(vm.error.empty());
+    assert(vm.current_thread()->error.empty());
     const std::vector<std::string> expected = {
         "2", "1",                             // overlap-safe swap
         "10", "20",                           // expanded final call
@@ -641,7 +641,7 @@ static void test_multiple_variable_declaration() {
     StdoutCapture output;
     assert(dofile(vm, "compiler/multiple_variable_declaration.al"));
 
-    assert(vm.error.empty());
+    assert(vm.current_thread()->error.empty());
     const std::vector<std::string> expected = {
         "10", "20",         // matching declaration and expanded call
         "10", "20", "null", // missing value is padded
@@ -662,7 +662,7 @@ static void test_lua_style_closures_and_multilevel_upvalues() {
     const int l4_slot = first_counter_slot + 3;
     const int get_slot = first_counter_slot + 4;
 
-    assert(vm.error.empty());
+    assert(vm.current_thread()->error.empty());
     const std::vector<std::string> expected = {
         "27", // inner closure called while its parent frame is open
         "12", "15", "101",
@@ -674,28 +674,28 @@ static void test_lua_style_closures_and_multilevel_upvalues() {
     };
     assert(output.lines() == expected);
 
-    ClosureObject* first_counter = vm.stack.at(first_counter_slot).as_closure();
-    ClosureObject* second_counter = vm.stack.at(second_counter_slot).as_closure();
+    ClosureObject* first_counter = vm.current_thread()->stack.at(first_counter_slot).as_closure();
+    ClosureObject* second_counter = vm.current_thread()->stack.at(second_counter_slot).as_closure();
     assert(first_counter->upvalues.size() == 1);
     assert(second_counter->upvalues.size() == 1);
     assert(!first_counter->upvalues[0]->is_open());
     assert(!second_counter->upvalues[0]->is_open());
     assert(first_counter->upvalues[0] != second_counter->upvalues[0]);
 
-    ClosureObject* shared = vm.stack.at(shared_slot).as_closure();
+    ClosureObject* shared = vm.current_thread()->stack.at(shared_slot).as_closure();
     assert(shared->upvalues.size() == 2);
     ClosureObject* increment = shared->upvalues[0]->closed.as_closure();
     ClosureObject* read = shared->upvalues[1]->closed.as_closure();
     assert(increment->upvalues[0] == read->upvalues[0]);
     assert(!increment->upvalues[0]->is_open());
 
-    ClosureObject* l4 = vm.stack.at(l4_slot).as_closure();
+    ClosureObject* l4 = vm.current_thread()->stack.at(l4_slot).as_closure();
     assert(l4->upvalues.size() == 3);
     for (UpvalueObject* upvalue : l4->upvalues) {
         assert(!upvalue->is_open());
     }
 
-    ClosureObject* get = vm.stack.at(get_slot).as_closure();
+    ClosureObject* get = vm.current_thread()->stack.at(get_slot).as_closure();
     assert(!get->upvalues[0]->is_open());
     assert(get->upvalues[0]->closed.is_int());
     assert(get->upvalues[0]->closed.as_int() == 42);
@@ -706,7 +706,7 @@ static void test_string_members() {
     StdoutCapture output;
     assert(dofile(vm, "compiler/string_members.al"));
 
-    assert(vm.error.empty());
+    assert(vm.current_thread()->error.empty());
     const std::vector<std::string> expected = {
         "5", "ell", "lo", "ell", "hello", "", "", "", "",
         "hello", // sub 返回新字符串，不修改接收者
@@ -740,12 +740,14 @@ static void test_class_and_object_runtime() {
     const bool called = vm.call(class_slot);
     assert(called);
 
-    assert(vm.error.empty());
-    assert(vm.stack.at(class_slot).is_class());
-    assert(vm.stack.at(first_slot).is_instance());
-    assert(vm.stack.at(second_slot).is_instance());
-    assert(vm.stack.at(first_slot).as_instance() != vm.stack.at(second_slot).as_instance());
-    assert(vm.stack.at(first_slot).as_instance()->class_value == vm.stack.at(class_slot).as_class());
+    assert(vm.current_thread()->error.empty());
+    assert(vm.current_thread()->stack.at(class_slot).is_class());
+    assert(vm.current_thread()->stack.at(first_slot).is_instance());
+    assert(vm.current_thread()->stack.at(second_slot).is_instance());
+    assert(vm.current_thread()->stack.at(first_slot).as_instance() !=
+           vm.current_thread()->stack.at(second_slot).as_instance());
+    assert(vm.current_thread()->stack.at(first_slot).as_instance()->class_value ==
+           vm.current_thread()->stack.at(class_slot).as_class());
 
     const std::vector<std::string> expected = {
         "class Counter",
@@ -778,12 +780,12 @@ static void test_class_inheritance() {
     Compiler compiler(vm);
     const int result_slot = loadfile(compiler, "compiler/class_inheritance.al");
     assert(vm.call(result_slot));
-    assert(vm.error.empty());
+    assert(vm.current_thread()->error.empty());
 
-    ClassObject* base = vm.stack.at(result_slot).as_class();
-    ClassObject* middle = vm.stack.at(result_slot + 1).as_class();
-    ClassObject* child = vm.stack.at(result_slot + 2).as_class();
-    ObjectInstance* instance = vm.stack.at(result_slot + 3).as_instance();
+    ClassObject* base = vm.current_thread()->stack.at(result_slot).as_class();
+    ClassObject* middle = vm.current_thread()->stack.at(result_slot + 1).as_class();
+    ClassObject* child = vm.current_thread()->stack.at(result_slot + 2).as_class();
+    ObjectInstance* instance = vm.current_thread()->stack.at(result_slot + 3).as_instance();
     assert(base->base == nullptr);
     assert(middle->base == base);
     assert(child->base == middle);
@@ -808,14 +810,14 @@ static void test_class_inheritance() {
 static void assert_function_runtime_error(std::string_view filename, const std::string& expected_error) {
     VM vm;
     assert(!dofile(vm, filename));
-    assert(vm.error.find(expected_error) != std::string::npos);
+    assert(vm.current_thread()->error.find(expected_error) != std::string::npos);
 }
 
 static void assert_array_runtime_error(std::string_view filename, const std::string& expected_error) {
     VM vm;
     register_array(vm);
     assert(!dofile(vm, filename));
-    assert(vm.error.find(expected_error) != std::string::npos);
+    assert(vm.current_thread()->error.find(expected_error) != std::string::npos);
 }
 
 static void test_multiple_compile_chunks() {
@@ -824,9 +826,9 @@ static void test_multiple_compile_chunks() {
     Compiler compiler(vm);
 
     const int first_slot = loadfile(compiler, "compiler/chunks_first.al");
-    ClosureObject* first_closure = vm.stack.at(first_slot).as_closure();
+    ClosureObject* first_closure = vm.current_thread()->stack.at(first_slot).as_closure();
     const int second_slot = loadfile(compiler, "compiler/chunks_second.al");
-    ClosureObject* second_closure = vm.stack.at(second_slot).as_closure();
+    ClosureObject* second_closure = vm.current_thread()->stack.at(second_slot).as_closure();
 
     assert(first_slot == 0);
     assert(second_slot == 1);
@@ -836,12 +838,12 @@ static void test_multiple_compile_chunks() {
     // first 并不在栈顶；调用它时，后面的 second closure 必须保留。
     const bool called_first = vm.call(first_slot);
     assert(called_first);
-    assert(vm.stack.size() == 1);
-    assert(vm.stack.at(first_slot).is_function());
-    assert(vm.stack.at(first_slot).as_closure() == second_closure);
+    assert(vm.current_thread()->stack.size() == 1);
+    assert(vm.current_thread()->stack.at(first_slot).is_function());
+    assert(vm.current_thread()->stack.at(first_slot).as_closure() == second_closure);
     const bool called_second = vm.call(first_slot);
     assert(called_second);
-    assert(vm.stack.size() == 0);
+    assert(vm.current_thread()->stack.size() == 0);
     assert((output.lines() == std::vector<std::string>{
                                   "first",
                                   "second",
@@ -857,15 +859,15 @@ static void test_multiple_compile_chunks() {
     assert(failed);
     vm.gc.collect();
     assert(vm.gc.object_count() <= object_count);
-    assert(vm.stack.size() == 0);
+    assert(vm.current_thread()->stack.size() == 0);
 
     const int result_slot = loadfile(compiler, "compiler/chunks_return.al");
-    assert(vm.stack.at(result_slot).is_function());
+    assert(vm.current_thread()->stack.at(result_slot).is_function());
     const bool called_returning = vm.call(result_slot);
     assert(called_returning);
-    assert(vm.stack.size() == result_slot + 1);
-    assert(vm.stack.at(result_slot).is_int());
-    assert(vm.stack.at(result_slot).as_int() == 42);
+    assert(vm.current_thread()->stack.size() == result_slot + 1);
+    assert(vm.current_thread()->stack.at(result_slot).is_int());
+    assert(vm.current_thread()->stack.at(result_slot).as_int() == 42);
 }
 
 static void test_vm_globals() {
@@ -920,18 +922,18 @@ static void test_builtin_print() {
     assert(value_text(*print) == "type=cfunction " + print_name);
 
     assert(dofile(vm, "compiler/builtin_print.al"));
-    assert(vm.error.empty());
+    assert(vm.current_thread()->error.empty());
     assert((output.lines() == std::vector<std::string>{
                                   "hello from alang",
                                   "null",
                                   print_name,
                               }));
 
-    vm.stack.push(*print);
+    vm.current_thread()->stack.push(*print);
     Value bytes = Value::from_bytes(vm.allocate<BytesObject>(std::vector<std::uint8_t>{1, 2, 3}));
-    vm.stack.push(bytes);
+    vm.current_thread()->stack.push(bytes);
     assert(vm.call(0, 1));
-    assert(vm.stack.size() == 0);
+    assert(vm.current_thread()->stack.size() == 0);
     assert(output.lines().back() == "[3 bytes]");
 }
 
@@ -948,7 +950,7 @@ static void test_builtin_array() {
     assert(array_class->as_class()->find_method("resize") != nullptr);
 
     assert(dofile(vm, "compiler/builtin_array.al"));
-    assert(vm.error.empty());
+    assert(vm.current_thread()->error.empty());
     assert((output.lines() == std::vector<std::string>{
                                   "object of array",
                                   "0",
@@ -966,6 +968,44 @@ static void test_builtin_array() {
                               }));
 }
 
+static void test_builtin_thread() {
+    VM vm;
+    StdoutCapture output;
+    const Value* thread_class = vm.find_global(THREAD_GLOBAL_NAME);
+    assert(thread_class != nullptr);
+    assert(thread_class->is_class());
+    assert(!thread_class->as_class()->newable);
+    assert(thread_class->as_class()->find_field("create") != nullptr);
+    assert(thread_class->as_class()->find_field("current") != nullptr);
+    assert(thread_class->as_class()->find_method("run") != nullptr);
+    assert(thread_class->as_class()->find_field("ready")->as_int() == static_cast<int>(ThreadState::Ready));
+    assert(thread_class->as_class()->find_field("running")->as_int() == static_cast<int>(ThreadState::Running));
+    assert(thread_class->as_class()->find_field("dead")->as_int() == static_cast<int>(ThreadState::Dead));
+
+    assert(dofile(vm, "compiler/builtin_thread.al"));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{
+                                  "object of thread",
+                                  "true",
+                                  "1",
+                                  "0",
+                                  "1",
+                                  "2",
+                                  "object of thread",
+                                  "0",
+                                  "28",
+                                  "12",
+                                  "2",
+                                  "42",
+                                  "40",
+                                  "true",
+                                  "from worker",
+                                  "true",
+                                  "1",
+                                  "true",
+                              }));
+}
+
 static void test_class_temporary_root_during_method_allocation() {
     VM vm;
     StdoutCapture output;
@@ -973,7 +1013,7 @@ static void test_class_temporary_root_during_method_allocation() {
     const int chunk_slot = loadfile(compiler, "compiler/class_temporary_root.al");
     vm.gc.set_next_collection(vm.gc.allocated_bytes() + sizeof(ClassObject));
     assert(vm.call(chunk_slot));
-    assert(vm.error.empty());
+    assert(vm.current_thread()->error.empty());
     assert((output.lines() == std::vector<std::string>{"42"}));
 }
 
@@ -984,7 +1024,7 @@ static void test_c_function_method_override() {
     vm.define_global("nativeEcho", native);
 
     assert(dofile(vm, "compiler/c_function_method_override.al"));
-    assert(vm.error.empty());
+    assert(vm.current_thread()->error.empty());
     assert((output.lines() == std::vector<std::string>{
                                   "native",
                               }));
@@ -994,18 +1034,18 @@ static void test_chunk_varargs() {
     VM vm;
     Compiler compiler(vm);
     const int chunk = loadfile(compiler, "compiler/chunk_varargs.al");
-    const ClosureObject* closure = vm.stack.at(chunk).as_closure();
+    const ClosureObject* closure = vm.current_thread()->stack.at(chunk).as_closure();
     assert(closure->arity == 0);
     assert(closure->variadic);
 
-    vm.stack.push(vm.make_string("al.exe"));
-    vm.stack.push(vm.make_string("script.al"));
+    vm.current_thread()->stack.push(vm.make_string("al.exe"));
+    vm.current_thread()->stack.push(vm.make_string("script.al"));
     assert(vm.call(chunk, 2));
-    assert(vm.error.empty());
-    assert(vm.stack.size() == 3);
-    assert(vm.stack.at(0).as_string_view() == "al.exe");
-    assert(vm.stack.at(1).as_string_view() == "script.al");
-    assert(vm.stack.at(2).is_null());
+    assert(vm.current_thread()->error.empty());
+    assert(vm.current_thread()->stack.size() == 3);
+    assert(vm.current_thread()->stack.at(0).as_string_view() == "al.exe");
+    assert(vm.current_thread()->stack.at(1).as_string_view() == "script.al");
+    assert(vm.current_thread()->stack.at(2).is_null());
 }
 
 static void test_builtin_loaders() {
@@ -1014,20 +1054,20 @@ static void test_builtin_loaders() {
     const int chunk = loadfile(compiler, "compiler/builtin_loaders.al");
     const std::filesystem::path target =
         std::filesystem::path(__FILE__).parent_path() / "scripts" / "compiler" / "loader_target.al";
-    vm.stack.push(vm.make_string(target.string()));
-    vm.stack.push(vm.make_string("first"));
-    vm.stack.push(vm.make_string("second"));
+    vm.current_thread()->stack.push(vm.make_string(target.string()));
+    vm.current_thread()->stack.push(vm.make_string("first"));
+    vm.current_thread()->stack.push(vm.make_string("second"));
 
     assert(vm.call(chunk, 3));
-    assert(vm.error.empty());
-    assert(vm.stack.size() == 7);
-    assert(vm.stack.at(0).as_string_view() == target.string());
-    assert(vm.stack.at(1).as_string_view() == "first");
-    assert(vm.stack.at(2).as_string_view() == "second");
-    assert(vm.stack.at(3).is_null());
-    assert(vm.stack.at(4).as_string_view() == "first");
-    assert(vm.stack.at(5).as_string_view() == "second");
-    assert(vm.stack.at(6).is_null());
+    assert(vm.current_thread()->error.empty());
+    assert(vm.current_thread()->stack.size() == 7);
+    assert(vm.current_thread()->stack.at(0).as_string_view() == target.string());
+    assert(vm.current_thread()->stack.at(1).as_string_view() == "first");
+    assert(vm.current_thread()->stack.at(2).as_string_view() == "second");
+    assert(vm.current_thread()->stack.at(3).is_null());
+    assert(vm.current_thread()->stack.at(4).as_string_view() == "first");
+    assert(vm.current_thread()->stack.at(5).as_string_view() == "second");
+    assert(vm.current_thread()->stack.at(6).is_null());
 }
 
 static void test_compiled_unit_lifetime_and_function_local_code() {
@@ -1037,12 +1077,12 @@ static void test_compiled_unit_lifetime_and_function_local_code() {
     const std::size_t permanent_objects = vm.gc.object_count();
 
     for (int i = 0; i < 20; ++i) {
-        vm.stack.push(*dostring);
-        vm.stack.push(vm.make_string("return 1"));
+        vm.current_thread()->stack.push(*dostring);
+        vm.current_thread()->stack.push(vm.make_string("return 1"));
         assert(vm.call(0, 1));
-        assert(vm.stack.size() == 1);
-        assert(vm.stack.at(0).as_int() == 1);
-        vm.stack.truncate(0);
+        assert(vm.current_thread()->stack.size() == 1);
+        assert(vm.current_thread()->stack.at(0).as_int() == 1);
+        vm.current_thread()->stack.truncate(0);
         vm.gc.collect();
         assert(vm.gc.object_count() == permanent_objects);
     }
@@ -1060,7 +1100,7 @@ fun repeat(value) {
 return fun() { return choose(true) + repeat(0) }
 )")
             .parse_program());
-    CompiledUnit* unit = vm.stack.at(chunk).as_closure()->unit;
+    CompiledUnit* unit = vm.current_thread()->stack.at(chunk).as_closure()->unit;
     assert(unit != nullptr);
     assert(unit->function_prototypes.size() == 4);
     for (const FunctionPrototype& prototype : unit->function_prototypes) {
@@ -1073,12 +1113,12 @@ return fun() { return choose(true) + repeat(0) }
     }
 
     assert(vm.call(chunk));
-    assert(vm.stack.at(chunk).is_function());
-    assert(vm.stack.at(chunk).as_closure()->unit == unit);
+    assert(vm.current_thread()->stack.at(chunk).is_function());
+    assert(vm.current_thread()->stack.at(chunk).as_closure()->unit == unit);
     vm.gc.collect();
-    assert(vm.stack.at(chunk).as_closure()->unit == unit);
+    assert(vm.current_thread()->stack.at(chunk).as_closure()->unit == unit);
     assert(vm.call(chunk));
-    assert(vm.stack.at(chunk).as_int() == 4);
+    assert(vm.current_thread()->stack.at(chunk).as_int() == 4);
 
     VM class_vm;
     Compiler class_compiler(class_vm);
@@ -1089,14 +1129,14 @@ class Retained {
 return Retained
 )")
             .parse_program());
-    CompiledUnit* class_unit = class_vm.stack.at(class_chunk).as_closure()->unit;
+    CompiledUnit* class_unit = class_vm.current_thread()->stack.at(class_chunk).as_closure()->unit;
     assert(class_vm.call(class_chunk));
-    assert(class_vm.stack.at(class_chunk).is_class());
-    ClosureObject* method = class_vm.stack.at(class_chunk).as_class()->find_method("value");
+    assert(class_vm.current_thread()->stack.at(class_chunk).is_class());
+    ClosureObject* method = class_vm.current_thread()->stack.at(class_chunk).as_class()->find_method("value");
     assert(method != nullptr);
     assert(method->unit == class_unit);
     class_vm.gc.collect();
-    method = class_vm.stack.at(class_chunk).as_class()->find_method("value");
+    method = class_vm.current_thread()->stack.at(class_chunk).as_class()->find_method("value");
     assert(method != nullptr);
     assert(method->unit == class_unit);
 }
@@ -1162,6 +1202,7 @@ int main() {
     test_vm_globals();
     test_builtin_print();
     test_builtin_array();
+    test_builtin_thread();
     test_class_temporary_root_during_method_allocation();
     test_c_function_method_override();
     assert_bool_runtime_error("compiler/runtime_errors/bool_if_int.al");

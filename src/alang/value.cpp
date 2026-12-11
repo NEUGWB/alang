@@ -43,7 +43,9 @@ UpvalueObject::~UpvalueObject() {
 }
 
 void UpvalueObject::trace(GarbageCollector& collector) {
-    if (!is_open()) {
+    if (is_open()) {
+        collector.mark(open.thread);
+    } else {
         collector.mark(closed);
     }
 }

@@ -14,6 +14,7 @@ namespace alang {
 
 struct VM;
 struct CompiledUnit;
+struct Thread;
 class GarbageCollector;
 struct ClosureObject;
 struct UpvalueObject;
@@ -335,18 +336,25 @@ const FieldDefinition* find_field(const MemberDefinition& definition, std::strin
 
 const MethodDefinition* find_method(const MemberDefinition& definition, std::string_view name) noexcept;
 
-// Upvalue 在函数活动时只保存栈的绝对下标；对应调用帧返回时，值被搬到
-// closed 成员。使用下标而不是 Value*，不会受 Stack::slots 扩容影响。
+// Upvalue 在函数活动时保存所属 thread 和栈的绝对下标；对应调用帧返回时，
+// 值被搬到 closed 成员。使用下标而不是 Value*，不会受 Stack::slots 扩容影响。
 struct UpvalueObject final : Object {
     enum class State : std::uint8_t { Open, Closed };
 
+    struct OpenValue {
+        Thread* thread;
+        std::size_t stack_index;
+    };
+
     State state{State::Open};
     union {
-        std::size_t stack_index;
+        OpenValue open;
         Value closed;
     };
 
-    explicit UpvalueObject(std::size_t index) noexcept : state(State::Open), stack_index(index) {}
+    UpvalueObject(Thread* thread, std::size_t index) noexcept : state(State::Open), open{thread, index} {
+        assert(thread != nullptr);
+    }
 
     ~UpvalueObject() override;
 

@@ -525,6 +525,10 @@ VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任�
 
 `src/alang/array.h` 提供可选的原生 Class `array`。裸 `VM` 不认识数组；宿主应在编译使用数组的脚本前显式执行 `register_array(vm)`，由扩展自行向 globals 注册类型，不修改 VM 实现。数组由 `array.create(values...)` 创建，初始元素按实参顺序保存，零参数时仍创建空数组；实例提供 `push(value)`、`set(index, value)`、`get(index)`、`size()`、`resize(size)` 和 `clear()`。下标从 `0` 开始，`get`/`set` 要求下标是范围内的非负 `Int`。`set` 只替换已有元素，追加使用 `push`。`resize` 缩小时释放被移除的值，扩大时用 `null` 填充新位置。数组可保存任意 `Value`，变量复制数组时共享同一实例。`array.create` 是 Class 静态 CFunction 字段，不接收 receiver；其余操作是实例 method，VM 会把 Array Object 放入参数 0。原生实例沿用普通 Object 的成员分派，但由宿主派生的 `ArrayObject` 保存实际数据；`new array` 会在运行时报错，避免生成不带原生存储的普通 `ObjectInstance`。
 
+内置 Class `thread` 使用相同的原生 Object 扩展方式，但由 VM 自动注册。`thread.create(function)` 接收字节码 closure 或 CFunction，并返回持有该入口函数的 Thread Object；`thread.current()` 返回正在执行调用的 Thread Object，在顶层代码中是 main thread，在 worker 入口及其普通函数调用中是该 worker。对应的 C++ API 是 `VM::current_thread()`。`new thread` 不合法。`threadObject.run(arguments...)` 把所有显式实参转交入口函数，同步执行到返回，并把入口函数的零个、一个或多个返回值原样交给调用表达式；嵌套 `run` 返回后，`thread.current()` 会重新指向调用方。Thread 当前是一次性的：第一次 `run` 后进入 `Dead`，再次运行会产生运行时错误，暂不支持 `yield` 或恢复。
+
+Thread 状态以 Class field `thread.ready`、`thread.running`、`thread.dead` 暴露，对应整数 `0`、`1`、`2`。每个 Thread Object 的 `state` 字段保存当前值：创建后为 `thread.ready`，执行入口函数期间为 `thread.running`，返回或运行错误后为 `thread.dead`。运行时仍以内部 `ThreadState` 为可信状态并在状态切换时重写 Object field，因此脚本即使给 `threadObject.state` 赋值，也不能改变 thread 的真实执行状态。
+
 每个 VM 默认注册字符串 global `__version__`，内容采用 `alang 0.1.0 (build date, build time) [compiler architecture] on platform` 格式；例如在 VS 2022 的 64 位 Windows 构建中，`print(__version__)` 会输出类似 `alang 0.1.0 (Dec  9 2026, 18:00:00) [MSC v.1944 64 bit (AMD64)] on win32`。完整启动展示文本可以称为 interpreter banner，这个可查询的值本身称为 version string。VM 还注册单参数 `print` CFunction；string 直接输出内容，其他 Value 输出其普通文本表示，例如 `null`、`true`、`42`、`1.5`、`function@12`、`cfunction@0x7ff...`、`class Counter` 或 `object of Counter`，最后写入换行。CFunction 后的十六进制数是实际宿主函数入口地址；`object of Counter` 明确表示该值是 `Counter` Class 的 Object 实例。`print` 返回零个值，因而在单值上下文中，`var result = print('text')` 经 `AdjustResults` 补齐后得到 `null`。globals 可保存字符串、基本值、字节码 closure、CFunction、Class 或 Object，后续内置函数和加载入口沿用同一张表。
 
 一次编译若失败，尚未发布的 `CompiledUnit` 会失去临时 GC 根，后续收集即可整体回收，因此同一个 Compiler 与 VM 可以继续编译下一段代码。不同 chunk 当前不直接共享词法变量或编译存储，只共享 VM globals。模块名、模块缓存、导入解析与导出约定仍留给后续多文件层实现。
@@ -547,7 +551,7 @@ VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任�
 
 `Function` 与 `CFunction` 是不同的 `ValueType`，但都是可调用值，payload 开头都保存 `ClosureObject*`。`ClosureObject` 使用 `Kind` 标记实现类型；字节码 closure 保存 `CompiledUnit*`、函数原型索引和函数内入口，CFunction 保存 `int (*)(VM&)` C/C++ 函数指针。命名形参数量 `arity`、变参标记、GC 追踪和可调用性检查由两类函数共享。字节码 closure 还使用 `UpvalueObject*` 数组，CFunction 当前不捕获 upvalue。函数复制和赋值共享同一个 closure，函数相等比较采用 closure 对象身份。需要同步执行脚本 closure 的 CFunction 可以使用 `VM::call_from_c_function`；VM 会运行到该嵌套调用返回，再恢复原生调用帧、编译单元与函数索引，因而 `dostring`、`dofile` 以及它们的递归嵌套不会继续误执行外层帧。
 
-CFunction 同步执行并遵守与字节码函数一致的帧布局：命名参数位于当前帧 `local[0..arity)`，缺少的槽为 `null`；`vm.argument_count` 保存本次调用的实际参数数量，多出的实参继续位于后续 local，因此原生扩展可以读取全部实参，包括由 `...` 展开的参数。宿主函数把结果写入 `local[0..result_count)`，其 C++ 返回值表示结果数量。VM 随后把结果写回调用基址，调用点之后仍统一使用 `AdjustResults` 处理结果数量不匹配。CFunction 因此可以返回零个、一个或多个值，且普通调用、成员字段 callback、method override 和 `VM::call` 都走同一套分派。CFunction method 的 `argument_count` 和 `arity` 都包含位于参数 0 的 receiver，静态字段函数则不包含。嵌套调用返回时会恢复调用者的 `argument_count`。固定参数、变参、多返回值和 Class 注册的完整扩展示例见 [`cfunction-extension.md`](cfunction-extension.md)。
+CFunction 同步执行并遵守与字节码函数一致的帧布局：命名参数位于当前帧 `local[0..arity)`，缺少的槽为 `null`；`vm.current_thread()->argument_count` 保存本次调用的实际参数数量，多出的实参继续位于后续 local，因此原生扩展可以读取全部实参，包括由 `...` 展开的参数。宿主函数把结果写入 `local[0..result_count)`，其 C++ 返回值表示结果数量。VM 随后把结果写回调用基址，调用点之后仍统一使用 `AdjustResults` 处理结果数量不匹配。CFunction 因此可以返回零个、一个或多个值，且普通调用、成员字段 callback、method override 和 `VM::call` 都走同一套分派。CFunction method 的 `argument_count` 和 `arity` 都包含位于参数 0 的 receiver，静态字段函数则不包含。嵌套调用返回时会恢复调用者的 `argument_count`。固定参数、变参、多返回值和 Class 注册的完整扩展示例见 [`cfunction-extension.md`](cfunction-extension.md)。
 
 ### 12.1 Lua 风格 open/closed upvalue
 
@@ -649,7 +653,15 @@ print(Counter.combine(20, 22))
 - `==` 和 `!=` 支持全部当前 Value 类型；
 - 函数、Class 和 Object 相等比较使用各自的堆对象身份；调用非函数值会产生运行时错误；ClosureObject 调用不因实参与形参数量不同而报错，具体内置成员仍可自行检查参数数量和类型；
 - 编译器报告变量重复声明和未声明变量；
-- VM 运行错误写入 `vm.error`；内置 `print` 通过标准 C++ `std::cout` 将值的普通文本写入标准输出，不附加类型前缀。VM 不保存输出副本；测试在 VM 外部临时替换 `std::cout` 的 `streambuf`，直接检查 `print` 实际产生的输出。该捕获方式仅使用标准 C++ I/O API，不依赖平台文件描述符。
+- VM 运行错误写入当前 thread 的 `vm.current_thread()->error`；内置 `print` 通过标准 C++ `std::cout` 将值的普通文本写入标准输出，不附加类型前缀。VM 不保存输出副本；测试在 VM 外部临时替换 `std::cout` 的 `streambuf`，直接检查 `print` 实际产生的输出。该捕获方式仅使用标准 C++ I/O API，不依赖平台文件描述符。
+
+### Thread 执行状态
+
+`VM` 保存共享的 GC、globals、成员定义和宿主字节码单元，同时持有 `main_thread` 与 `current_thread()`。值栈、调用帧栈、`ip`、当前 closure/compiled unit/function、实际参数数量、变参数组、open upvalue 表和运行错误都属于 `Thread`，不同 thread 之间不共享这些可变执行状态。main thread 在 VM 创建时进入 `Running` 状态；宿主原有的编译与 `VM::call` 默认都在 main thread 上工作。
+
+`VM::create_thread(closure)` 通过 GC 创建一个 `Ready` Thread Object，并由该对象持有入口 closure。底层调用 `VM::run(thread, result_count)` 前可以把入口实参依次压入目标 thread 的栈；`run` 临时把它设为 `current_thread()` 并同步执行到入口函数返回。无论成功还是运行错误，执行结束后状态都变为 `Dead`。成功时所有返回值按顺序追加到调用 thread 的栈，`result_count` 给出数量；失败时不向调用者栈写入结果，错误只保存在被运行 thread 的 `error` 中。两条路径都会恢复原来的 `current_thread()`，并清空 dead thread 的栈和入口 closure，避免它永久保活已经执行完的 compiled unit。
+
+open upvalue 除栈绝对下标外还保存所属 thread。这样一个 closure 即使交给另一个 thread 执行，也仍然读写捕获它的原 thread 栈；open upvalue 的 GC 追踪也会保活该 thread。VM 不保存所有创建过的 thread：脚本变量、对象字段、数组元素、closure/upvalue 等普通 Value 引用决定 Thread Object 的可达性。运行期间 `current_thread()` 和暂时离开 `current_thread()` 位置的调用 thread 会作为临时根保活。宿主若要让 `create_thread` 返回的裸指针跨越可能触发 GC 的分配，必须像其他裸 Object 指针一样使用 `RootGuard`。
 
 ### 追踪式 GC
 
@@ -657,13 +669,13 @@ print(Counter.combine(20, 22))
 
 `allocate<T>` 在申请对象内存之前检查阈值并按需执行 mark-sweep，然后构造对象并将完整对象指针加入 GC 的 `vector`。对象地址不随 `vector` 扩容而改变；若登记指针时分配失败，刚构造的对象会立即释放。GC 对象的构造函数不得再分配其他 GC 对象，从而避免扫描半构造对象。`from_instance`、`from_class`、`from_function` 等函数只把已经分配完成的指针包装成 `Value`，不会分配或触发 GC。sweep 使用 `remove_if` 删除未标记对象并压紧指针表，存活对象的标记同时清零以供下一轮收集。
 
-GC 根包括 VM 值栈、常量表、全局表、当前 closure、当前变参数组、调用帧保存的 closure 与外层变参数组、open upvalue，以及显式 `RootGuard`。Class 追踪其 base、静态字段和方法 closure，Object 追踪最具体的 Class 与实例字段，closure 追踪 upvalue，closed upvalue 追踪保存的值，原生 Array 还追踪全部元素。因此继承链、Class/Object、对象字段、数组和 closure 形成的引用都能正确追踪，变参中暂存的对象也不会被提前回收。
+GC 根包括 VM 的 main/current thread、内置 thread Class、宿主 compiled unit、全局表以及显式 `RootGuard`。每个 Thread 既按普通 Object 追踪 Class 与动态字段，也追踪入口 closure、值栈、当前 closure/compiled unit、当前变参数组、调用帧保存的 closure/compiled unit/外层变参数组和 open upvalue；open upvalue 追踪其所属 thread，closed upvalue 追踪保存的值。Class 追踪其 base、静态字段和方法 closure，普通 Object 追踪最具体的 Class 与实例字段，closure 追踪 upvalue，原生 Array 还追踪全部元素。因此继承链、Class/Object、对象字段、数组、closure 和 thread 形成的引用都能正确追踪，变参中暂存的对象也不会被提前回收。
 
 单对象分配返回后若立即写入栈或全局表，不需要临时根。一个尚未进入 VM 根的对象创建完成后，如果还要继续分配其他 GC 对象，则必须在整个构建事务中使用 `auto root = vm.gc.root(object)`。closure 捕获多个 upvalue、Class 创建多个 method closure，以及原生 Class 注册都遵循这个规则。宿主持有跨分配存活的裸 `Object*` 或 `Value` 时也应使用同一 guard。
 
 ## 13. 后续实现路线
 
-当前执行核心已经具有表达式、控制流、块级词法作用域、闭包、多返回值、Lua 式变参、Class/Object、单继承链、CFunction、原生 Array 和追踪式 GC。后续工作优先补齐 local 槽生命周期优化和对象协议，再完成模块与诊断能力。以下顺序表示当前开发优先级，不要求被词法层预留 Token 的先后顺序约束。
+当前执行核心已经具有表达式、控制流、块级词法作用域、闭包、多返回值、Lua 式变参、Class/Object、单继承链、CFunction、原生 Array、一次性 Thread 执行和追踪式 GC。后续工作优先补齐 local 槽生命周期优化和对象协议，再完成模块与诊断能力。以下顺序表示当前开发优先级，不要求被词法层预留 Token 的先后顺序约束。
 
 ### 13.1 已确定的取舍
 
@@ -740,6 +752,7 @@ GC 根包括 VM 值栈、常量表、全局表、当前 closure、当前变参�
 - `compiler.h/.cpp`：AST 到 VM 字节码的编译；
 - `value.h/.cpp`：Value、闭包、对象和成员协议；
 - `gc.h/.cpp`：对象分配、临时根与 mark-sweep；
+- `thread.h/.cpp`：独立的值栈、调用帧、open upvalue、错误与 Thread 生命周期；
 - `vm.h/.cpp`：指令格式、运行时接口和 VM 执行；
 - `array.h/.cpp`：独立的原生数组扩展及其注册入口；
 - `stack.h`：只包含较短的运行时栈操作，继续采用头文件实现。

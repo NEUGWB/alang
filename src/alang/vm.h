@@ -2,6 +2,7 @@
 
 #include "alang/gc.h"
 #include "alang/stack.h"
+#include "alang/thread.h"
 #include "alang/value.h"
 
 #include <cstdint>
@@ -203,22 +204,6 @@ Value unary_eval(Op op, const Value& operand, const char*& out_error);
 
 Value cmp_eval(char op, const Value& lhs, const Value& rhs, const char*& out_error);
 
-// ============================================================================
-// 调用帧元信息
-// 帧元信息（返回地址、旧帧指针）单独存放在 call_stack 中，不占值栈槽位。
-// 这样值栈上参数与局部变量连续，返回值可直接覆盖参数位置，天然栈平衡。
-// ============================================================================
-struct FrameInfo {
-    int ret_ip;                         // 返回地址（调用指令的下一条）
-    int old_fp;                         // 调用者的帧指针
-    int return_slot;                    // 返回值在整个值栈中的绝对下标
-    ClosureObject* old_closure;         // 调用者闭包；call_stack 是 GC 根之一
-    std::size_t old_argument_count = 0; // 调用者收到的实际参数数量
-    std::vector<Value> old_varargs;     // 调用者的 ...；独立保存，避免被被调帧覆盖
-    CompiledUnit* old_unit{nullptr};
-    std::size_t old_function{0};
-};
-
 struct UpvalueDescriptor {
     bool from_local; // true: 父函数 local；false: 父函数 upvalue
     std::uint16_t index;
@@ -263,14 +248,7 @@ struct CompiledUnit final : Object {
 };
 
 // ============================================================================
-// 虚拟机
-//   ip         : 指令指针
-//   stack      : 运行时栈（含帧指针 fp，存局部变量/参数/返回值）
-//   call_stack : 调用帧栈（存返回地址与旧 fp）
-//   code       : 字节码序列（每条 32 位）
-//   constants  : 常量池
-//   member_sites : 成员名与方法实参数量
-//   error      : 运行时错误信息
+// 虚拟机持有 GC、globals 和共享字节码元数据；栈、帧、ip 与错误属于 Thread。
 // ============================================================================
 struct VM {
     using MemberResolver = const MemberDefinition& (*)(ValueType);
@@ -287,16 +265,13 @@ struct VM {
     std::vector<MemberSite>& member_sites;
     std::vector<std::string>& global_names;
     ValueFields globals;
-    std::vector<FrameInfo> call_stack;
-    std::unordered_map<std::size_t, UpvalueObject*> open_upvalues;
-    std::string error;
-    int ip = 0;
-    Stack stack;
-    CompiledUnit* current_unit = nullptr;
-    std::size_t current_function = 0;
-    ClosureObject* current_closure = nullptr; // 当前调用闭包；是 GC 根之一
-    std::size_t argument_count = 0;           // 当前帧收到的实际参数数量
-    std::vector<Value> varargs;               // 当前变参字节码帧的 ... 值
+    ClassObject* thread_class{nullptr};
+    Thread* main_thread{nullptr};
+
+private:
+    Thread* active_thread{nullptr};
+
+public:
     MemberResolver resolve_members = member_definition;
 
     VM();
@@ -304,6 +279,10 @@ struct VM {
     VM& operator=(const VM&) = delete;
 
     ~VM();
+
+    Thread* current_thread() noexcept { return active_thread; }
+
+    const Thread* current_thread() const noexcept { return active_thread; }
 
     template <typename T, typename... Args>
     typename std::enable_if<std::is_base_of<Object, T>::value, T*>::type allocate(Args&&... args) {
@@ -326,15 +305,22 @@ struct VM {
 
     void define_global(const std::string& name, const Value& value) { set_value_field(globals, name, value); }
 
+    Thread* create_thread(ClosureObject* closure);
+
+    Thread* create_thread(const Value& function) {
+        return function.is_function() ? create_thread(function.as_closure()) : nullptr;
+    }
+
     UpvalueObject* capture_upvalue(std::size_t stack_index);
 
     const Value& read_upvalue(const UpvalueObject& upvalue) {
-        return upvalue.is_open() ? stack.at(static_cast<int>(upvalue.stack_index)) : upvalue.closed;
+        return upvalue.is_open() ? upvalue.open.thread->stack.at(static_cast<int>(upvalue.open.stack_index))
+                                 : upvalue.closed;
     }
 
     void write_upvalue(UpvalueObject& upvalue, const Value& value) {
         if (upvalue.is_open()) {
-            stack.set_at(static_cast<int>(upvalue.stack_index), value);
+            upvalue.open.thread->stack.set_at(static_cast<int>(upvalue.open.stack_index), value);
         } else {
             upvalue.set_closed(value);
         }
@@ -342,21 +328,26 @@ struct VM {
 
     void close_upvalues(std::size_t first_stack_index);
 
+    void close_upvalues(Thread& thread, std::size_t first_stack_index);
+
     ClosureObject* instantiate_closure(CompiledUnit* unit, std::size_t function, const char* kind);
 
-    bool begin_code_call(int base, int return_slot, int nargs, ClosureObject* closure, const char* kind);
+    bool begin_code_call(Thread& thread, int base, int return_slot, int nargs, ClosureObject* closure,
+        const char* kind);
 
-    bool begin_c_function_call(int base, int return_slot, ClosureObject* closure, int nargs);
+    bool begin_c_function_call(Thread& thread, int base, int return_slot, ClosureObject* closure, int nargs);
 
-    bool begin_closure_call(int base, int return_slot, ClosureObject* closure, int nargs, const char* kind);
+    bool begin_closure_call(Thread& thread, int base, int return_slot, ClosureObject* closure, int nargs,
+        const char* kind);
 
-    bool begin_value_call(int base, int return_slot, const Value& callee, int nargs, const char* kind = "function");
+    bool begin_value_call(Thread& thread, int base, int return_slot, const Value& callee, int nargs,
+        const char* kind = "function");
 
-    void move_stack_values(int source, int destination, int count);
+    void move_stack_values(Thread& thread, int source, int destination, int count);
 
-    void finish_code_return(int source, int count);
+    void finish_code_return(Thread& thread, int source, int count);
 
-    void finish_code_vararg_return(int source, int fixed_count);
+    void finish_code_vararg_return(Thread& thread, int source, int fixed_count);
 
     void unwind_calls(std::size_t call_depth);
 
@@ -374,6 +365,12 @@ struct VM {
     // Called only by a running CFunction. The callable and its arguments must form the top stack range.
     // On success that range is replaced by every actual return value.
     bool call_from_c_function(int function_slot, int nargs, int& result_count);
+
+    // Run a fresh thread to completion. On success its return values are
+    // appended to the caller thread's stack and result_count reports how many.
+    // A runtime failure remains in thread.error and does not overwrite the
+    // caller thread's error.
+    bool run(Thread* thread, int& result_count);
 
     void run();
 };

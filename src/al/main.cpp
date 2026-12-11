@@ -24,10 +24,10 @@ int run_source(std::string_view source, int argument_count, char* arguments[]) {
     alang::Compiler compiler(vm);
     const int chunk = compiler.compile(alang::Parser(source).parse_program());
     for (int i = 0; i < argument_count; ++i) {
-        vm.stack.push(vm.make_string(arguments[i]));
+        vm.current_thread()->stack.push(vm.make_string(arguments[i]));
     }
     if (!vm.call(chunk, argument_count)) {
-        std::cerr << "al: runtime error: " << vm.error << '\n';
+        std::cerr << "al: runtime error: " << vm.current_thread()->error << '\n';
         return 1;
     }
     return 0;

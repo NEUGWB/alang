@@ -11,20 +11,23 @@ namespace alang {
 namespace {
 
 void loader_error(VM& vm, std::string_view function, std::string_view message) {
-    vm.error = "ip=" + std::to_string(vm.ip) + ": " + std::string(function) + ": " + std::string(message);
+    Thread& thread = *vm.current_thread();
+    thread.error = "ip=" + std::to_string(thread.ip) + ": " + std::string(function) + ": " + std::string(message);
 }
 
 bool source_argument(VM& vm, std::string_view function, std::string& result) {
-    if (vm.argument_count == 0 || !vm.stack.local(0).is_string()) {
+    Thread& thread = *vm.current_thread();
+    if (thread.argument_count == 0 || !thread.stack.local(0).is_string()) {
         loader_error(vm, function, "first argument must be string");
         return false;
     }
-    result = vm.stack.local(0).as_string_view();
+    result = thread.stack.local(0).as_string_view();
     return true;
 }
 
 int execute_source(VM& vm, std::string_view function, std::string_view source) {
-    const int argument_count = static_cast<int>(vm.argument_count > 0 ? vm.argument_count - 1 : 0);
+    Thread& thread = *vm.current_thread();
+    const int argument_count = static_cast<int>(thread.argument_count > 0 ? thread.argument_count - 1 : 0);
 
     int chunk = 0;
     try {
@@ -39,8 +42,8 @@ int execute_source(VM& vm, std::string_view function, std::string_view source) {
     }
 
     for (int i = 0; i < argument_count; ++i) {
-        const Value argument = vm.stack.local(i + 1);
-        vm.stack.push(argument);
+        const Value argument = thread.stack.local(i + 1);
+        thread.stack.push(argument);
     }
 
     int result_count = 0;
@@ -49,9 +52,9 @@ int execute_source(VM& vm, std::string_view function, std::string_view source) {
     }
 
     for (int i = 0; i < result_count; ++i) {
-        vm.stack.set_local(i, vm.stack.at(chunk + i));
+        thread.stack.set_local(i, thread.stack.at(chunk + i));
     }
-    vm.stack.truncate(vm.stack.fp + result_count);
+    thread.stack.truncate(thread.stack.fp + result_count);
     return result_count;
 }
 

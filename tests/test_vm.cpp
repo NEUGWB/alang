@@ -9,23 +9,23 @@
 using namespace alang;
 
 static int c_increment_pair(VM& vm) {
-    assert(vm.stack.local(0).is_int());
-    const Value incremented(vm.stack.local(0).as_int() + 1);
-    vm.stack.set_local(1, incremented);
+    assert(vm.current_thread()->stack.local(0).is_int());
+    const Value incremented(vm.current_thread()->stack.local(0).as_int() + 1);
+    vm.current_thread()->stack.set_local(1, incremented);
     return 2;
 }
 
 static int c_echo_actual_arguments(VM& vm) {
     std::vector<Value> arguments;
-    const std::size_t result_arguments = std::max<std::size_t>(vm.argument_count, 3);
+    const std::size_t result_arguments = std::max<std::size_t>(vm.current_thread()->argument_count, 3);
     arguments.reserve(result_arguments);
     for (std::size_t i = 0; i < result_arguments; ++i) {
-        arguments.push_back(vm.stack.local(static_cast<int>(i)));
+        arguments.push_back(vm.current_thread()->stack.local(static_cast<int>(i)));
     }
 
-    vm.stack.set_local(0, Value(static_cast<std::int64_t>(vm.argument_count)));
+    vm.current_thread()->stack.set_local(0, Value(static_cast<std::int64_t>(vm.current_thread()->argument_count)));
     for (std::size_t i = 0; i < arguments.size(); ++i) {
-        vm.stack.set_local(static_cast<int>(i + 1), arguments[i]);
+        vm.current_thread()->stack.set_local(static_cast<int>(i + 1), arguments[i]);
     }
     return static_cast<int>(arguments.size() + 1);
 }
@@ -48,12 +48,12 @@ static void test_call_add() {
         iRet(1),       // 7: 返回 1 个值（local0）
     };
     vm.run();
-    if (!vm.error.empty())
-        printf("ERROR: %s\n", vm.error.c_str());
-    assert(vm.error.empty());
-    assert(vm.stack.local(2).as_int() == 30);
-    assert(vm.stack.local(0).as_int() == 10);
-    assert(vm.stack.local(1).as_int() == 20);
+    if (!vm.current_thread()->error.empty())
+        printf("ERROR: %s\n", vm.current_thread()->error.c_str());
+    assert(vm.current_thread()->error.empty());
+    assert(vm.current_thread()->stack.local(2).as_int() == 30);
+    assert(vm.current_thread()->stack.local(0).as_int() == 10);
+    assert(vm.current_thread()->stack.local(1).as_int() == 20);
 }
 
 // 场景 2：dup2(a) -> a, a*2，1 个参数，2 个返回值
@@ -73,11 +73,11 @@ static void test_call_multi_ret() {
         iRet(2),          // 6: 返回 2 个值：local0=5, local1=10
     };
     vm.run();
-    if (!vm.error.empty())
-        printf("ERROR: %s\n", vm.error.c_str());
-    assert(vm.error.empty());
-    assert(vm.stack.local(1).as_int() == 5);
-    assert(vm.stack.local(2).as_int() == 10);
+    if (!vm.current_thread()->error.empty())
+        printf("ERROR: %s\n", vm.current_thread()->error.c_str());
+    assert(vm.current_thread()->error.empty());
+    assert(vm.current_thread()->stack.local(1).as_int() == 5);
+    assert(vm.current_thread()->stack.local(2).as_int() == 10);
 }
 
 static void test_conditional_jumps_evaluate_truthiness() {
@@ -100,8 +100,8 @@ static void test_conditional_jumps_evaluate_truthiness() {
     };
 
     vm.run();
-    assert(vm.error.empty());
-    assert(vm.stack.local(1).as_int() == 10);
+    assert(vm.current_thread()->error.empty());
+    assert(vm.current_thread()->stack.local(1).as_int() == 10);
 
     VM invalid_vm;
     invalid_vm.constants = {Value(static_cast<std::int64_t>(1))};
@@ -111,7 +111,7 @@ static void test_conditional_jumps_evaluate_truthiness() {
         iHalt(),
     };
     invalid_vm.run();
-    assert(invalid_vm.error.find("number cannot be converted to bool") != std::string::npos);
+    assert(invalid_vm.current_thread()->error.find("number cannot be converted to bool") != std::string::npos);
 }
 
 static void test_int64_arithmetic_and_comparison_precision() {
@@ -164,9 +164,9 @@ static void test_call_function_value() {
     };
 
     vm.run();
-    assert(vm.error.empty());
-    assert(vm.stack.local(2).is_int());
-    assert(vm.stack.local(2).as_int() == 42);
+    assert(vm.current_thread()->error.empty());
+    assert(vm.current_thread()->stack.local(2).is_int());
+    assert(vm.current_thread()->stack.local(2).as_int() == 42);
 }
 
 static Value function_field(VM& vm, const Value& receiver, const char*& out_error) {
@@ -229,9 +229,9 @@ static void test_function_field_and_receiver_method() {
     };
 
     vm.run();
-    assert(vm.error.empty());
-    assert(vm.stack.local(2).as_int() == 3);
-    assert(vm.stack.local(4).as_int() == 42);
+    assert(vm.current_thread()->error.empty());
+    assert(vm.current_thread()->stack.local(2).as_int() == 3);
+    assert(vm.current_thread()->stack.local(4).as_int() == 42);
 }
 
 static void test_host_call_api() {
@@ -242,48 +242,48 @@ static void test_host_call_api() {
     };
 
     const int function_slot = vm.push_closure(0, 2);
-    vm.stack.push(Value((int64_t)10));
-    vm.stack.push(Value((int64_t)20));
-    vm.stack.push(Value((int64_t)99)); // 与本次调用无关，允许留在调用区间之后
+    vm.current_thread()->stack.push(Value((int64_t)10));
+    vm.current_thread()->stack.push(Value((int64_t)20));
+    vm.current_thread()->stack.push(Value((int64_t)99)); // 与本次调用无关，允许留在调用区间之后
     const bool called = vm.call(function_slot, 2);
 
     assert(called);
-    assert(vm.error.empty());
-    assert(vm.stack.size() == 2);
-    assert(vm.stack.at(function_slot).is_int());
-    assert(vm.stack.at(function_slot).as_int() == 30);
-    assert(vm.stack.at(function_slot + 1).is_int());
-    assert(vm.stack.at(function_slot + 1).as_int() == 99);
+    assert(vm.current_thread()->error.empty());
+    assert(vm.current_thread()->stack.size() == 2);
+    assert(vm.current_thread()->stack.at(function_slot).is_int());
+    assert(vm.current_thread()->stack.at(function_slot).as_int() == 30);
+    assert(vm.current_thread()->stack.at(function_slot + 1).is_int());
+    assert(vm.current_thread()->stack.at(function_slot + 1).as_int() == 99);
 }
 
 static void test_host_call_flexible_arity() {
     VM missing_vm;
     missing_vm.code = {iReturnValues(0, 3)};
     const int missing_function = missing_vm.push_closure(0, 3);
-    missing_vm.stack.push(Value((int64_t)10));
-    missing_vm.stack.push(Value((int64_t)20));
+    missing_vm.current_thread()->stack.push(Value((int64_t)10));
+    missing_vm.current_thread()->stack.push(Value((int64_t)20));
     assert(missing_vm.call(missing_function, 2));
-    assert(missing_vm.error.empty());
-    assert(missing_vm.argument_count == 0);
-    assert(missing_vm.stack.size() == 3);
-    assert(missing_vm.stack.at(0).as_int() == 10);
-    assert(missing_vm.stack.at(1).as_int() == 20);
-    assert(missing_vm.stack.at(2).is_null());
+    assert(missing_vm.current_thread()->error.empty());
+    assert(missing_vm.current_thread()->argument_count == 0);
+    assert(missing_vm.current_thread()->stack.size() == 3);
+    assert(missing_vm.current_thread()->stack.at(0).as_int() == 10);
+    assert(missing_vm.current_thread()->stack.at(1).as_int() == 20);
+    assert(missing_vm.current_thread()->stack.at(2).is_null());
 
     VM extra_vm;
     extra_vm.code = {iReturnValues(0, 3)};
     const int extra_function = extra_vm.push_closure(0, 3);
-    extra_vm.stack.push(Value((int64_t)10));
-    extra_vm.stack.push(Value((int64_t)20));
-    extra_vm.stack.push(Value((int64_t)30));
-    extra_vm.stack.push(Value((int64_t)40));
+    extra_vm.current_thread()->stack.push(Value((int64_t)10));
+    extra_vm.current_thread()->stack.push(Value((int64_t)20));
+    extra_vm.current_thread()->stack.push(Value((int64_t)30));
+    extra_vm.current_thread()->stack.push(Value((int64_t)40));
     assert(extra_vm.call(extra_function, 4));
-    assert(extra_vm.error.empty());
-    assert(extra_vm.argument_count == 0);
-    assert(extra_vm.stack.size() == 3);
-    assert(extra_vm.stack.at(0).as_int() == 10);
-    assert(extra_vm.stack.at(1).as_int() == 20);
-    assert(extra_vm.stack.at(2).as_int() == 30);
+    assert(extra_vm.current_thread()->error.empty());
+    assert(extra_vm.current_thread()->argument_count == 0);
+    assert(extra_vm.current_thread()->stack.size() == 3);
+    assert(extra_vm.current_thread()->stack.at(0).as_int() == 10);
+    assert(extra_vm.current_thread()->stack.at(1).as_int() == 20);
+    assert(extra_vm.current_thread()->stack.at(2).as_int() == 30);
 }
 
 static void test_host_call_requires_return() {
@@ -294,7 +294,7 @@ static void test_host_call_requires_return() {
     const bool called = vm.call(function_slot);
 
     assert(!called);
-    assert(vm.error == "host-called function ended without returning");
+    assert(vm.current_thread()->error == "host-called function ended without returning");
 }
 
 static void test_c_function_call_paths() {
@@ -305,13 +305,13 @@ static void test_c_function_call_paths() {
     assert(closure->is_c_function());
     assert(closure->c_function == c_increment_pair);
 
-    vm.stack.push(function);
-    vm.stack.push(Value((int64_t)41));
+    vm.current_thread()->stack.push(function);
+    vm.current_thread()->stack.push(Value((int64_t)41));
     assert(vm.call(0, 1));
-    assert(vm.error.empty());
-    assert(vm.stack.size() == 2);
-    assert(vm.stack.at(0).as_int() == 41);
-    assert(vm.stack.at(1).as_int() == 42);
+    assert(vm.current_thread()->error.empty());
+    assert(vm.current_thread()->stack.size() == 2);
+    assert(vm.current_thread()->stack.at(0).as_int() == 41);
+    assert(vm.current_thread()->stack.at(1).as_int() == 42);
 
     VM bytecode_vm;
     bytecode_vm.constants = {
@@ -327,46 +327,46 @@ static void test_c_function_call_paths() {
         iHalt(),
     };
     bytecode_vm.run();
-    assert(bytecode_vm.error.empty());
-    assert(bytecode_vm.stack.local(2).as_int() == 7);
-    assert(bytecode_vm.stack.local(3).as_int() == 8);
+    assert(bytecode_vm.current_thread()->error.empty());
+    assert(bytecode_vm.current_thread()->stack.local(2).as_int() == 7);
+    assert(bytecode_vm.current_thread()->stack.local(3).as_int() == 8);
 }
 
 static void test_c_function_actual_argument_count() {
     VM missing_vm;
-    missing_vm.stack.push(missing_vm.make_c_function(c_echo_actual_arguments, 3));
-    missing_vm.stack.push(Value((int64_t)10));
-    missing_vm.stack.push(Value((int64_t)20));
+    missing_vm.current_thread()->stack.push(missing_vm.make_c_function(c_echo_actual_arguments, 3));
+    missing_vm.current_thread()->stack.push(Value((int64_t)10));
+    missing_vm.current_thread()->stack.push(Value((int64_t)20));
     assert(missing_vm.call(0, 2));
-    assert(missing_vm.error.empty());
-    assert(missing_vm.argument_count == 0);
-    assert(missing_vm.stack.size() == 4);
-    assert(missing_vm.stack.at(0).as_int() == 2);
-    assert(missing_vm.stack.at(1).as_int() == 10);
-    assert(missing_vm.stack.at(2).as_int() == 20);
-    assert(missing_vm.stack.at(3).is_null());
+    assert(missing_vm.current_thread()->error.empty());
+    assert(missing_vm.current_thread()->argument_count == 0);
+    assert(missing_vm.current_thread()->stack.size() == 4);
+    assert(missing_vm.current_thread()->stack.at(0).as_int() == 2);
+    assert(missing_vm.current_thread()->stack.at(1).as_int() == 10);
+    assert(missing_vm.current_thread()->stack.at(2).as_int() == 20);
+    assert(missing_vm.current_thread()->stack.at(3).is_null());
 
     VM extra_vm;
-    extra_vm.stack.push(extra_vm.make_c_function(c_echo_actual_arguments, 3));
-    extra_vm.stack.push(Value((int64_t)10));
-    extra_vm.stack.push(Value((int64_t)20));
-    extra_vm.stack.push(Value((int64_t)30));
-    extra_vm.stack.push(Value((int64_t)40));
+    extra_vm.current_thread()->stack.push(extra_vm.make_c_function(c_echo_actual_arguments, 3));
+    extra_vm.current_thread()->stack.push(Value((int64_t)10));
+    extra_vm.current_thread()->stack.push(Value((int64_t)20));
+    extra_vm.current_thread()->stack.push(Value((int64_t)30));
+    extra_vm.current_thread()->stack.push(Value((int64_t)40));
     assert(extra_vm.call(0, 4));
-    assert(extra_vm.error.empty());
-    assert(extra_vm.argument_count == 0);
-    assert(extra_vm.stack.size() == 5);
-    assert(extra_vm.stack.at(0).as_int() == 4);
-    assert(extra_vm.stack.at(1).as_int() == 10);
-    assert(extra_vm.stack.at(2).as_int() == 20);
-    assert(extra_vm.stack.at(3).as_int() == 30);
-    assert(extra_vm.stack.at(4).as_int() == 40);
+    assert(extra_vm.current_thread()->error.empty());
+    assert(extra_vm.current_thread()->argument_count == 0);
+    assert(extra_vm.current_thread()->stack.size() == 5);
+    assert(extra_vm.current_thread()->stack.at(0).as_int() == 4);
+    assert(extra_vm.current_thread()->stack.at(1).as_int() == 10);
+    assert(extra_vm.current_thread()->stack.at(2).as_int() == 20);
+    assert(extra_vm.current_thread()->stack.at(3).as_int() == 30);
+    assert(extra_vm.current_thread()->stack.at(4).as_int() == 40);
 }
 
 static void test_closure_temporary_root_during_upvalue_allocation() {
     VM vm;
     vm.code = {iHalt()};
-    vm.stack.push(Value(static_cast<std::int64_t>(42)));
+    vm.current_thread()->stack.push(Value(static_cast<std::int64_t>(42)));
 
     FunctionPrototype& prototype = vm.function_prototypes.front();
     vm.function_prototypes.emplace_back();
@@ -378,13 +378,153 @@ static void test_closure_temporary_root_during_upvalue_allocation() {
     vm.gc.set_next_collection(vm.gc.allocated_bytes() + sizeof(ClosureObject));
     ClosureObject* closure = vm.instantiate_closure(vm.host_unit, 0, "test closure");
     assert(closure != nullptr);
-    assert(vm.error.empty());
+    assert(vm.current_thread()->error.empty());
     assert(closure->upvalues.size() == 1);
 
-    vm.stack.push(Value::from_function(closure));
+    vm.current_thread()->stack.push(Value::from_function(closure));
     vm.gc.collect();
-    assert(vm.stack.at(1).as_closure() == closure);
+    assert(vm.current_thread()->stack.at(1).as_closure() == closure);
     assert(closure->upvalues[0]->is_open());
+}
+
+static void test_thread_run_returns_values_to_main_thread() {
+    VM vm;
+    vm.code = {iReturnValues(0, 3)};
+    Value function = vm.make_function(static_cast<std::uint64_t>(0), 3);
+    vm.gc.set_next_collection(vm.gc.allocated_bytes());
+    Thread* thread = vm.create_thread(function);
+    auto thread_root = vm.gc.root(thread);
+    assert(thread != nullptr);
+    assert(vm.main_thread == vm.current_thread());
+    assert(thread->closure == function.as_closure());
+    assert(thread->state == ThreadState::Ready);
+
+    thread->stack.push(Value(static_cast<std::int64_t>(10)));
+    thread->stack.push(Value(static_cast<std::int64_t>(20)));
+    thread->stack.push(vm.make_string("thread-owned heap string"));
+    vm.main_thread->stack.push(Value(static_cast<std::int64_t>(99)));
+    vm.gc.collect();
+    int result_count = 0;
+    assert(vm.run(thread, result_count));
+    assert(vm.current_thread() == vm.main_thread);
+    assert(thread->state == ThreadState::Dead);
+    assert(thread->closure == nullptr);
+    assert(thread->error.empty());
+    assert(thread->result_count == 3);
+    assert(thread->stack.size() == 0);
+    assert(result_count == 3);
+    assert(vm.main_thread->stack.at(0).as_int() == 99);
+    assert(vm.main_thread->stack.at(1).as_int() == 10);
+    assert(vm.main_thread->stack.at(2).as_int() == 20);
+    assert(vm.main_thread->stack.at(3).as_string_view() == "thread-owned heap string");
+
+    result_count = 99;
+    assert(!vm.run(thread, result_count));
+    assert(result_count == 0);
+
+    VM another_vm;
+    Thread* foreign_thread = another_vm.create_thread(another_vm.make_function(static_cast<std::uint64_t>(0), 0));
+    assert(!vm.run(foreign_thread, result_count));
+}
+
+static void test_thread_run_keeps_runtime_error_on_worker() {
+    VM vm;
+    vm.code = {
+        iDiv(0, 0, 1),
+        iReturnValue(0),
+    };
+    Thread* thread = vm.create_thread(vm.make_function(static_cast<std::uint64_t>(0), 2));
+    thread->stack.push(Value(static_cast<std::int64_t>(1)));
+    thread->stack.push(Value(static_cast<std::int64_t>(0)));
+
+    int result_count = 0;
+    assert(!vm.run(thread, result_count));
+    assert(result_count == 0);
+    assert(thread->state == ThreadState::Dead);
+    assert(thread->closure == nullptr);
+    assert(thread->error.find("division by zero") != std::string::npos);
+    assert(vm.current_thread() == vm.main_thread);
+    assert(vm.main_thread->error.empty());
+    assert(vm.main_thread->stack.size() == 0);
+}
+
+static void test_thread_run_accepts_c_function_entry() {
+    VM vm;
+    Thread* thread = vm.create_thread(vm.make_c_function(c_increment_pair, 1));
+    assert(thread != nullptr);
+    thread->stack.push(Value(static_cast<std::int64_t>(41)));
+
+    int result_count = 0;
+    assert(vm.run(thread, result_count));
+    assert(result_count == 2);
+    assert(thread->state == ThreadState::Dead);
+    assert(thread->error.empty());
+    assert(vm.main_thread->stack.at(0).as_int() == 41);
+    assert(vm.main_thread->stack.at(1).as_int() == 42);
+}
+
+static void test_open_upvalue_remembers_owning_thread() {
+    VM vm;
+    vm.function_prototypes.emplace_back();
+    FunctionPrototype& prototype = vm.function_prototypes.back();
+    prototype.code = {
+        iGetUpvalue(0, 0),
+        iReturnValue(0),
+    };
+    prototype.upvalues.push_back({true, 0});
+    vm.main_thread->stack.push(Value(static_cast<std::int64_t>(42)));
+
+    ClosureObject* closure = vm.instantiate_closure(vm.host_unit, 1, "thread test closure");
+    assert(closure != nullptr);
+    assert(closure->upvalues[0]->open.thread == vm.main_thread);
+    Thread* thread = vm.create_thread(closure);
+
+    int result_count = 0;
+    assert(vm.run(thread, result_count));
+    assert(result_count == 1);
+    assert(vm.main_thread->stack.at(1).as_int() == 42);
+    assert(closure->upvalues[0]->is_open());
+    vm.close_upvalues(0);
+    assert(!closure->upvalues[0]->is_open());
+}
+
+static void test_dead_thread_releases_entry_closure() {
+    VM vm;
+    const std::size_t baseline = vm.gc.object_count();
+    CompiledUnit* unit = vm.allocate<CompiledUnit>();
+    unit->function_prototypes.front().arity = 1;
+    unit->function_prototypes.front().code = {iReturnValue(0)};
+    Value function = vm.make_function(unit, 0);
+    Thread* thread = vm.create_thread(function);
+    {
+        auto thread_root = vm.gc.root(thread);
+        thread->stack.push(Value(static_cast<std::int64_t>(7)));
+
+        int result_count = 0;
+        assert(vm.run(thread, result_count));
+        assert(result_count == 1);
+        assert(thread->closure == nullptr);
+    }
+    vm.main_thread->stack.truncate(0);
+    vm.gc.collect();
+    assert(vm.gc.object_count() == baseline);
+}
+
+static void test_thread_object_is_owned_by_reachable_value() {
+    VM vm;
+    vm.code = {iReturnValues(0, 0)};
+    const std::size_t baseline = vm.gc.object_count();
+    Value function = vm.make_function(static_cast<std::uint64_t>(0));
+    Thread* thread = vm.create_thread(function);
+    vm.main_thread->stack.push(Value::from_instance(thread));
+
+    vm.gc.collect();
+    assert(vm.gc.object_count() == baseline + 2); // closure and Thread
+    assert(dynamic_cast<Thread*>(vm.main_thread->stack.at(0).as_instance()) == thread);
+
+    vm.main_thread->stack.truncate(0);
+    vm.gc.collect();
+    assert(vm.gc.object_count() == baseline);
 }
 
 int main() {
@@ -400,5 +540,11 @@ int main() {
     test_c_function_call_paths();
     test_c_function_actual_argument_count();
     test_closure_temporary_root_during_upvalue_allocation();
+    test_thread_run_returns_values_to_main_thread();
+    test_thread_run_keeps_runtime_error_on_worker();
+    test_thread_run_accepts_c_function_entry();
+    test_open_upvalue_remembers_owning_thread();
+    test_dead_thread_releases_entry_closure();
+    test_thread_object_is_owned_by_reachable_value();
     return 0;
 }

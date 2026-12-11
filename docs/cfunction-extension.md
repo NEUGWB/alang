@@ -16,11 +16,11 @@ using CFunction = int (*)(VM& vm);
 int native_function(alang::VM& vm);
 ```
 
-- 实参位于当前 VM 帧的 `vm.stack.local(0)`、`local(1)`……中。
-- `vm.argument_count` 是本次调用真正传入的实参数量，也包括脚本通过 `...` 展开的参数。
+- 实参位于当前 VM 帧的 `vm.current_thread()->stack.local(0)`、`local(1)`……中。
+- `vm.current_thread()->argument_count` 是本次调用真正传入的实参数量，也包括脚本通过 `...` 展开的参数。
 - 函数将返回值依次写入 `local(0)`、`local(1)`……。
 - C++ 函数的 `int` 返回值表示结果数量；返回 `0` 表示脚本函数没有返回值。
-- 发生运行错误时设置 `vm.error` 并返回 `0`。VM 看到非空错误后会终止当前执行，不会把这个 `0` 当作一次成功的空返回。
+- 发生运行错误时设置 `vm.current_thread()->error` 并返回 `0`。VM 看到非空错误后会终止当前执行，不会把这个 `0` 当作一次成功的空返回。
 
 创建 CFunction Value 并注册为 global：
 
@@ -32,7 +32,7 @@ vm.define_global("native_add", vm.make_c_function(native_add, 2));
 
 - 少传参数时，VM 把 `local[argument_count..arity)` 补成 `null`；
 - 多传参数时，VM 不截断参数，多出的值仍在后续 local 中；
-- 若函数必须严格接收指定数量的参数，应自行检查 `vm.argument_count`。
+- 若函数必须严格接收指定数量的参数，应自行检查 `vm.current_thread()->argument_count`。
 
 global 必须在编译引用它的脚本之前注册。编译器按 `local -> upvalue -> global` 查找名字，编译时不存在的 global 会被视为未定义名称。
 
@@ -48,19 +48,19 @@ global 必须在编译引用它的脚本之前注册。编译器按 `local -> up
 namespace {
 
 int native_add(alang::VM& vm) {
-    if (vm.argument_count != 2) {
-        vm.error = "native_add expects exactly 2 arguments";
+    if (vm.current_thread()->argument_count != 2) {
+        vm.current_thread()->error = "native_add expects exactly 2 arguments";
         return 0;
     }
 
-    const alang::Value left = vm.stack.local(0);
-    const alang::Value right = vm.stack.local(1);
+    const alang::Value left = vm.current_thread()->stack.local(0);
+    const alang::Value right = vm.current_thread()->stack.local(1);
     if (!left.is_int() || !right.is_int()) {
-        vm.error = "native_add arguments must be int";
+        vm.current_thread()->error = "native_add arguments must be int";
         return 0;
     }
 
-    vm.stack.set_local(0, alang::Value(left.as_int() + right.as_int()));
+    vm.current_thread()->stack.set_local(0, alang::Value(left.as_int() + right.as_int()));
     return 1;
 }
 
@@ -82,7 +82,7 @@ print(result)
 
 ## 3. 变参
 
-CFunction 不需要额外声明 `...`。它始终可以通过 `vm.argument_count` 遍历本次调用的全部实参。纯变参函数通常注册为 `arity = 0`：
+CFunction 不需要额外声明 `...`。它始终可以通过 `vm.current_thread()->argument_count` 遍历本次调用的全部实参。纯变参函数通常注册为 `arity = 0`：
 
 ```cpp
 #include "alang/vm.h"
@@ -93,16 +93,16 @@ namespace {
 
 int native_sum(alang::VM& vm) {
     std::int64_t result = 0;
-    for (std::size_t i = 0; i < vm.argument_count; ++i) {
-        const alang::Value value = vm.stack.local(static_cast<int>(i));
+    for (std::size_t i = 0; i < vm.current_thread()->argument_count; ++i) {
+        const alang::Value value = vm.current_thread()->stack.local(static_cast<int>(i));
         if (!value.is_int()) {
-            vm.error = "native_sum arguments must be int";
+            vm.current_thread()->error = "native_sum arguments must be int";
             return 0;
         }
         result += value.as_int();
     }
 
-    vm.stack.set_local(0, alang::Value(result));
+    vm.current_thread()->stack.set_local(0, alang::Value(result));
     return 1;
 }
 
@@ -126,7 +126,7 @@ fun sum_all(...) {
 print(sum_all(10, 20, 30))
 ```
 
-固定前缀参数与额外参数也可以共存。例如注册 `arity = 1` 后，将 `local(0)` 作为固定参数，再遍历 `[1, vm.argument_count)` 作为其余参数。此时仍要先处理 `argument_count == 0` 的情况；`local(0)` 虽然会被补为 `null`，但它不是实际传入的参数。
+固定前缀参数与额外参数也可以共存。例如注册 `arity = 1` 后，将 `local(0)` 作为固定参数，再遍历 `[1, vm.current_thread()->argument_count)` 作为其余参数。此时仍要先处理 `argument_count == 0` 的情况；`local(0)` 虽然会被补为 `null`，但它不是实际传入的参数。
 
 ## 4. 多返回值
 
@@ -140,26 +140,26 @@ CFunction 将结果写入连续 local，并返回结果数量。以下函数返�
 namespace {
 
 int native_divmod(alang::VM& vm) {
-    if (vm.argument_count != 2) {
-        vm.error = "native_divmod expects exactly 2 arguments";
+    if (vm.current_thread()->argument_count != 2) {
+        vm.current_thread()->error = "native_divmod expects exactly 2 arguments";
         return 0;
     }
 
-    const alang::Value left = vm.stack.local(0);
-    const alang::Value right = vm.stack.local(1);
+    const alang::Value left = vm.current_thread()->stack.local(0);
+    const alang::Value right = vm.current_thread()->stack.local(1);
     if (!left.is_int() || !right.is_int()) {
-        vm.error = "native_divmod arguments must be int";
+        vm.current_thread()->error = "native_divmod arguments must be int";
         return 0;
     }
     if (right.as_int() == 0) {
-        vm.error = "native_divmod division by zero";
+        vm.current_thread()->error = "native_divmod division by zero";
         return 0;
     }
 
     const std::int64_t quotient = left.as_int() / right.as_int();
     const std::int64_t remainder = left.as_int() % right.as_int();
-    vm.stack.set_local(0, alang::Value(quotient));
-    vm.stack.set_local(1, alang::Value(remainder));
+    vm.current_thread()->stack.set_local(0, alang::Value(quotient));
+    vm.current_thread()->stack.set_local(1, alang::Value(remainder));
     return 2;
 }
 
@@ -257,7 +257,7 @@ method 的运行时参数布局与字节码 method 相同：
 
 - `local(0)` 是 receiver，对应脚本 method 声明的第一个显式形参；
 - `local(1)` 起是调用处写出的参数；
-- `vm.argument_count` 包含 receiver；
+- `vm.current_thread()->argument_count` 包含 receiver；
 - `arity` 也包含 receiver，因此除 receiver 外再接收一个参数的 method 应注册为 `arity = 2`。
 
 例如 `object.push(value)` 对应 `local(0) == object`、`local(1) == value`。Class 静态字段函数 `NativeClass.create(...)` 不接收 receiver，其布局与 global CFunction 相同。CFunction 没有脚本源码形参名，但 ABI 与 `fun push(self, value)` 完全一致。
@@ -277,7 +277,7 @@ auto root = vm.gc.root(value);
 
 // 这里可以继续调用 vm.allocate<T>() 或 vm.make_c_function()。
 // 构建完成后将 value 写入栈或其他 GC 可达位置。
-vm.stack.set_local(0, value);
+vm.current_thread()->stack.set_local(0, value);
 return 1;
 ```
 
@@ -287,11 +287,11 @@ return 1;
 
 - 函数签名是 `int function(alang::VM& vm)`。
 - 在编译脚本前完成 global 或 Class 注册。
-- 用 `vm.argument_count` 判断真实实参数量。
+- 用 `vm.current_thread()->argument_count` 判断真实实参数量。
 - 用 `arity` 指定自动补 `null` 的固定槽数量，不把它当作严格检查。
-- 从 `vm.stack.local(0)` 起读取 global/静态函数参数。
+- 从 `vm.current_thread()->stack.local(0)` 起读取 global/静态函数参数。
 - method 从 `local(0)` 读取 receiver，从 `local(1)` 起读取调用处写出的参数。
 - 写返回值前复制仍需使用的输入。
 - 返回值写入连续 local，C++ 返回结果数量。
-- 出错时设置 `vm.error` 并返回 `0`。
+- 出错时设置 `vm.current_thread()->error` 并返回 `0`。
 - GC 对象使用 `vm.allocate<T>()`，跨后续分配时使用 `vm.gc.root(...)`。

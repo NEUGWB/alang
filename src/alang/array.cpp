@@ -27,7 +27,8 @@ void ArrayObject::trace(GarbageCollector& collector) {
 namespace {
 
 void array_runtime_error(VM& vm, const std::string& message) {
-    vm.error = "ip=" + std::to_string(vm.ip) + ": " + message;
+    Thread& thread = *vm.current_thread();
+    thread.error = "ip=" + std::to_string(thread.ip) + ": " + message;
 }
 
 void add_native_class_member(VM& vm, ClassObject& class_value, const char* name, CFunction function, std::size_t arity,
@@ -41,7 +42,7 @@ void add_native_class_member(VM& vm, ClassObject& class_value, const char* name,
 }
 
 ArrayObject* array_receiver(VM& vm, const char* method_name) {
-    const Value& receiver = vm.stack.local(0);
+    const Value& receiver = vm.current_thread()->stack.local(0);
     if (!receiver.is_instance()) {
         array_runtime_error(vm, std::string("array.") + method_name + " receiver must be array");
         return nullptr;
@@ -92,10 +93,11 @@ int builtin_array_create(VM& vm) {
     auto root = vm.gc.root(result);
     ArrayObject* array = dynamic_cast<ArrayObject*>(result.as_instance());
     assert(array != nullptr);
-    for (std::size_t i = 0; i < vm.argument_count; ++i) {
-        array->push(vm.stack.local(static_cast<int>(i)));
+    Thread& thread = *vm.current_thread();
+    for (std::size_t i = 0; i < thread.argument_count; ++i) {
+        array->push(thread.stack.local(static_cast<int>(i)));
     }
-    vm.stack.set_local(0, result);
+    thread.stack.set_local(0, result);
     return 1;
 }
 
@@ -103,7 +105,7 @@ int builtin_array_push(VM& vm) {
     ArrayObject* array = array_receiver(vm, "push");
     if (array == nullptr)
         return 0;
-    array->push(vm.stack.local(1));
+    array->push(vm.current_thread()->stack.local(1));
     return 0;
 }
 
@@ -112,10 +114,10 @@ int builtin_array_set(VM& vm) {
     if (array == nullptr)
         return 0;
     std::size_t index = 0;
-    if (!array_index(vm, "set", vm.stack.local(1), array->elements.size(), index)) {
+    if (!array_index(vm, "set", vm.current_thread()->stack.local(1), array->elements.size(), index)) {
         return 0;
     }
-    array->set(index, vm.stack.local(2));
+    array->set(index, vm.current_thread()->stack.local(2));
     return 0;
 }
 
@@ -124,10 +126,10 @@ int builtin_array_get(VM& vm) {
     if (array == nullptr)
         return 0;
     std::size_t index = 0;
-    if (!array_index(vm, "get", vm.stack.local(1), array->elements.size(), index)) {
+    if (!array_index(vm, "get", vm.current_thread()->stack.local(1), array->elements.size(), index)) {
         return 0;
     }
-    vm.stack.set_local(0, array->elements[index]);
+    vm.current_thread()->stack.set_local(0, array->elements[index]);
     return 1;
 }
 
@@ -139,7 +141,7 @@ int builtin_array_size(VM& vm) {
         array_runtime_error(vm, "array.size result is too large");
         return 0;
     }
-    vm.stack.set_local(0, Value(static_cast<std::int64_t>(array->elements.size())));
+    vm.current_thread()->stack.set_local(0, Value(static_cast<std::int64_t>(array->elements.size())));
     return 1;
 }
 
@@ -148,7 +150,7 @@ int builtin_array_resize(VM& vm) {
     if (array == nullptr)
         return 0;
     std::size_t size = 0;
-    if (!array_size_argument(vm, vm.stack.local(1), size))
+    if (!array_size_argument(vm, vm.current_thread()->stack.local(1), size))
         return 0;
     array->resize(size);
     return 0;
