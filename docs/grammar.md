@@ -319,7 +319,7 @@ Separators     = Separator, { Separator } ;
 Separator      = Newline | ";" ;
 Statement      = VarDecl | Assign | MemberAssign | BlockStatement | IfStatement
                | WhileStatement | BreakStatement | ContinueStatement
-               | FunctionDefinition | ClassDefinition | ReturnStatement
+               | FunctionDefinition | ClassDefinition | ReturnStatement | YieldStatement
                | ExpressionStatement ;
 VarDecl        = "var", IdentifierList, "=", ExpressionList ;
 Assign         = IdentifierList, "=", ExpressionList ;
@@ -342,6 +342,7 @@ ClassMember    = ClassMethod ;
 ClassMethod    = "fun", Identifier, "(", [ ParameterList | "..." ], ")", Block ;
 ParameterList  = Identifier, { ",", Identifier } ;
 ReturnStatement = "return", [ ExpressionList ] ;
+YieldStatement  = "yield", [ ExpressionList ] ;
 ExpressionStatement = CallExpression ;
 BlockStatement = Block ;
 Block          = "{", { Separator }, [ StatementList ],
@@ -430,7 +431,7 @@ std::unique_ptr<Statement> statement = Parser(source).parse_statement();
 StatementList program = Parser(source).parse_program();
 ```
 
-`parse_statement()` 解析一条完整语句；`parse_program()` 接受换行或 `;` 分隔的多条语句。多个分隔符可以连续出现，因此允许空行、前后换行以及混合使用换行和分号。裸换行会结束当前语句，表达式不能直接跨越语句换行。解析器先根据 `{`、`var`、`class`、`if`、`while`、`break`、`continue`、`fun`、`return` 或 `Id` 分派规则，再在需要表达式的位置调用优先级解析器。`=` 不属于表达式二元运算符，因此当前不能写链式赋值或把赋值放入普通表达式。`print` 只是预定义 global CFunction，语法上是普通标识符；`print(value)` 由 `ExpressionStatement` 和 `CallExpr` 表示。
+`parse_statement()` 解析一条完整语句；`parse_program()` 接受换行或 `;` 分隔的多条语句。多个分隔符可以连续出现，因此允许空行、前后换行以及混合使用换行和分号。裸换行会结束当前语句，表达式不能直接跨越语句换行。解析器先根据 `{`、`var`、`class`、`if`、`while`、`break`、`continue`、`fun`、`return`、`yield` 或 `Id` 分派规则，再在需要表达式的位置调用优先级解析器。`=` 不属于表达式二元运算符，因此当前不能写链式赋值或把赋值放入普通表达式。`print` 只是预定义 global CFunction，语法上是普通标识符；`print(value)` 由 `ExpressionStatement` 和 `CallExpr` 表示。
 
 `if`、每个 `elseif` 的条件都必须使用小括号，分支体必须使用大括号，二者都不能省略。`elseif` 是一个完整关键字，不写成 `else if`，可以连续出现零次或多次；`else` 最多出现一次且必须位于最后。块内语句同样使用换行或 `;` 分隔，允许空块、空行和末尾分隔符。`elseif` / `else` 可以紧跟前一个 `}`，也可以另起一行。最长合法前缀词法规则会自动拆分相邻的独立标点，因此 `fun f(){}`、`value.sub(0)` 等写法不需要额外空格。
 
@@ -441,6 +442,8 @@ StatementList program = Parser(source).parse_program();
 匿名函数表达式使用 `fun(parameters) { statements }`，求值时创建普通 `Function` Value，可以作为变量初始值、赋值右侧、参数、返回值或调用目标，例如 `var add = fun(a, b) { return a + b }`。`fun name(parameters) { statements }` 只是 `var name = fun(parameters) { statements }` 的语法糖；解析器对两者都生成只含一个名字和一个值的 `VarDeclStatement`，不存在单独的命名函数 AST 节点。声明名字会在初始值编译前进入当前作用域，因此两种写法都支持通过变量名自递归。
 
 函数参数按位置宽松绑定。函数声明的 `arity` 只表示命名形参数量，不再限制调用时的实参数量：实参不足时，未绑定的形参为 `null`；实参过多时，普通函数只通过命名形参访问前面的值，多余实参被忽略。函数体可使用表达式列表返回零个、一个或多个值。裸 `return` 和执行到函数体末尾产生零个返回值，在要求单值或多个值的调用位置会按上述规则补成 `null`。函数调用本身是表达式，也允许单独作为语句使用，此时返回值被忽略。普通单值表达式上下文只取函数的第一个返回值。每段顶层代码也会被编译成 chunk closure，因此顶层 `return` 合法，可把零个、一个或多个结果返回给宿主，后续可用作模块导出值。
+
+`yield` 是与 `return` 相同值列表形式的语句，可以产出零个、一个或多个值；末尾的 `...` 会展开当前函数的全部变参。区别是 `yield` 不结束函数、不弹出调用帧，也不关闭 open upvalue，而是保存当前 Thread 的完整执行现场并把状态改为 `Suspended`。下一次无参调用该 Thread 的 `run()` 后，从 `yield` 后一条指令继续执行。当前 `yield` 不是表达式，因此恢复参数没有接收位置；向 Suspended Thread 的 `run` 传参会产生运行时错误。编译器允许在任意函数或 chunk 中生成 `yield`，最终若运行在 main thread 上则由 VM 报错。普通 CFunction 的宿主调用帧不能被 VM 保存，因此不能从 `dostring`、`dofile` 或其他正在同步回调脚本的 CFunction 内跨帧 yield；这种情况会报告 `cannot yield across a C function call`。Thread 之间通过 `thread.run` 切换不受此限制，因为被运行 Thread 保存的是自己独立的 VM 栈。
 
 Lua 风格变参函数把整个形参列表写成 `...`，例如 `fun collect(...) { return array.create(...) }`；当前不允许把命名形参与 `...` 混写。`...` 只允许出现在当前变参函数或变参方法的函数体内。它是多值表达式：位于实参列表末尾时展开给普通函数、变参函数、CFunction 或 member call；位于声明/赋值右侧末尾时按左侧目标数量提取，不足补 `null`、多余丢弃；位于 `return` 列表末尾时返回全部剩余值。非末尾或普通单值上下文只取第一个值。调用 `fun empty(...) { return ... }` 时若没有实参，`...` 表示零个值，而不是一个 `null`。
 
@@ -491,6 +494,7 @@ Statement
 ├── ContinueStatement   继续最近一层循环的下一轮
 ├── ClassDefinitionStatement 类名 + 可选父类名 + 方法数组
 ├── ReturnStatement     可选返回值表达式
+├── YieldStatement      可选产出值表达式
 └── ExpressionStatement 单独执行的调用表达式
 ```
 
@@ -525,9 +529,9 @@ VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任�
 
 `src/alang/array.h` 提供可选的原生 Class `array`。裸 `VM` 不认识数组；宿主应在编译使用数组的脚本前显式执行 `register_array(vm)`，由扩展自行向 globals 注册类型，不修改 VM 实现。数组由 `array.create(values...)` 创建，初始元素按实参顺序保存，零参数时仍创建空数组；实例提供 `push(value)`、`set(index, value)`、`get(index)`、`size()`、`resize(size)` 和 `clear()`。下标从 `0` 开始，`get`/`set` 要求下标是范围内的非负 `Int`。`set` 只替换已有元素，追加使用 `push`。`resize` 缩小时释放被移除的值，扩大时用 `null` 填充新位置。数组可保存任意 `Value`，变量复制数组时共享同一实例。`array.create` 是 Class 静态 CFunction 字段，不接收 receiver；其余操作是实例 method，VM 会把 Array Object 放入参数 0。原生实例沿用普通 Object 的成员分派，但由宿主派生的 `ArrayObject` 保存实际数据；`new array` 会在运行时报错，避免生成不带原生存储的普通 `ObjectInstance`。
 
-内置 Class `thread` 使用相同的原生 Object 扩展方式，但由 VM 自动注册。`thread.create(function)` 接收字节码 closure 或 CFunction，并返回持有该入口函数的 Thread Object；`thread.current()` 返回正在执行调用的 Thread Object，在顶层代码中是 main thread，在 worker 入口及其普通函数调用中是该 worker。对应的 C++ API 是 `VM::current_thread()`。`new thread` 不合法。`threadObject.run(arguments...)` 把所有显式实参转交入口函数，同步执行到返回，并把入口函数的零个、一个或多个返回值原样交给调用表达式；嵌套 `run` 返回后，`thread.current()` 会重新指向调用方。Thread 当前是一次性的：第一次 `run` 后进入 `Dead`，再次运行会产生运行时错误，暂不支持 `yield` 或恢复。
+内置 Class `thread` 使用相同的原生 Object 扩展方式，但由 VM 自动注册。`thread.create(function)` 接收字节码 closure 或 CFunction，并返回持有该入口函数的 Thread Object；`thread.current()` 返回正在执行调用的 Thread Object，在顶层代码中是 main thread，在 worker 入口及其普通函数调用中是该 worker。对应的 C++ API 是 `VM::current_thread()`。`new thread` 不合法。Ready Thread 的第一次 `threadObject.run(arguments...)` 把所有显式实参转交入口函数；执行到 `yield` 时，本次 `run` 得到 yield 的零个、一个或多个值，Thread 保留完整调用栈并进入 `Suspended`。对 Suspended Thread 执行无参 `run()` 会继续运行，最终入口函数 `return` 的值由最后一次 `run` 得到，状态进入 `Dead`。嵌套 `run` 返回后，`thread.current()` 会重新指向调用方。Dead 或正在 Running 的 Thread 不能再次运行。
 
-Thread 状态以 Class field `thread.ready`、`thread.running`、`thread.dead` 暴露，对应整数 `0`、`1`、`2`。每个 Thread Object 的 `state` 字段保存当前值：创建后为 `thread.ready`，执行入口函数期间为 `thread.running`，返回或运行错误后为 `thread.dead`。运行时仍以内部 `ThreadState` 为可信状态并在状态切换时重写 Object field，因此脚本即使给 `threadObject.state` 赋值，也不能改变 thread 的真实执行状态。
+Thread 状态以 Class field `thread.ready`、`thread.running`、`thread.suspended`、`thread.dead` 暴露，对应整数 `0`、`1`、`2`、`3`。每个 Thread Object 的 `state` 字段保存当前值：创建后为 `thread.ready`，执行期间为 `thread.running`，每次 `yield` 后为 `thread.suspended`，返回或运行错误后为 `thread.dead`。运行时仍以内部 `ThreadState` 为可信状态并在状态切换时重写 Object field，因此脚本即使给 `threadObject.state` 赋值，也不能改变 thread 的真实执行状态。main thread 永远不能暂停；它执行 `yield` 会得到 `yield is not allowed on the main thread` 运行时错误。
 
 每个 VM 默认注册字符串 global `__version__`，内容采用 `alang 0.1.0 (build date, build time) [compiler architecture] on platform` 格式；例如在 VS 2022 的 64 位 Windows 构建中，`print(__version__)` 会输出类似 `alang 0.1.0 (Dec  9 2026, 18:00:00) [MSC v.1944 64 bit (AMD64)] on win32`。完整启动展示文本可以称为 interpreter banner，这个可查询的值本身称为 version string。VM 还注册单参数 `print` CFunction；string 直接输出内容，其他 Value 输出其普通文本表示，例如 `null`、`true`、`42`、`1.5`、`function@12`、`cfunction@0x7ff...`、`class Counter` 或 `object of Counter`，最后写入换行。CFunction 后的十六进制数是实际宿主函数入口地址；`object of Counter` 明确表示该值是 `Counter` Class 的 Object 实例。`print` 返回零个值，因而在单值上下文中，`var result = print('text')` 经 `AdjustResults` 补齐后得到 `null`。globals 可保存字符串、基本值、字节码 closure、CFunction、Class 或 Object，后续内置函数和加载入口沿用同一张表。
 
@@ -540,6 +544,8 @@ Thread 状态以 Class field `thread.ready`、`thread.running`、`thread.dead` �
 函数表达式的函数体编译到独立的 `FunctionPrototype::code`，外层函数只生成 `MakeClosure`，不再需要用跳转越过内嵌函数体。所有 `Jump`、`JumpIfFalse` 和 `JumpIfTrue` 目标都是当前函数内的指令下标，不是整个 chunk 或 VM 的绝对地址，因此 18 位 `Bx` 限制只约束单个函数。命名语法糖和显式匿名函数变量初始化共用这条编译路径。调用表达式先预留连续实参／结果区，再按源码顺序求值 callee 和实参；receiver 与普通实参尽量直接生成到保留区，各自额外产生的临时槽随后即可复用。若实参可能调用函数或进行成员访问，local callee 会在求值实参前快照；全部实参均无副作用时则直接读取原 local，省略该 `Move`。`CallValue` 使用连续区创建新调用帧，实际参数成为新帧的 `local[0..argument_count)`。VM 根据 closure 的 `arity` 把缺少的命名参数槽显式填成 `null`，但不截断多余实参。`ReturnValue` 和 `ReturnVararg` 直接把当前栈帧中的连续结果按重叠方向搬到调用者的返回槽，不为任意数量的返回值创建临时 `std::vector<Value>`。调用后的 `AdjustResults` 按当前上下文所需数量截断多余结果或用 `null` 补齐不足结果；调用结果已经位于表达式 checkpoint 的起始位置，不再需要额外压缩复制。
 
 变参字节码 closure 在进入函数时把变参部分复制到 VM 的独立 `varargs` 数组，不与 local 槽重叠。这一点很重要：变参函数和 chunk 没有命名形参，第一个普通 local 很快就可能覆盖原始 `local[0]`。`GetVararg` 按下标取单个值，越界得到 `null`；`CallValueVararg` 和 `CallMemberVararg` 把当前 `varargs` 追加到固定实参之后；`ReturnVararg` 在固定返回值之后追加全部变参。每个 `FrameInfo` 保存调用者的 `varargs` 和 `argument_count`，因此嵌套普通调用、CFunction 调用或 method 调用都不会丢失外层 `...`。
+
+`YieldValue` 与 `YieldVararg` 使用和返回指令相同的连续寄存器/变参数组布局，但不会调用返回帧处理。VM 只记录 yield 值在 worker 栈中的位置和数量，并在切回调用方时直接复制；不为任意数量的 yield 值创建临时 `std::vector<Value>`。暂停期间 worker 的值栈、调用帧、当前函数/IP、变参数组和 open upvalue 都保持不变，因此 yield 可以发生在任意深度的递归函数中。恢复时直接继续解释现有帧，不重新调用入口 closure。
 
 多重赋值编译时先解析全部目标，再把每个保留的右值快照到连续临时 local，最后统一写入目标 local 或 upvalue。这保证 `a, b = b, a` 以及闭包变量之间的交换都不会受到写入顺序影响。右侧最后一次调用会按剩余目标数预留连续返回槽；非最后一次调用处于单值上下文，只保留第一个结果。多变量声明复用同一个多值求值过程：编译器先检查全部名字并为其分配已初始化为 `null` 的 local，再求值右侧并写回，因此不需要新增 VM 指令。二元运算的左值、调用目标、成员 receiver 和已经求值的实参也会在后续子表达式可能产生副作用前保留，避免后续调用改写同名 local 后改变先前已求出的值。
 
@@ -659,7 +665,7 @@ print(Counter.combine(20, 22))
 
 `VM` 保存共享的 GC、globals、成员定义和宿主字节码单元，同时持有 `main_thread` 与 `current_thread()`。值栈、调用帧栈、`ip`、当前 closure/compiled unit/function、实际参数数量、变参数组、open upvalue 表和运行错误都属于 `Thread`，不同 thread 之间不共享这些可变执行状态。main thread 在 VM 创建时进入 `Running` 状态；宿主原有的编译与 `VM::call` 默认都在 main thread 上工作。
 
-`VM::create_thread(closure)` 通过 GC 创建一个 `Ready` Thread Object，并由该对象持有入口 closure。底层调用 `VM::run(thread, result_count)` 前可以把入口实参依次压入目标 thread 的栈；`run` 临时把它设为 `current_thread()` 并同步执行到入口函数返回。无论成功还是运行错误，执行结束后状态都变为 `Dead`。成功时所有返回值按顺序追加到调用 thread 的栈，`result_count` 给出数量；失败时不向调用者栈写入结果，错误只保存在被运行 thread 的 `error` 中。两条路径都会恢复原来的 `current_thread()`，并清空 dead thread 的栈和入口 closure，避免它永久保活已经执行完的 compiled unit。
+`VM::create_thread(closure)` 通过 GC 创建一个 `Ready` Thread Object，并由该对象持有入口 closure。底层首次调用 `VM::run(thread, result_count)` 前可以把入口实参依次压入目标 thread 的栈；之后只能无参恢复 Suspended Thread。`run` 临时把目标设为 `current_thread()`，同步执行到下一次 yield、入口返回或运行错误。yield 和正常 return 都把本次结果按顺序追加到调用 thread 的栈，`result_count` 给出数量；yield 保留 worker 的栈与入口 closure，正常返回和错误则进入 `Dead` 并清理执行栈。失败时不向调用者栈写入结果，错误只保存在被运行 thread 的 `error` 中。所有路径都会恢复原来的 `current_thread()`。
 
 open upvalue 除栈绝对下标外还保存所属 thread。这样一个 closure 即使交给另一个 thread 执行，也仍然读写捕获它的原 thread 栈；open upvalue 的 GC 追踪也会保活该 thread。VM 不保存所有创建过的 thread：脚本变量、对象字段、数组元素、closure/upvalue 等普通 Value 引用决定 Thread Object 的可达性。运行期间 `current_thread()` 和暂时离开 `current_thread()` 位置的调用 thread 会作为临时根保活。宿主若要让 `create_thread` 返回的裸指针跨越可能触发 GC 的分配，必须像其他裸 Object 指针一样使用 `RootGuard`。
 
@@ -675,7 +681,7 @@ GC 根包括 VM 的 main/current thread、内置 thread Class、宿主 compiled 
 
 ## 13. 后续实现路线
 
-当前执行核心已经具有表达式、控制流、块级词法作用域、闭包、多返回值、Lua 式变参、Class/Object、单继承链、CFunction、原生 Array、一次性 Thread 执行和追踪式 GC。后续工作优先补齐 local 槽生命周期优化和对象协议，再完成模块与诊断能力。以下顺序表示当前开发优先级，不要求被词法层预留 Token 的先后顺序约束。
+当前执行核心已经具有表达式、控制流、块级词法作用域、闭包、多返回值、Lua 式变参、Class/Object、单继承链、CFunction、原生 Array、支持 `yield` 的有栈 Thread 和追踪式 GC。后续工作优先补齐 local 槽生命周期优化和对象协议，再完成模块与诊断能力。以下顺序表示当前开发优先级，不要求被词法层预留 Token 的先后顺序约束。
 
 ### 13.1 已确定的取舍
 
@@ -728,7 +734,7 @@ GC 根包括 VM 的 main/current thread、内置 thread Class、宿主 compiled 
 - 可选的 `super` 便利语法；父实现已经可以通过 `Base.method(receiver, arguments)` 明确调用，因此它只会是避免硬编码直接父类名的语法糖，不是继承功能的前置条件。
 - `for` 和迭代协议；应建立在元方法和通用容器协议稳定之后。
 - REPL 和逐步扩充的标准库。
-- 异常处理、生成器／`yield` 等会改变调用帧生命周期的功能，放在调用约定稳定之后。
+- 异常处理与更完整的协程协议仍属后续能力；基础 `yield` 已支持多值暂停和无参恢复，若以后把 `yield` 扩展为表达式，再定义恢复值如何回传到暂停点。
 - AST 静态类型检查、固定字段布局等能力优先作为 lint/分析工具，不要求进入动态运行时。
 
 ## 14. 源码组织与构建

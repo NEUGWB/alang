@@ -56,6 +56,9 @@ std::unique_ptr<Statement> Parser::parse_statement_body() {
     if (is_key("return")) {
         return parse_return_statement();
     }
+    if (is_key("yield")) {
+        return parse_yield_statement();
+    }
     if (is_key("break")) {
         tokens.next();
         return std::make_unique<BreakStatement>();
@@ -356,6 +359,14 @@ std::unique_ptr<Statement> Parser::parse_return_statement() {
         return std::make_unique<ReturnStatement>(std::vector<std::unique_ptr<Expr>>{});
     }
     return std::make_unique<ReturnStatement>(parse_expression_list());
+}
+
+std::unique_ptr<Statement> Parser::parse_yield_statement() {
+    tokens.next(); // yield
+    if (tokens.done() || is_newline() || is_op(";") || is_op("}")) {
+        return std::make_unique<YieldStatement>(std::vector<std::unique_ptr<Expr>>{});
+    }
+    return std::make_unique<YieldStatement>(parse_expression_list());
 }
 
 const BinaryPriority* Parser::current_binary_priority() const noexcept {

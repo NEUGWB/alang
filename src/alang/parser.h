@@ -143,6 +143,7 @@ enum class StatementType {
     Continue,
     ClassDefinition,
     Return,
+    Yield,
     Expression,
 };
 
@@ -249,6 +250,13 @@ struct ReturnStatement final : Statement {
     std::vector<std::unique_ptr<Expr>> values;
 };
 
+struct YieldStatement final : Statement {
+    explicit YieldStatement(std::vector<std::unique_ptr<Expr>> values)
+        : Statement(StatementType::Yield), values(std::move(values)) {}
+
+    std::vector<std::unique_ptr<Expr>> values;
+};
+
 struct ExpressionStatement final : Statement {
     explicit ExpressionStatement(std::unique_ptr<Expr> expression)
         : Statement(StatementType::Expression), expression(std::move(expression)) {}
@@ -344,6 +352,8 @@ private:
     std::unique_ptr<Statement> parse_class_definition();
 
     std::unique_ptr<Statement> parse_return_statement();
+
+    std::unique_ptr<Statement> parse_yield_statement();
 
     const BinaryPriority* current_binary_priority() const noexcept;
 

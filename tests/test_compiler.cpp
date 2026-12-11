@@ -980,6 +980,7 @@ static void test_builtin_thread() {
     assert(thread_class->as_class()->find_method("run") != nullptr);
     assert(thread_class->as_class()->find_field("ready")->as_int() == static_cast<int>(ThreadState::Ready));
     assert(thread_class->as_class()->find_field("running")->as_int() == static_cast<int>(ThreadState::Running));
+    assert(thread_class->as_class()->find_field("suspended")->as_int() == static_cast<int>(ThreadState::Suspended));
     assert(thread_class->as_class()->find_field("dead")->as_int() == static_cast<int>(ThreadState::Dead));
 
     assert(dofile(vm, "compiler/builtin_thread.al"));
@@ -991,11 +992,12 @@ static void test_builtin_thread() {
                                   "0",
                                   "1",
                                   "2",
+                                  "3",
                                   "object of thread",
                                   "0",
                                   "28",
                                   "12",
-                                  "2",
+                                  "3",
                                   "42",
                                   "40",
                                   "true",
@@ -1004,6 +1006,61 @@ static void test_builtin_thread() {
                                   "1",
                                   "true",
                               }));
+}
+
+static void test_thread_yield() {
+    VM vm;
+    StdoutCapture output;
+    assert(dofile(vm, "compiler/thread_yield.al"));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{
+                                  "0",
+                                  "1",
+                                  "first",
+                                  "second",
+                                  "2",
+                                  "fixed",
+                                  "7",
+                                  "2",
+                                  "null",
+                                  "2",
+                                  "done",
+                                  "9",
+                                  "3",
+                                  "before",
+                                  "after",
+                              }));
+}
+
+static void test_recursive_thread_yield() {
+    VM vm;
+    StdoutCapture output;
+    assert(dofile(vm, "compiler/thread_permutations.al"));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{
+                                  "abc",
+                                  "acb",
+                                  "bac",
+                                  "bca",
+                                  "cab",
+                                  "cba",
+                              }));
+}
+
+static void test_yield_across_c_function_is_rejected() {
+    VM vm;
+    Compiler compiler(vm);
+    const int chunk = loadfile(compiler, "compiler/yield_across_c_function.al");
+    assert(vm.call(chunk));
+    assert(vm.current_thread()->stack.at(chunk).is_function());
+
+    Thread* worker = vm.create_thread(vm.current_thread()->stack.at(chunk));
+    assert(worker != nullptr);
+    int result_count = 0;
+    assert(!vm.run(worker, result_count));
+    assert(result_count == 0);
+    assert(worker->state == ThreadState::Dead);
+    assert(worker->error.find("cannot yield across a C function call") != std::string::npos);
 }
 
 static void test_class_temporary_root_during_method_allocation() {
@@ -1203,6 +1260,9 @@ int main() {
     test_builtin_print();
     test_builtin_array();
     test_builtin_thread();
+    test_thread_yield();
+    test_recursive_thread_yield();
+    test_yield_across_c_function_is_rejected();
     test_class_temporary_root_during_method_allocation();
     test_c_function_method_override();
     assert_bool_runtime_error("compiler/runtime_errors/bool_if_int.al");
@@ -1243,6 +1303,10 @@ int main() {
     assert_array_runtime_error("compiler/runtime_errors/array_resize_negative.al",
         "array.resize size must be non-negative");
     assert_array_runtime_error("compiler/runtime_errors/array_resize_invalid_size.al", "array.resize size must be int");
+    assert_function_runtime_error("compiler/runtime_errors/main_thread_yield.al",
+        "yield is not allowed on the main thread");
+    assert_function_runtime_error("compiler/runtime_errors/resume_thread_with_arguments.al",
+        "resuming a suspended thread does not accept arguments");
     test_compile_errors();
     return 0;
 }

@@ -93,20 +93,26 @@ int builtin_thread_run(VM& vm) {
     if (thread == nullptr) {
         return 0;
     }
-    if (thread->state != ThreadState::Ready) {
-        thread_runtime_error(vm, "thread.run requires a ready thread");
+    if (thread->state != ThreadState::Ready && thread->state != ThreadState::Suspended) {
+        thread_runtime_error(vm, "thread.run requires a ready or suspended thread");
         return 0;
     }
 
     const std::size_t argument_count = caller.argument_count;
-    try {
-        thread->stack.slots.reserve(argument_count > 0 ? argument_count - 1 : 0);
-        for (std::size_t i = 1; i < argument_count; ++i) {
-            thread->stack.push(caller.stack.local(static_cast<int>(i)));
+    if (thread->state == ThreadState::Suspended && argument_count != 1) {
+        thread_runtime_error(vm, "resuming a suspended thread does not accept arguments");
+        return 0;
+    }
+    if (thread->state == ThreadState::Ready) {
+        try {
+            thread->stack.slots.reserve(argument_count > 0 ? argument_count - 1 : 0);
+            for (std::size_t i = 1; i < argument_count; ++i) {
+                thread->stack.push(caller.stack.local(static_cast<int>(i)));
+            }
+        } catch (...) {
+            thread->stack.truncate(0);
+            throw;
         }
-    } catch (...) {
-        thread->stack.truncate(0);
-        throw;
     }
 
     const int result_start = caller.stack.size();
@@ -129,6 +135,7 @@ void register_thread(VM& vm) {
     add_native_class_member(vm, class_value, "run", builtin_thread_run, 1, true);
     class_value.set_field("ready", Value(static_cast<std::int64_t>(ThreadState::Ready)));
     class_value.set_field("running", Value(static_cast<std::int64_t>(ThreadState::Running)));
+    class_value.set_field("suspended", Value(static_cast<std::int64_t>(ThreadState::Suspended)));
     class_value.set_field("dead", Value(static_cast<std::int64_t>(ThreadState::Dead)));
     vm.define_global(THREAD_GLOBAL_NAME, thread_class);
 }

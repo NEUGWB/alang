@@ -534,6 +534,10 @@ const char* op_name(Op op) {
             return "ReturnValue";
         case Op::ReturnVararg:
             return "ReturnVararg";
+        case Op::YieldValue:
+            return "YieldValue";
+        case Op::YieldVararg:
+            return "YieldVararg";
         case Op::Halt:
             return "Halt";
     }
@@ -656,6 +660,8 @@ void dump_function(const FunctionPrototype& prototype, std::size_t function, std
                 break;
             case Op::ReturnValue:
             case Op::ReturnVararg:
+            case Op::YieldValue:
+            case Op::YieldVararg:
                 std::fprintf(output, "base=r%d, count=%d", a, b);
                 break;
             case Op::Halt:
@@ -1168,56 +1174,102 @@ bool VM::call_from_c_function(int function_slot, int nargs, int& result_count) {
 
 bool VM::run(Thread* thread, int& result_count) {
     result_count = 0;
-    if (thread == nullptr || thread->owner != this || thread->closure == nullptr || thread == active_thread ||
-        thread->state != ThreadState::Ready) {
+    if (thread == nullptr || thread->owner != this || thread == active_thread ||
+        (thread->state != ThreadState::Ready && thread->state != ThreadState::Suspended) ||
+        (thread->state == ThreadState::Ready && thread->closure == nullptr)) {
         return false;
     }
 
+    const bool starting = thread->state == ThreadState::Ready;
     Thread* caller = active_thread;
     auto caller_root = gc.root(caller);
     auto thread_root = gc.root(thread);
     const int caller_stack_size = caller->stack.size();
     thread->set_state(ThreadState::Running);
+    thread->yield_source = 0;
+    thread->yield_fixed_count = 0;
+    thread->yield_varargs = false;
     active_thread = thread;
-    bool completed = false;
-    bool entered_call = false;
+    bool succeeded = false;
     try {
-        const int nargs = thread->stack.size();
-        thread->stack.slots.insert(thread->stack.slots.begin(), Value::from_function(thread->closure));
-        entered_call = true;
-        completed = call(0, nargs);
-        thread->set_state(ThreadState::Dead);
-        thread->closure = nullptr;
-        if (completed) {
+        if (starting) {
+            const int nargs = thread->stack.size();
+            ClosureObject* entry = thread->closure;
+            if (begin_closure_call(*thread, 0, 0, entry, nargs, "thread entry") && entry->is_bytecode()) {
+                run_until(0);
+            }
+        } else {
+            run_until(0);
+        }
+
+        if (!thread->error.empty()) {
+            unwind_calls(0);
+            close_upvalues(*thread, 0);
+            thread->set_state(ThreadState::Dead);
+            thread->closure = nullptr;
+            thread->stack.truncate(0);
+        } else if (thread->state == ThreadState::Suspended) {
+            result_count = thread->yield_fixed_count;
+            if (thread->yield_varargs) {
+                result_count += static_cast<int>(thread->varargs.size());
+            }
+            succeeded = true;
+        } else if (thread->call_stack.empty() && thread->current_closure == nullptr && thread->argument_count == 0 &&
+                   thread->varargs.empty() && thread->stack.fp == 0) {
+            thread->set_state(ThreadState::Dead);
+            thread->closure = nullptr;
             result_count = thread->stack.size();
+            succeeded = true;
+        } else {
+            thread->error = "thread entry ended without returning";
+            unwind_calls(0);
+            close_upvalues(*thread, 0);
+            thread->set_state(ThreadState::Dead);
+            thread->closure = nullptr;
+            thread->stack.truncate(0);
         }
         thread->result_count = result_count;
         active_thread = caller;
     } catch (...) {
-        thread->set_state(entered_call ? ThreadState::Dead : ThreadState::Ready);
-        if (thread->state == ThreadState::Dead) {
-            thread->closure = nullptr;
-            thread->stack.truncate(0);
-        }
+        unwind_calls(0);
+        close_upvalues(*thread, 0);
+        thread->set_state(ThreadState::Dead);
+        thread->closure = nullptr;
+        thread->stack.truncate(0);
         caller->stack.truncate(caller_stack_size);
         active_thread = caller;
         throw;
     }
 
     try {
-        if (completed) {
+        if (succeeded) {
             caller->stack.slots.reserve(caller->stack.slots.size() + static_cast<std::size_t>(result_count));
-            for (const Value& result : thread->stack.slots) {
-                caller->stack.push(result);
+            if (thread->state == ThreadState::Suspended) {
+                for (int i = 0; i < thread->yield_fixed_count; ++i) {
+                    caller->stack.push(thread->stack.at(thread->yield_source + i));
+                }
+                if (thread->yield_varargs) {
+                    for (const Value& result : thread->varargs) {
+                        caller->stack.push(result);
+                    }
+                }
+            } else {
+                for (const Value& result : thread->stack.slots) {
+                    caller->stack.push(result);
+                }
             }
         }
     } catch (...) {
         caller->stack.truncate(caller_stack_size);
-        thread->stack.truncate(0);
+        if (thread->state == ThreadState::Dead) {
+            thread->stack.truncate(0);
+        }
         throw;
     }
-    thread->stack.truncate(0);
-    return completed;
+    if (thread->state == ThreadState::Dead) {
+        thread->stack.truncate(0);
+    }
+    return succeeded;
 }
 
 void VM::run() {
@@ -1918,6 +1970,28 @@ void VM::run_until(std::size_t call_depth) {
                 finish_code_vararg_return(thread, source, fixed_count);
                 refresh_active_function();
                 break;
+            }
+
+            case Op::YieldValue:
+            case Op::YieldVararg: {
+                if (active_thread == main_thread) {
+                    error = "ip=" + std::to_string(ip) + ": yield is not allowed on the main thread";
+                    return;
+                }
+                const bool crosses_c_function =
+                    std::any_of(call_stack.begin(), call_stack.end(), [](const FrameInfo& frame) {
+                        return frame.old_closure != nullptr && frame.old_closure->is_c_function();
+                    });
+                if (crosses_c_function) {
+                    error = "ip=" + std::to_string(ip) + ": cannot yield across a C function call";
+                    return;
+                }
+                thread.yield_source = stack.fp + GET_A(ins);
+                thread.yield_fixed_count = GET_B(ins);
+                thread.yield_varargs = GET_OP(ins) == Op::YieldVararg;
+                ++ip;
+                thread.set_state(ThreadState::Suspended);
+                return;
             }
 
             case Op::Halt:

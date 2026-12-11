@@ -9,6 +9,7 @@ print(main.state)
 
 print(thread.ready)
 print(thread.running)
+print(thread.suspended)
 print(thread.dead)
 
 var worker = thread.create(calculate)

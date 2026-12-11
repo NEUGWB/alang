@@ -388,6 +388,24 @@ fun collect(...) {
     assert(mixed_parameters_rejected);
 }
 
+static void test_yield_statement() {
+    const std::unique_ptr<Statement> empty = Parser("yield").parse_statement();
+    assert(empty->type == StatementType::Yield);
+    assert(static_cast<const YieldStatement&>(*empty).values.empty());
+
+    const std::unique_ptr<Statement> multiple = Parser("yield 1, value").parse_statement();
+    assert(multiple->type == StatementType::Yield);
+    const auto& values = static_cast<const YieldStatement&>(*multiple).values;
+    assert(values.size() == 2);
+    assert(std::get<std::int64_t>(literal(*values[0]).value) == 1);
+    (void)identifier(*values[1], "value");
+
+    const std::unique_ptr<Statement> variadic = Parser("yield ...").parse_statement();
+    const auto& variadic_values = static_cast<const YieldStatement&>(*variadic).values;
+    assert(variadic_values.size() == 1);
+    assert(variadic_values[0]->type == ExprType::Varargs);
+}
+
 static void test_member_access_and_call() {
     const auto field = Parser("'hello'.size").parse_exp();
     const MemberExpr& size = member(*field, "size");
@@ -657,6 +675,7 @@ int main() {
     test_while_statement();
     test_function_definition_and_call();
     test_variadic_functions();
+    test_yield_statement();
     test_member_access_and_call();
     test_class_new_and_member_assignment();
     test_lua_operator_precedence();

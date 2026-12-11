@@ -84,6 +84,8 @@ enum class Op : uint8_t {
     Ret,              // iABC  A      : 从当前调用返回，A=返回值个数（取自 local[0..A-1]）
     ReturnValue,      // iABC  A,B    : 返回 local[A..A+B)，写回调用位置
     ReturnVararg,     // iABC  A,B    : 返回 B 个固定值，随后展开当前 ...
+    YieldValue,       // iABC  A,B    : 暂停并产出 local[A..A+B)
+    YieldVararg,      // iABC  A,B    : 暂停并产出 B 个固定值，随后展开当前 ...
     Halt,             // iABC         : 停止执行
 };
 
@@ -182,6 +184,9 @@ inline Instruction iRet(int nret) { return makeABC(Op::Ret, nret, 0, 0); }
 inline Instruction iReturnValues(int src, int count) { return makeABC(Op::ReturnValue, src, count, 0); }
 inline Instruction iReturnVarargs(int src, int fixed_count) { return makeABC(Op::ReturnVararg, src, fixed_count, 0); }
 inline Instruction iReturnValue(int src) { return iReturnValues(src, 1); }
+inline Instruction iYieldValues(int src, int count) { return makeABC(Op::YieldValue, src, count, 0); }
+inline Instruction iYieldVarargs(int src, int fixed_count) { return makeABC(Op::YieldVararg, src, fixed_count, 0); }
+inline Instruction iYieldValue(int src) { return iYieldValues(src, 1); }
 inline Instruction iHalt() { return makeABC(Op::Halt, 0, 0, 0); }
 
 // ============================================================================

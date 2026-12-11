@@ -102,6 +102,9 @@ void Compiler::compile_statement(const Statement& statement) {
         case StatementType::Return:
             compile_return(static_cast<const ReturnStatement&>(statement));
             break;
+        case StatementType::Yield:
+            compile_yield(static_cast<const YieldStatement&>(statement));
+            break;
         case StatementType::Expression:
             (void)compile_expr(*static_cast<const ExpressionStatement&>(statement).expression);
             break;
@@ -905,6 +908,35 @@ void Compiler::compile_return(const ReturnStatement& statement) {
     }
 
     emit_return(iReturnValues(values.front(), static_cast<int>(values.size())));
+}
+
+void Compiler::compile_yield(const YieldStatement& statement) {
+    const bool expands_varargs = !statement.values.empty() && statement.values.back()->type == ExprType::Varargs;
+    if (expands_varargs) {
+        if (!active_context->variadic) {
+            throw CompileError("'...' can only be used inside a variadic function");
+        }
+        const std::size_t fixed_count = statement.values.size() - 1;
+        std::vector<int> fixed_values;
+        fixed_values.reserve(fixed_count);
+        for (std::size_t i = 0; i < fixed_count; ++i) {
+            const int destination = allocate_register();
+            compile_expr_into(*statement.values[i], destination);
+            fixed_values.push_back(destination);
+        }
+        const int result_base = fixed_values.empty() ? 0 : fixed_values.front();
+        emit(iYieldVarargs(result_base, static_cast<int>(fixed_count)));
+        return;
+    }
+
+    if (statement.values.size() == 1) {
+        emit(iYieldValue(compile_expr(*statement.values.front())));
+        return;
+    }
+
+    const std::vector<int> values = compile_value_list(statement.values, statement.values.size());
+    const int result_base = values.empty() ? 0 : values.front();
+    emit(iYieldValues(result_base, static_cast<int>(values.size())));
 }
 
 void Compiler::compile_closure_into(int destination, const std::vector<std::string>& parameters, bool variadic,

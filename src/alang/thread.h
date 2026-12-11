@@ -34,6 +34,7 @@ struct FrameInfo {
 enum class ThreadState : std::uint8_t {
     Ready,
     Running,
+    Suspended,
     Dead,
 };
 
@@ -54,6 +55,9 @@ struct Thread final : ObjectInstance {
     std::size_t argument_count{0};
     std::vector<Value> varargs;
     int result_count{0};
+    int yield_source{0};
+    int yield_fixed_count{0};
+    bool yield_varargs{false};
 
     Thread(VM* owner, ClassObject* class_value, ClosureObject* closure = nullptr,
         ThreadState initial_state = ThreadState::Ready)

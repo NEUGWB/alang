@@ -220,6 +220,8 @@ private:
 
     void compile_return(const ReturnStatement& statement);
 
+    void compile_yield(const YieldStatement& statement);
+
     void compile_closure_into(int destination, const std::vector<std::string>& parameters, bool variadic,
         const StatementList& body);
 
