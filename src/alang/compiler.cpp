@@ -5,6 +5,48 @@
 
 namespace alang {
 
+namespace {
+
+std::string constant_key(const Value& value) {
+    std::string key;
+    if (value.is_string()) {
+        const std::string_view string = value.as_string_view();
+        key.reserve(1 + string.size());
+        key.push_back(static_cast<char>(ValueType::String));
+        if (!string.empty()) {
+            key.append(string.data(), string.size());
+        }
+        return key;
+    }
+    key.reserve(1 + Value::PAYLOAD_SIZE);
+    key.push_back(static_cast<char>(value.type));
+    key.append(value.payload, Value::PAYLOAD_SIZE);
+    return key;
+}
+
+bool may_change_variables(const Expr& expression) {
+    switch (expression.type) {
+        case ExprType::Unary:
+            return may_change_variables(*static_cast<const UnaryExpr&>(expression).operand);
+        case ExprType::Binary: {
+            const BinaryExpr& binary = static_cast<const BinaryExpr&>(expression);
+            return may_change_variables(*binary.left) || may_change_variables(*binary.right);
+        }
+        case ExprType::Member:
+        case ExprType::Call:
+            return true;
+        case ExprType::Literal:
+        case ExprType::Identifier:
+        case ExprType::Varargs:
+        case ExprType::New:
+        case ExprType::Function:
+            return false;
+    }
+    return true;
+}
+
+} // namespace
+
 int Compiler::compile(const StatementList& statements) {
     return compile_chunk([&] { compile_statements(statements); });
 }
@@ -16,7 +58,7 @@ int Compiler::compile(const Statement& statement) {
 int Compiler::compile(const Expr& expression) {
     return compile_chunk([&] {
         const int result = compile_expr(expression);
-        emit(iReturnValue(result));
+        emit_return(iReturnValue(result));
     });
 }
 
@@ -119,11 +161,38 @@ void Compiler::restore_register_top(int top) {
 void Compiler::release_temporaries() { active_context->next_register = active_context->local_register_top; }
 
 int Compiler::add_constant(Value value) {
+    std::string key = constant_key(value);
+    const auto existing = active_context->constants.find(key);
+    if (existing != active_context->constants.end()) {
+        return existing->second;
+    }
     if (vm.constants.size() > MASK_Bx) {
         throw CompileError("too many constants");
     }
     vm.constants.push_back(value);
-    return static_cast<int>(vm.constants.size() - 1);
+    const int index = static_cast<int>(vm.constants.size() - 1);
+    active_context->constants.emplace(std::move(key), index);
+    return index;
+}
+
+int Compiler::add_string_constant(std::string_view value) {
+    std::string key;
+    key.reserve(1 + value.size());
+    key.push_back(static_cast<char>(ValueType::String));
+    if (!value.empty()) {
+        key.append(value.data(), value.size());
+    }
+    const auto existing = active_context->constants.find(key);
+    if (existing != active_context->constants.end()) {
+        return existing->second;
+    }
+    if (vm.constants.size() > MASK_Bx) {
+        throw CompileError("too many constants");
+    }
+    vm.constants.push_back(vm.make_string(value));
+    const int index = static_cast<int>(vm.constants.size() - 1);
+    active_context->constants.emplace(std::move(key), index);
+    return index;
 }
 
 int Compiler::add_member_site(std::string_view name, std::size_t argument_count) {
@@ -159,13 +228,16 @@ std::size_t Compiler::emit(Instruction instruction) {
 
 void Compiler::begin_scope() {
     release_temporaries();
-    active_context->scopes.push_back({{}, std::nullopt, active_context->local_register_top});
+    const std::size_t capture_state = active_context->captured_registers.size();
+    active_context->captured_registers.push_back(std::nullopt);
+    active_context->scopes.push_back({{}, capture_state, active_context->local_register_top});
 }
 
 void Compiler::end_scope() {
     LocalScope& scope = active_context->scopes.back();
-    if (scope.first_captured_register.has_value()) {
-        emit(iCloseUpvalues(*scope.first_captured_register));
+    const std::optional<int> captured = active_context->captured_registers[scope.capture_state];
+    if (captured.has_value()) {
+        emit(iCloseUpvalues(*captured));
     }
     const int register_base = scope.register_base;
     active_context->scopes.pop_back();
@@ -192,7 +264,7 @@ void Compiler::emit_close_for_scope_exit(std::size_t retained_scope_count) {
         return;
     std::optional<int> first_captured_register;
     for (std::size_t i = retained_scope_count; i < active_context->scopes.size(); ++i) {
-        const std::optional<int> captured = active_context->scopes[i].first_captured_register;
+        const std::optional<int> captured = active_context->captured_registers[active_context->scopes[i].capture_state];
         if (captured.has_value() && (!first_captured_register.has_value() || *captured < *first_captured_register)) {
             first_captured_register = captured;
         }
@@ -200,6 +272,60 @@ void Compiler::emit_close_for_scope_exit(std::size_t retained_scope_count) {
     if (first_captured_register.has_value()) {
         emit(iCloseUpvalues(*first_captured_register));
     }
+}
+
+std::optional<int> Compiler::first_captured_register(const std::vector<std::size_t>& capture_states) const {
+    std::optional<int> first;
+    for (const std::size_t capture_state : capture_states) {
+        const std::optional<int> captured = active_context->captured_registers[capture_state];
+        if (captured.has_value() && (!first.has_value() || *captured < *first)) {
+            first = captured;
+        }
+    }
+    return first;
+}
+
+void Compiler::emit_return(Instruction instruction) {
+    std::vector<std::size_t> capture_states;
+    capture_states.reserve(active_context->scopes.size());
+    for (const LocalScope& scope : active_context->scopes) {
+        capture_states.push_back(scope.capture_state);
+    }
+
+    const std::optional<int> captured = first_captured_register(capture_states);
+    std::optional<std::size_t> close_position;
+    if (captured.has_value()) {
+        close_position = emit(iCloseUpvalues(*captured));
+    }
+
+    const std::size_t position = emit(instruction);
+    active_context->returns.push_back({position, instruction, std::move(capture_states), close_position});
+}
+
+void Compiler::finalize_returns() {
+    std::unordered_map<std::uint64_t, std::size_t> exits;
+    for (const PendingReturn& pending : active_context->returns) {
+        const std::optional<int> captured = first_captured_register(pending.capture_states);
+        if (!captured.has_value()) {
+            continue;
+        }
+        if (pending.close_position.has_value()) {
+            vm.code[*pending.close_position] = iCloseUpvalues(*captured);
+            continue;
+        }
+        const std::uint64_t key = (static_cast<std::uint64_t>(*captured) << 32) | pending.instruction;
+        const auto existing = exits.find(key);
+        if (existing != exits.end()) {
+            patch_jump(pending.position, existing->second);
+            continue;
+        }
+        const std::size_t trampoline = vm.code.size();
+        exits.emplace(key, trampoline);
+        patch_jump(pending.position, trampoline);
+        emit(iCloseUpvalues(*captured));
+        emit(pending.instruction);
+    }
+    active_context->returns.clear();
 }
 
 void Compiler::patch_jump(std::size_t position, Op op, int source, std::size_t target) {
@@ -248,8 +374,9 @@ int Compiler::resolve_upvalue(FunctionContext& context, std::string_view name) {
     const std::optional<LocalRef> parent_local = find_local(*context.parent, name);
     if (parent_local.has_value()) {
         LocalScope& scope = context.parent->scopes[parent_local->scope_index];
-        if (!scope.first_captured_register.has_value() || parent_local->index < *scope.first_captured_register) {
-            scope.first_captured_register = parent_local->index;
+        std::optional<int>& captured = context.parent->captured_registers[scope.capture_state];
+        if (!captured.has_value() || parent_local->index < *captured) {
+            captured = parent_local->index;
         }
         return add_upvalue(context, true, parent_local->index);
     }
@@ -288,32 +415,42 @@ int Compiler::compile_expr(const Expr& expression) {
     return result_base;
 }
 
-int Compiler::compile_expr_raw(const Expr& expression) {
+void Compiler::compile_expr_into(const Expr& expression, int destination) {
+    const int temporary_top = active_context->next_register;
+    const int result = compile_expr_raw(expression, destination);
+    if (result != destination) {
+        emit(iMove(destination, result));
+    }
+    restore_register_top(temporary_top);
+}
+
+int Compiler::compile_expr_raw(const Expr& expression, int destination) {
     switch (expression.type) {
         case ExprType::Literal:
-            return compile_literal(static_cast<const LiteralExpr&>(expression));
+            return compile_literal(static_cast<const LiteralExpr&>(expression), destination);
         case ExprType::Identifier:
-            return compile_identifier(static_cast<const IdentifierExpr&>(expression).name);
+            return compile_identifier(static_cast<const IdentifierExpr&>(expression).name, destination);
         case ExprType::Varargs:
-            return compile_varargs();
+            return compile_varargs(destination);
         case ExprType::New:
-            return compile_new(static_cast<const NewExpr&>(expression));
+            return compile_new(static_cast<const NewExpr&>(expression), destination);
         case ExprType::Function:
-            return compile_function_expression(static_cast<const FunctionExpr&>(expression));
+            return compile_function_expression(static_cast<const FunctionExpr&>(expression), destination);
         case ExprType::Unary:
-            return compile_unary(static_cast<const UnaryExpr&>(expression));
+            return compile_unary(static_cast<const UnaryExpr&>(expression), destination);
         case ExprType::Binary:
-            return compile_binary(static_cast<const BinaryExpr&>(expression));
+            return compile_binary(static_cast<const BinaryExpr&>(expression), destination);
         case ExprType::Member:
-            return compile_member(static_cast<const MemberExpr&>(expression));
+            return compile_member(static_cast<const MemberExpr&>(expression), destination);
         case ExprType::Call:
             return compile_call(static_cast<const CallExpr&>(expression));
     }
     throw CompileError("unknown expression type");
 }
 
-int Compiler::compile_literal(const LiteralExpr& expression) {
+int Compiler::compile_literal(const LiteralExpr& expression, int destination) {
     Value value = Value::null();
+    int constant = -1;
     if (std::holds_alternative<bool>(expression.value)) {
         value = Value(std::get<bool>(expression.value));
     } else if (std::holds_alternative<std::int64_t>(expression.value)) {
@@ -321,136 +458,167 @@ int Compiler::compile_literal(const LiteralExpr& expression) {
     } else if (std::holds_alternative<double>(expression.value)) {
         value = Value(std::get<double>(expression.value));
     } else if (std::holds_alternative<std::string>(expression.value)) {
-        value = vm.make_string(std::get<std::string>(expression.value));
+        constant = add_string_constant(std::get<std::string>(expression.value));
     }
-    const int destination = allocate_register();
-    emit(iLoadConst(destination, add_constant(value)));
-    return destination;
+    if (constant < 0) {
+        constant = add_constant(value);
+    }
+    const int result = destination >= 0 ? destination : allocate_register();
+    emit(iLoadConst(result, constant));
+    return result;
 }
 
-int Compiler::compile_identifier(std::string_view name) {
+int Compiler::compile_identifier(std::string_view name, int destination) {
     const std::optional<VariableRef> variable = resolve_variable(name);
     if (!variable) {
         throw CompileError("undefined variable '" + std::string(name) + "'");
     }
-    if (variable->kind == VariableKind::Local)
+    if (variable->kind == VariableKind::Local) {
+        if (destination >= 0 && destination != variable->index) {
+            emit(iMove(destination, variable->index));
+            return destination;
+        }
         return variable->index;
-    const int destination = allocate_register();
-    if (variable->kind == VariableKind::Upvalue) {
-        emit(iGetUpvalue(destination, variable->index));
-    } else {
-        emit(iGetGlobal(destination, variable->index));
     }
-    return destination;
+    const int result = destination >= 0 ? destination : allocate_register();
+    if (variable->kind == VariableKind::Upvalue) {
+        emit(iGetUpvalue(result, variable->index));
+    } else {
+        emit(iGetGlobal(result, variable->index));
+    }
+    return result;
 }
 
-int Compiler::compile_varargs() {
+int Compiler::compile_varargs(int destination) {
     if (!active_context->variadic) {
         throw CompileError("'...' can only be used inside a variadic function");
     }
-    const int destination = allocate_register();
-    emit(iGetVararg(destination, 0));
-    return destination;
+    const int result = destination >= 0 ? destination : allocate_register();
+    emit(iGetVararg(result, 0));
+    return result;
 }
 
-int Compiler::compile_new(const NewExpr& expression) {
+int Compiler::compile_new(const NewExpr& expression, int destination) {
     const int class_value = compile_identifier(expression.class_variable);
-    const int destination = allocate_register();
-    emit(iNewObject(destination, class_value));
-    return destination;
+    const int result = destination >= 0 ? destination : allocate_register();
+    emit(iNewObject(result, class_value));
+    return result;
 }
 
-int Compiler::compile_unary(const UnaryExpr& expression) {
+int Compiler::compile_unary(const UnaryExpr& expression, int destination) {
     const int result_base = active_context->next_register;
     const int operand = compile_expr(*expression.operand);
-    const int destination = operand < result_base ? allocate_register() : operand;
+    const int result = destination >= 0 ? destination : operand < result_base ? allocate_register() : operand;
     if (expression.op == "+")
-        emit(iPos(destination, operand));
+        emit(iPos(result, operand));
     else if (expression.op == "-")
-        emit(iNeg(destination, operand));
+        emit(iNeg(result, operand));
     else if (expression.op == "~")
-        emit(iBitNot(destination, operand));
+        emit(iBitNot(result, operand));
     else if (expression.op == "!")
-        emit(iNot(destination, operand));
+        emit(iNot(result, operand));
     else
         throw CompileError("unsupported unary operator '" + expression.op + "'");
-    return destination;
+    return result;
 }
 
-int Compiler::compile_binary(const BinaryExpr& expression) {
+int Compiler::compile_binary(const BinaryExpr& expression, int destination) {
     if (expression.op == "and" || expression.op == "or") {
-        return compile_logical(expression);
+        return compile_logical(expression, destination);
     }
     const int result_base = active_context->next_register;
     int left = compile_expr(*expression.left);
-    if (left < result_base) {
+    if (left < result_base && may_change_variables(*expression.right)) {
         const int snapshot = allocate_register();
         emit(iMove(snapshot, left));
         left = snapshot;
     }
-    const int right = compile_expr(*expression.right);
-    const int destination = left;
+    int right = -1;
+    if (destination >= active_context->local_register_top && destination != left) {
+        compile_expr_into(*expression.right, destination);
+        right = destination;
+    } else {
+        right = compile_expr(*expression.right);
+    }
+    int result = destination;
+    if (result < 0) {
+        if (left >= result_base) {
+            result = left;
+        } else if (right >= result_base) {
+            result = right;
+        } else {
+            result = allocate_register();
+        }
+    }
     const std::string& op = expression.op;
     if (op == "+")
-        emit(iAdd(destination, left, right));
+        emit(iAdd(result, left, right));
     else if (op == "-")
-        emit(iSub(destination, left, right));
+        emit(iSub(result, left, right));
     else if (op == "*")
-        emit(iMul(destination, left, right));
+        emit(iMul(result, left, right));
     else if (op == "/")
-        emit(iDiv(destination, left, right));
+        emit(iDiv(result, left, right));
     else if (op == "//")
-        emit(iIDiv(destination, left, right));
+        emit(iIDiv(result, left, right));
     else if (op == "%")
-        emit(iMod(destination, left, right));
+        emit(iMod(result, left, right));
     else if (op == "&")
-        emit(iBitAnd(destination, left, right));
+        emit(iBitAnd(result, left, right));
     else if (op == "|")
-        emit(iBitOr(destination, left, right));
+        emit(iBitOr(result, left, right));
     else if (op == "~")
-        emit(iBitXor(destination, left, right));
+        emit(iBitXor(result, left, right));
     else if (op == "<<")
-        emit(iShl(destination, left, right));
+        emit(iShl(result, left, right));
     else if (op == ">>")
-        emit(iShr(destination, left, right));
+        emit(iShr(result, left, right));
     else if (op == "..")
-        emit(iConcat(destination, left, right));
+        emit(iConcat(result, left, right));
     else if (op == "==")
-        emit(iEq(destination, left, right));
+        emit(iEq(result, left, right));
     else if (op == "!=")
-        emit(iNe(destination, left, right));
+        emit(iNe(result, left, right));
     else if (op == "<")
-        emit(iLt(destination, left, right));
+        emit(iLt(result, left, right));
     else if (op == "<=")
-        emit(iLe(destination, left, right));
+        emit(iLe(result, left, right));
     else if (op == ">")
-        emit(iGt(destination, left, right));
+        emit(iGt(result, left, right));
     else if (op == ">=")
-        emit(iGe(destination, left, right));
+        emit(iGe(result, left, right));
     else
         throw CompileError("unsupported binary operator '" + op + "'");
-    return destination;
+    return result;
 }
 
-int Compiler::compile_logical(const BinaryExpr& expression) {
-    const int result_base = active_context->next_register;
+int Compiler::compile_logical(const BinaryExpr& expression, int destination) {
+    int result = destination >= active_context->local_register_top ? destination : -1;
+    if (result < 0) {
+        result = allocate_register();
+    }
+    const int operand_top = active_context->next_register;
     const int left = compile_expr(*expression.left);
-    const int destination = left < result_base ? allocate_register() : left;
-    emit(iToBool(destination, left));
     const Op jump_op = expression.op == "and" ? Op::JumpIfFalse : Op::JumpIfTrue;
-    const std::size_t jump = emit(makeABx(jump_op, destination, 0));
+    const int short_circuit_constant = add_constant(Value(expression.op == "or"));
+    const int evaluated_constant = add_constant(Value(expression.op == "and"));
+    emit(iLoadConst(result, short_circuit_constant));
+    const std::size_t left_jump = emit(makeABx(jump_op, left, 0));
+    restore_register_top(operand_top);
     const int right = compile_expr(*expression.right);
-    emit(iToBool(destination, right));
-    patch_jump(jump, jump_op, destination, vm.code.size());
-    return destination;
+    const std::size_t right_jump = emit(makeABx(jump_op, right, 0));
+    emit(iLoadConst(result, evaluated_constant));
+    patch_jump(left_jump, jump_op, left, vm.code.size());
+    patch_jump(right_jump, jump_op, right, vm.code.size());
+    return result;
 }
 
-int Compiler::compile_member(const MemberExpr& expression) {
+int Compiler::compile_member(const MemberExpr& expression, int destination) {
     const int receiver = compile_expr(*expression.object);
-    const int destination = allocate_register();
+    const int result = destination >= 0 ? destination : allocate_register();
     const int site = add_member_site(expression.name, 0);
-    emit(iGetMember(destination, receiver, site));
-    return destination;
+    emit(iGetMember(result, receiver, site));
+    return result;
 }
 
 int Compiler::compile_member_call(const MemberExpr& member,
@@ -465,31 +633,18 @@ int Compiler::compile_member_call(const MemberExpr& member,
         throw CompileError("'...' can only be used inside a variadic function");
     }
 
-    const int result_base = active_context->next_register;
-    int receiver = compile_expr(*member.object);
-    if (receiver < result_base) {
-        const int snapshot = allocate_register();
-        emit(iMove(snapshot, receiver));
-        receiver = snapshot;
-    }
-
     // base 同时保存 receiver 和返回值；调用处写出的参数从 base+1 开始。
-    // 参数逐个求值后复制到保留区，因此后续参数可以立即复用自己的临时槽。
+    // receiver 和参数直接生成到保留区；各自额外产生的临时槽会立即回收。
+    const int result_base = active_context->next_register;
     const std::size_t span = std::max<std::size_t>(1 + fixed_count, std::max<std::size_t>(1, result_count));
     const int base = allocate_registers(span);
-    const int temporary_base = active_context->next_register;
-    emit(iMove(base, receiver));
+    compile_expr_into(*member.object, base);
     for (std::size_t i = 0; i < fixed_count; ++i) {
-        const int argument = compile_expr(*argument_expressions[i]);
-        emit(iMove(base + 1 + static_cast<int>(i), argument));
-        restore_register_top(temporary_base);
+        compile_expr_into(*argument_expressions[i], base + 1 + static_cast<int>(i));
     }
     const int site = add_member_site(member.name, fixed_count);
     emit(expands_varargs ? iCallMemberVararg(base, base, site) : iCallMember(base, base, site));
     emit(iAdjustResults(base, static_cast<int>(result_count)));
-    for (std::size_t i = 0; i < result_count; ++i) {
-        emit(iMove(result_base + static_cast<int>(i), base + static_cast<int>(i)));
-    }
     restore_register_top(result_base + static_cast<int>(result_count));
     return result_base;
 }
@@ -509,27 +664,27 @@ int Compiler::compile_call(const CallExpr& expression, std::size_t result_count)
             result_count);
     }
     const int result_base = active_context->next_register;
+    const std::size_t span = std::max<std::size_t>(fixed_count, std::max<std::size_t>(1, result_count));
+    const int base = allocate_registers(span);
+
+    // callee 必须先于参数求值，并在所有参数求值期间保持稳定。
+    const int function_base = active_context->next_register;
     int function = compile_expr(*expression.callee);
-    if (function < result_base) {
+    const bool arguments_may_change_variables = std::any_of(expression.arguments.begin(),
+        expression.arguments.begin() + static_cast<std::ptrdiff_t>(fixed_count),
+        [](const std::unique_ptr<Expr>& argument) { return may_change_variables(*argument); });
+    if (function < function_base && arguments_may_change_variables) {
         const int snapshot = allocate_register();
         emit(iMove(snapshot, function));
         function = snapshot;
     }
 
-    const std::size_t span = std::max<std::size_t>(fixed_count, std::max<std::size_t>(1, result_count));
-    const int base = allocate_registers(span);
-    const int temporary_base = active_context->next_register;
     for (std::size_t i = 0; i < fixed_count; ++i) {
-        const int argument = compile_expr(*expression.arguments[i]);
-        emit(iMove(base + static_cast<int>(i), argument));
-        restore_register_top(temporary_base);
+        compile_expr_into(*expression.arguments[i], base + static_cast<int>(i));
     }
     emit(expands_varargs ? iCallValueVararg(base, function, static_cast<int>(fixed_count))
                          : iCallValue(base, function, static_cast<int>(fixed_count)));
     emit(iAdjustResults(base, static_cast<int>(result_count)));
-    for (std::size_t i = 0; i < result_count; ++i) {
-        emit(iMove(result_base + static_cast<int>(i), base + static_cast<int>(i)));
-    }
     restore_register_top(result_base + static_cast<int>(result_count));
     return result_base;
 }
@@ -561,17 +716,18 @@ std::vector<int> Compiler::compile_value_list(const std::vector<std::unique_ptr<
             }
         } else {
             const int value_base = active_context->next_register;
-            int value = compile_expr(expression);
             if (remaining == 0) {
+                (void)compile_expr(expression);
                 restore_register_top(value_base);
                 continue;
             }
-            if (value < value_base) {
-                const int snapshot = allocate_register();
-                emit(iMove(snapshot, value));
-                value = snapshot;
+            if (expression.type == ExprType::Call) {
+                values.push_back(compile_expr(expression));
+            } else {
+                const int destination = allocate_register();
+                compile_expr_into(expression, destination);
+                values.push_back(destination);
             }
-            values.push_back(value);
         }
     }
 
@@ -612,6 +768,11 @@ void Compiler::compile_var_decl(const VarDeclStatement& statement) {
         emit(iLoadConst(variable, null_constant));
     }
 
+    if (variables.size() == 1 && statement.values.size() == 1) {
+        compile_expr_into(*statement.values.front(), variables.front());
+        return;
+    }
+
     const std::vector<int> values = compile_value_list(statement.values, variables.size());
     for (std::size_t i = 0; i < variables.size(); ++i) {
         emit(iMove(variables[i], values[i]));
@@ -629,6 +790,11 @@ void Compiler::compile_assignment(const AssignStatement& statement) {
             throw CompileError("cannot assign to global '" + name + "'");
         }
         variables.push_back(*variable);
+    }
+
+    if (variables.size() == 1 && statement.values.size() == 1 && variables.front().kind == VariableKind::Local) {
+        compile_expr_into(*statement.values.front(), variables.front().index);
+        return;
     }
 
     const std::vector<int> values = compile_value_list(statement.values, variables.size());
@@ -658,13 +824,11 @@ void Compiler::compile_if(const IfStatement& statement) {
     std::vector<std::size_t> exit_jumps;
     for (const IfBranch& branch : statement.branches) {
         const int condition = compile_expr(*branch.condition);
-        const int boolean = allocate_register();
-        emit(iToBool(boolean, condition));
-        const std::size_t next_branch = emit(iJumpIfFalse(boolean, 0));
+        const std::size_t next_branch = emit(iJumpIfFalse(condition, 0));
         release_temporaries();
         compile_scoped_statements(branch.body);
         exit_jumps.push_back(emit(iJump(0)));
-        patch_jump(next_branch, Op::JumpIfFalse, boolean, vm.code.size());
+        patch_jump(next_branch, Op::JumpIfFalse, condition, vm.code.size());
     }
     if (statement.else_body)
         compile_scoped_statements(*statement.else_body);
@@ -675,9 +839,7 @@ void Compiler::compile_if(const IfStatement& statement) {
 void Compiler::compile_while(const WhileStatement& statement) {
     const std::size_t condition_start = vm.code.size();
     const int condition = compile_expr(*statement.condition);
-    const int boolean = allocate_register();
-    emit(iToBool(boolean, condition));
-    const std::size_t exit_jump = emit(iJumpIfFalse(boolean, 0));
+    const std::size_t exit_jump = emit(iJumpIfFalse(condition, 0));
     release_temporaries();
     active_context->loops.push_back({condition_start, active_context->scopes.size(), {}});
     try {
@@ -689,7 +851,7 @@ void Compiler::compile_while(const WhileStatement& statement) {
     const std::size_t continue_jump = emit(iJump(0));
     patch_jump(continue_jump, condition_start);
     const std::size_t loop_end = vm.code.size();
-    patch_jump(exit_jump, Op::JumpIfFalse, boolean, loop_end);
+    patch_jump(exit_jump, Op::JumpIfFalse, condition, loop_end);
     for (const std::size_t jump : active_context->loops.back().break_jumps) {
         patch_jump(jump, loop_end);
     }
@@ -715,7 +877,7 @@ void Compiler::compile_continue() {
     patch_jump(jump, loop.continue_target);
 }
 
-void Compiler::emit_null_return() { emit(iReturnValues(0, 0)); }
+void Compiler::emit_null_return() { emit_return(iReturnValues(0, 0)); }
 
 void Compiler::compile_return(const ReturnStatement& statement) {
     if (!active_context->is_function) {
@@ -730,17 +892,17 @@ void Compiler::compile_return(const ReturnStatement& statement) {
         std::vector<int> fixed_values;
         fixed_values.reserve(fixed_count);
         for (std::size_t i = 0; i < fixed_count; ++i) {
-            const int value_base = active_context->next_register;
-            int value = compile_expr(*statement.values[i]);
-            if (value < value_base) {
-                const int snapshot = allocate_register();
-                emit(iMove(snapshot, value));
-                value = snapshot;
-            }
-            fixed_values.push_back(value);
+            const int destination = allocate_register();
+            compile_expr_into(*statement.values[i], destination);
+            fixed_values.push_back(destination);
         }
         const int result_base = fixed_values.empty() ? 0 : fixed_values.front();
-        emit(iReturnVarargs(result_base, static_cast<int>(fixed_count)));
+        emit_return(iReturnVarargs(result_base, static_cast<int>(fixed_count)));
+        return;
+    }
+
+    if (statement.values.size() == 1) {
+        emit_return(iReturnValue(compile_expr(*statement.values.front())));
         return;
     }
 
@@ -750,7 +912,7 @@ void Compiler::compile_return(const ReturnStatement& statement) {
         return;
     }
 
-    emit(iReturnValues(values.front(), static_cast<int>(values.size())));
+    emit_return(iReturnValues(values.front(), static_cast<int>(values.size())));
 }
 
 void Compiler::compile_closure_into(int destination, const std::vector<std::string>& parameters, bool variadic,
@@ -787,6 +949,7 @@ std::size_t Compiler::compile_function_prototype(const std::vector<std::string>&
         }
         compile_statements(body);
         emit_null_return();
+        finalize_returns();
     } catch (...) {
         active_context = outer;
         throw;
@@ -797,10 +960,10 @@ std::size_t Compiler::compile_function_prototype(const std::vector<std::string>&
     return prototype_index;
 }
 
-int Compiler::compile_function_expression(const FunctionExpr& expression) {
-    const int destination = allocate_register();
-    compile_closure_into(destination, expression.parameters, expression.variadic, expression.body);
-    return destination;
+int Compiler::compile_function_expression(const FunctionExpr& expression, int destination) {
+    const int result = destination >= 0 ? destination : allocate_register();
+    compile_closure_into(result, expression.parameters, expression.variadic, expression.body);
+    return result;
 }
 
 ClassMethodPrototype Compiler::compile_class_method(const ClassMethod& method) {

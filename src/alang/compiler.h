@@ -40,7 +40,7 @@ private:
 
     struct LocalScope {
         std::unordered_map<std::string, int> locals;
-        std::optional<int> first_captured_register;
+        std::size_t capture_state;
         int register_base;
     };
 
@@ -55,18 +55,29 @@ private:
         std::vector<std::size_t> break_jumps;
     };
 
+    struct PendingReturn {
+        std::size_t position;
+        Instruction instruction;
+        std::vector<std::size_t> capture_states;
+        std::optional<std::size_t> close_position;
+    };
+
     struct FunctionContext {
         FunctionContext* parent;
         bool is_function;
         std::vector<LocalScope> scopes;
         std::vector<UpvalueDescriptor> upvalues;
         std::vector<LoopContext> loops;
+        std::vector<std::optional<int>> captured_registers;
+        std::vector<PendingReturn> returns;
+        std::unordered_map<std::string, int> constants;
         bool variadic{false};
         int local_register_top{0};
         int next_register{0};
 
         FunctionContext(FunctionContext* parent, bool is_function) : parent(parent), is_function(is_function) {
-            scopes.push_back({{}, std::nullopt, 0});
+            captured_registers.push_back(std::nullopt);
+            scopes.push_back({{}, 0, 0});
         }
     };
 
@@ -103,6 +114,7 @@ private:
         try {
             emit_body();
             emit_null_return();
+            finalize_returns();
             active_context = nullptr;
             return vm.push_closure(entry, 0, true);
         } catch (...) {
@@ -124,6 +136,8 @@ private:
 
     int add_constant(Value value);
 
+    int add_string_constant(std::string_view value);
+
     int add_member_site(std::string_view name, std::size_t argument_count);
 
     int add_global_name(std::string_view name);
@@ -136,7 +150,13 @@ private:
 
     void compile_scoped_statements(const StatementList& statements);
 
+    std::optional<int> first_captured_register(const std::vector<std::size_t>& capture_states) const;
+
     void emit_close_for_scope_exit(std::size_t retained_scope_count);
+
+    void emit_return(Instruction instruction);
+
+    void finalize_returns();
 
     void patch_jump(std::size_t position, Op op, int source, std::size_t target);
 
@@ -154,23 +174,25 @@ private:
 
     int compile_expr(const Expr& expression);
 
-    int compile_expr_raw(const Expr& expression);
+    void compile_expr_into(const Expr& expression, int destination);
 
-    int compile_literal(const LiteralExpr& expression);
+    int compile_expr_raw(const Expr& expression, int destination = -1);
 
-    int compile_identifier(std::string_view name);
+    int compile_literal(const LiteralExpr& expression, int destination);
 
-    int compile_varargs();
+    int compile_identifier(std::string_view name, int destination = -1);
 
-    int compile_new(const NewExpr& expression);
+    int compile_varargs(int destination);
 
-    int compile_unary(const UnaryExpr& expression);
+    int compile_new(const NewExpr& expression, int destination);
 
-    int compile_binary(const BinaryExpr& expression);
+    int compile_unary(const UnaryExpr& expression, int destination);
 
-    int compile_logical(const BinaryExpr& expression);
+    int compile_binary(const BinaryExpr& expression, int destination);
 
-    int compile_member(const MemberExpr& expression);
+    int compile_logical(const BinaryExpr& expression, int destination);
+
+    int compile_member(const MemberExpr& expression, int destination);
 
     int compile_member_call(const MemberExpr& member, const std::vector<std::unique_ptr<Expr>>& argument_expressions,
         std::size_t result_count);
@@ -204,7 +226,7 @@ private:
     std::size_t compile_function_prototype(const std::vector<std::string>& parameters, bool variadic,
         const StatementList& body);
 
-    int compile_function_expression(const FunctionExpr& expression);
+    int compile_function_expression(const FunctionExpr& expression, int destination);
 
     ClassMethodPrototype compile_class_method(const ClassMethod& method);
 

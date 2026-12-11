@@ -394,8 +394,6 @@ const char* op_name(Op op) {
             return "BitNot";
         case Op::Not:
             return "Not";
-        case Op::ToBool:
-            return "ToBool";
         case Op::GetMember:
             return "GetMember";
         case Op::SetMember:
@@ -547,7 +545,6 @@ void dump_bytecode(const VM& vm, std::FILE* output) {
             case Op::Neg:
             case Op::BitNot:
             case Op::Not:
-            case Op::ToBool:
                 std::fprintf(output, "r%d, r%d", a, b);
                 break;
             case Op::GetMember:
@@ -749,20 +746,12 @@ bool VM::begin_c_function_call(int base, int return_slot, ClosureObject* closure
         return false;
     }
 
-    std::vector<Value> results;
-    results.reserve(static_cast<std::size_t>(result_count));
-    for (int i = 0; i < result_count; ++i) {
-        results.push_back(stack.local(i));
-    }
-
+    const int absolute_return_slot = caller_fp + return_slot;
+    move_stack_values(frame_base, absolute_return_slot, result_count);
+    stack.truncate(absolute_return_slot + result_count);
     stack.fp = caller_fp;
     current_closure = caller_closure;
     argument_count = caller_argument_count;
-    const int absolute_return_slot = caller_fp + return_slot;
-    for (int i = 0; i < result_count; ++i) {
-        stack.set_at(absolute_return_slot + i, results[static_cast<std::size_t>(i)]);
-    }
-    stack.truncate(absolute_return_slot + result_count);
     ip = caller_ip + 1;
     return true;
 }
@@ -787,14 +776,41 @@ bool VM::begin_value_call(int base, int return_slot, const Value& callee, int na
     return begin_closure_call(base, return_slot, closure, nargs, kind);
 }
 
-void VM::finish_code_return(std::vector<Value> results) {
-    const int frame_base = stack.fp;
-    FrameInfo frame = std::move(call_stack.back());
-    close_upvalues(static_cast<std::size_t>(frame_base));
-    for (std::size_t i = 0; i < results.size(); ++i) {
-        stack.set_at(frame.return_slot + static_cast<int>(i), results[i]);
+void VM::move_stack_values(int source, int destination, int count) {
+    if (destination < source) {
+        for (int i = 0; i < count; ++i) {
+            stack.set_at(destination + i, stack.at(source + i));
+        }
+    } else if (destination > source) {
+        for (int i = count; i > 0; --i) {
+            stack.set_at(destination + i - 1, stack.at(source + i - 1));
+        }
     }
-    stack.truncate(frame.return_slot + static_cast<int>(results.size()));
+}
+
+void VM::finish_code_return(int source, int count) {
+    const int source_start = stack.fp + source;
+    FrameInfo frame = std::move(call_stack.back());
+    move_stack_values(source_start, frame.return_slot, count);
+    stack.truncate(frame.return_slot + count);
+
+    call_stack.pop_back();
+    stack.fp = frame.old_fp;
+    current_closure = frame.old_closure;
+    argument_count = frame.old_argument_count;
+    varargs = std::move(frame.old_varargs);
+    ip = frame.ret_ip;
+}
+
+void VM::finish_code_vararg_return(int source, int fixed_count) {
+    const int source_start = stack.fp + source;
+    FrameInfo frame = std::move(call_stack.back());
+    move_stack_values(source_start, frame.return_slot, fixed_count);
+    for (std::size_t i = 0; i < varargs.size(); ++i) {
+        stack.set_at(frame.return_slot + fixed_count + static_cast<int>(i), varargs[i]);
+    }
+    const int result_count = fixed_count + static_cast<int>(varargs.size());
+    stack.truncate(frame.return_slot + result_count);
 
     call_stack.pop_back();
     stack.fp = frame.old_fp;
@@ -808,6 +824,8 @@ void VM::unwind_calls(std::size_t call_depth) {
     while (call_stack.size() > call_depth) {
         const int frame_base = stack.fp;
         FrameInfo frame = std::move(call_stack.back());
+        // 唯一不由 CloseUpvalues 字节码触发的关闭路径：运行时错误会直接丢弃调用帧，
+        // 因而必须在异常展开期间强制关闭仍指向该帧的 open upvalue。
         close_upvalues(static_cast<std::size_t>(frame_base));
         call_stack.pop_back();
         stack.fp = frame.old_fp;
@@ -833,8 +851,9 @@ bool VM::call(int function_slot, int nargs) {
         error = "VM is already executing a call";
         return false;
     }
-    if (!error.empty())
+    if (!error.empty()) {
         return false;
+    }
     if (function_slot < 0 || function_slot >= stack.size() || nargs < 0 || nargs > stack.size() - function_slot - 1) {
         error = "invalid host call stack range";
         return false;
@@ -854,11 +873,9 @@ bool VM::call(int function_slot, int nargs) {
     // 被调帧必须位于当前宿主值之后。先复制参数，既不要求调用区间在
     // 栈顶，也不会让被调函数的局部变量覆盖其后的其他 chunk/value。
     try {
-        Stack arguments;
+        stack.slots.reserve(stack.slots.size() + static_cast<std::size_t>(nargs));
         for (int i = 0; i < nargs; ++i) {
-            arguments.push(stack.at(function_slot + 1 + i));
-        }
-        for (const Value& argument : arguments.slots) {
+            const Value argument = stack.at(function_slot + 1 + i);
             stack.push(argument);
         }
     } catch (...) {
@@ -879,22 +896,16 @@ bool VM::call(int function_slot, int nargs) {
                              !varargs.empty() || stack.fp != 0)) {
         error = "host-called function ended without returning";
     }
-    if (!error.empty())
+    if (!error.empty()) {
+        unwind_calls(0);
+        stack.truncate(call_base);
         return false;
+    }
 
-    // ReturnValue 把结果写在临时调用区。先保留结果和调用区间后面的值，
-    // 再用结果替换原来的函数与参数。
-    Stack replacement;
-    for (int i = call_base; i < stack.size(); ++i) {
-        replacement.push(stack.at(i));
-    }
-    for (int i = consumed_end; i < call_base; ++i) {
-        replacement.push(stack.at(i));
-    }
-    stack.truncate(function_slot);
-    for (const Value& value : replacement.slots) {
-        stack.push(value);
-    }
+    // 当前布局是 [function,args][其后的宿主值][results]。原地旋转后两段，
+    // 再删除 function/args，得到 [results][其后的宿主值]，无需临时结果容器。
+    std::rotate(stack.slots.begin() + consumed_end, stack.slots.begin() + call_base, stack.slots.end());
+    stack.slots.erase(stack.slots.begin() + function_slot, stack.slots.begin() + consumed_end);
     return true;
 }
 
@@ -1029,22 +1040,6 @@ void VM::run_until(std::size_t call_depth) {
                 const int b = GET_B(ins);
                 const char* err = nullptr;
                 Value result = unary_eval(GET_OP(ins), stack.local(b), err);
-                if (err) {
-                    char buf[128];
-                    std::snprintf(buf, sizeof(buf), "ip=%d: %s", ip, err);
-                    error = buf;
-                    return;
-                }
-                stack.set_local(a, result);
-                ++ip;
-                break;
-            }
-
-            case Op::ToBool: {
-                const int a = GET_A(ins);
-                const int b = GET_B(ins);
-                const char* err = nullptr;
-                Value result = bool_eval(stack.local(b), err);
                 if (err) {
                     char buf[128];
                     std::snprintf(buf, sizeof(buf), "ip=%d: %s", ip, err);
@@ -1314,13 +1309,15 @@ void VM::run_until(std::size_t call_depth) {
             case Op::JumpIfFalse:
             case Op::JumpIfTrue: {
                 const Value& condition = stack.local(GET_A(ins));
-                if (!condition.is_bool()) {
+                const char* err = nullptr;
+                const Value boolean = bool_eval(condition, err);
+                if (err != nullptr) {
                     char buf[128];
-                    std::snprintf(buf, sizeof(buf), "ip=%d: conditional jump operand must be bool", ip);
+                    std::snprintf(buf, sizeof(buf), "ip=%d: %s", ip, err);
                     error = buf;
                     return;
                 }
-                const bool jump = GET_OP(ins) == Op::JumpIfTrue ? condition.as_bool() : !condition.as_bool();
+                const bool jump = GET_OP(ins) == Op::JumpIfTrue ? boolean.as_bool() : !boolean.as_bool();
                 ip = jump ? GET_Bx(ins) : ip + 1;
                 break;
             }
@@ -1549,12 +1546,7 @@ void VM::run_until(std::size_t call_depth) {
                     error = buf;
                     return;
                 }
-                std::vector<Value> results;
-                results.reserve(static_cast<std::size_t>(nret));
-                for (int i = 0; i < nret; ++i) {
-                    results.push_back(stack.local(i));
-                }
-                finish_code_return(std::move(results));
+                finish_code_return(0, nret);
                 break;
             }
 
@@ -1568,14 +1560,8 @@ void VM::run_until(std::size_t call_depth) {
                     return;
                 }
 
-                // 先保留全部结果，再关闭 upvalue。返回槽可以与帧起点不同：
-                // 字段函数从 receiver 后建帧，但仍把结果写回 receiver 槽。
-                std::vector<Value> results;
-                results.reserve(static_cast<std::size_t>(count));
-                for (int i = 0; i < count; ++i) {
-                    results.push_back(stack.local(source + i));
-                }
-                finish_code_return(std::move(results));
+                // 返回值已在当前栈帧中；按重叠方向直接搬到调用者的返回槽。
+                finish_code_return(source, count);
                 break;
             }
 
@@ -1586,13 +1572,7 @@ void VM::run_until(std::size_t call_depth) {
                     error = "ip=" + std::to_string(ip) + ": return outside function call";
                     return;
                 }
-                std::vector<Value> results;
-                results.reserve(static_cast<std::size_t>(fixed_count) + varargs.size());
-                for (int i = 0; i < fixed_count; ++i) {
-                    results.push_back(stack.local(source + i));
-                }
-                results.insert(results.end(), varargs.begin(), varargs.end());
-                finish_code_return(std::move(results));
+                finish_code_vararg_return(source, fixed_count);
                 break;
             }
 

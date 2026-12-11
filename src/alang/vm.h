@@ -53,7 +53,6 @@ enum class Op : uint8_t {
     Neg,              // iABC  A,B    : local[A] = -local[B]
     BitNot,           // iABC  A,B    : local[A] = ~local[B]
     Not,              // iABC  A,B    : local[A] = !local[B]
-    ToBool,           // iABC  A,B    : local[A] = bool(local[B])
     GetMember,        // iABC  A,B,C  : local[A] = local[B].member_sites[C]
     SetMember,        // iABC  A,B,C  : local[A].member_sites[C] = local[B]
     CallMember,       // iABC  A,B,C  : 调用字段函数或方法；local[A] 是 receiver/返回槽
@@ -81,7 +80,7 @@ enum class Op : uint8_t {
     CallMemberVararg, // iABC A,B,C : 在成员调用的固定参数后展开 ...
     AdjustResults,    // iABC A,B   : 将 local[A] 开始的上次调用结果调整为 B 个
     Ret,              // iABC  A      : 从当前调用返回，A=返回值个数（取自 local[0..A-1]）
-    ReturnValue,      // iABC  A,B    : 返回 local[A..A+B)，关闭 upvalue 后写回调用位置
+    ReturnValue,      // iABC  A,B    : 返回 local[A..A+B)，写回调用位置
     ReturnVararg,     // iABC  A,B    : 返回 B 个固定值，随后展开当前 ...
     Halt,             // iABC         : 停止执行
 };
@@ -141,7 +140,6 @@ inline Instruction iPos(int dst, int src) { return makeABC(Op::Pos, dst, src, 0)
 inline Instruction iNeg(int dst, int src) { return makeABC(Op::Neg, dst, src, 0); }
 inline Instruction iBitNot(int dst, int src) { return makeABC(Op::BitNot, dst, src, 0); }
 inline Instruction iNot(int dst, int src) { return makeABC(Op::Not, dst, src, 0); }
-inline Instruction iToBool(int dst, int src) { return makeABC(Op::ToBool, dst, src, 0); }
 inline Instruction iGetMember(int dst, int receiver, int site) { return makeABC(Op::GetMember, dst, receiver, site); }
 inline Instruction iSetMember(int receiver, int src, int site) { return makeABC(Op::SetMember, receiver, src, site); }
 inline Instruction iCallMember(int base, int receiver, int site) {
@@ -329,7 +327,11 @@ struct VM {
 
     bool begin_value_call(int base, int return_slot, const Value& callee, int nargs, const char* kind = "function");
 
-    void finish_code_return(std::vector<Value> results);
+    void move_stack_values(int source, int destination, int count);
+
+    void finish_code_return(int source, int count);
+
+    void finish_code_vararg_return(int source, int fixed_count);
 
     void unwind_calls(std::size_t call_depth);
 

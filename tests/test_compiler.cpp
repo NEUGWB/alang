@@ -195,6 +195,77 @@ while (true) {
     assert(no_capture_vm.error.empty());
 }
 
+static void test_returns_close_upvalues_only_when_compiled() {
+    VM plain_vm;
+    Compiler plain_compiler(plain_vm);
+    const int plain_chunk = plain_compiler.compile(Parser(R"(
+fun identity(value) { return value }
+return identity(42)
+)")
+            .parse_program());
+    for (const Instruction instruction : plain_vm.code) {
+        assert(GET_OP(instruction) != Op::CloseUpvalues);
+    }
+    assert(plain_vm.call(plain_chunk));
+    assert(plain_vm.stack.at(plain_chunk).as_int() == 42);
+
+    VM captured_vm;
+    Compiler captured_compiler(captured_vm);
+    const int captured_chunk = captured_compiler.compile(Parser(R"(
+fun choose(first) {
+    var value = 41
+    if (first) { return value }
+    var get = fun() { return value }
+    return get
+}
+return choose(true)
+)")
+            .parse_program());
+
+    bool found_deferred_close = false;
+    for (const Instruction instruction : captured_vm.code) {
+        if (GET_OP(instruction) != Op::Jump) {
+            continue;
+        }
+        const std::size_t target = static_cast<std::size_t>(GET_Bx(instruction));
+        if (target + 1 < captured_vm.code.size() && GET_OP(captured_vm.code[target]) == Op::CloseUpvalues &&
+            GET_OP(captured_vm.code[target + 1]) == Op::ReturnValue) {
+            found_deferred_close = true;
+        }
+    }
+    assert(found_deferred_close);
+    assert(captured_vm.call(captured_chunk));
+    assert(captured_vm.error.empty());
+    assert(captured_vm.stack.at(captured_chunk).as_int() == 41);
+}
+
+static void test_runtime_error_unwind_closes_upvalues() {
+    VM vm;
+    register_array(vm);
+    Compiler compiler(vm);
+    const int chunk = compiler.compile(Parser(R"(
+var holder = array.create()
+fun fail() {
+    var value = 42
+    holder.push(fun() { return value })
+    return 1 / 0
+}
+return holder, fail
+)")
+            .parse_program());
+    assert(vm.call(chunk));
+    assert(vm.error.empty());
+
+    ArrayObject* holder = static_cast<ArrayObject*>(vm.stack.at(chunk).as_instance());
+    assert(vm.call(chunk + 1) == false);
+    assert(vm.error.find("division by zero") != std::string::npos);
+    assert(holder->elements.size() == 1);
+    ClosureObject* saved = holder->elements[0].as_closure();
+    assert(saved->upvalues.size() == 1);
+    assert(!saved->upvalues[0]->is_open());
+    assert(saved->upvalues[0]->closed.as_int() == 42);
+}
+
 static void test_register_reuse() {
     const auto run_int = [](const std::string& source, std::int64_t expected) {
         VM vm;
@@ -313,6 +384,60 @@ return arithmetic, called, argument
     assert(evaluation_vm.stack.local(evaluation_chunk).as_int() == 11);
     assert(evaluation_vm.stack.local(evaluation_chunk + 1).as_string_view() == "first");
     assert(evaluation_vm.stack.local(evaluation_chunk + 2).as_int() == 30);
+}
+
+static void test_target_registers_and_constant_reuse() {
+    VM expression_vm;
+    Compiler expression_compiler(expression_vm);
+    const int expression_chunk = expression_compiler.compile(Parser("return 1 + 2").parse_program());
+    for (const Instruction instruction : expression_vm.code) {
+        assert(GET_OP(instruction) != Op::Move);
+    }
+    assert(expression_vm.call(expression_chunk));
+    assert(expression_vm.error.empty());
+    assert(expression_vm.stack.local(expression_chunk).as_int() == 3);
+
+    VM constants_vm;
+    const std::size_t permanent_objects = constants_vm.gc.object_count();
+    Compiler constants_compiler(constants_vm);
+    const int constants_chunk = constants_compiler.compile(Parser(R"(
+var integer1 = 1
+var integer2 = 1
+var float1 = 1.5
+var float2 = 1.5
+var short1 = 'same'
+var short2 = 'same'
+var long1 = 'a repeated string constant'
+var long2 = 'a repeated string constant'
+return integer1 + integer2
+)")
+            .parse_program());
+
+    int null_constants = 0;
+    int integer_constants = 0;
+    int float_constants = 0;
+    int short_string_constants = 0;
+    int long_string_constants = 0;
+    for (const Value& constant : constants_vm.constants) {
+        null_constants += constant.is_null() ? 1 : 0;
+        integer_constants += constant.is_int() && constant.as_int() == 1 ? 1 : 0;
+        float_constants += constant.is_float() && constant.as_float() == 1.5 ? 1 : 0;
+        short_string_constants += constant.is_string() && constant.as_string_view() == "same" ? 1 : 0;
+        long_string_constants +=
+            constant.is_string() && constant.as_string_view() == "a repeated string constant" ? 1 : 0;
+    }
+    assert(null_constants == 1);
+    assert(integer_constants == 1);
+    assert(float_constants == 1);
+    assert(short_string_constants == 1);
+    assert(long_string_constants == 1);
+    assert(constants_vm.constants.size() == 5);
+    // 一个堆字符串常量和 compile 产生的 chunk closure；重复长字符串不会额外分配。
+    assert(constants_vm.gc.object_count() == permanent_objects + 2);
+
+    assert(constants_vm.call(constants_chunk));
+    assert(constants_vm.error.empty());
+    assert(constants_vm.stack.local(constants_chunk).as_int() == 2);
 }
 
 static void test_while_break_and_continue() {
@@ -917,7 +1042,10 @@ int main() {
     test_object_boolean_conversion();
     test_if_statement();
     test_block_scopes_and_closed_upvalues();
+    test_returns_close_upvalues_only_when_compiled();
+    test_runtime_error_unwind_closes_upvalues();
     test_register_reuse();
+    test_target_registers_and_constant_reuse();
     test_while_break_and_continue();
     test_nested_while();
     test_function_definition_and_call();

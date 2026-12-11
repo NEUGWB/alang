@@ -79,6 +79,40 @@ static void test_call_multi_ret() {
     assert(vm.stack.local(2).as_int() == 10);
 }
 
+static void test_conditional_jumps_evaluate_truthiness() {
+    VM vm;
+    vm.constants = {
+        vm.make_string(""),
+        vm.make_string("text"),
+        Value(static_cast<std::int64_t>(10)),
+        Value(static_cast<std::int64_t>(20)),
+    };
+    vm.code = {
+        iLoadConst(0, 0),
+        iLoadConst(1, 2),
+        iJumpIfFalse(0, 4),
+        iLoadConst(1, 3),
+        iLoadConst(0, 1),
+        iJumpIfTrue(0, 7),
+        iLoadConst(1, 3),
+        iHalt(),
+    };
+
+    vm.run();
+    assert(vm.error.empty());
+    assert(vm.stack.local(1).as_int() == 10);
+
+    VM invalid_vm;
+    invalid_vm.constants = {Value(static_cast<std::int64_t>(1))};
+    invalid_vm.code = {
+        iLoadConst(0, 0),
+        iJumpIfFalse(0, 2),
+        iHalt(),
+    };
+    invalid_vm.run();
+    assert(invalid_vm.error.find("number cannot be converted to bool") != std::string::npos);
+}
+
 static void test_call_function_value() {
     VM vm;
     vm.constants = {
@@ -321,6 +355,7 @@ static void test_closure_temporary_root_during_upvalue_allocation() {
 int main() {
     test_call_add();
     test_call_multi_ret();
+    test_conditional_jumps_evaluate_truthiness();
     test_call_function_value();
     test_function_field_and_receiver_method();
     test_host_call_api();

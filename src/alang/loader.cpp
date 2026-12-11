@@ -6,7 +6,6 @@
 #include <iterator>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace alang {
 namespace {
@@ -25,11 +24,7 @@ bool source_argument(VM& vm, std::string_view function, std::string& result) {
 }
 
 int execute_source(VM& vm, std::string_view function, std::string_view source) {
-    std::vector<Value> arguments;
-    arguments.reserve(vm.argument_count > 0 ? vm.argument_count - 1 : 0);
-    for (std::size_t i = 1; i < vm.argument_count; ++i) {
-        arguments.push_back(vm.stack.local(static_cast<int>(i)));
-    }
+    const int argument_count = static_cast<int>(vm.argument_count > 0 ? vm.argument_count - 1 : 0);
 
     int chunk = 0;
     try {
@@ -43,24 +38,20 @@ int execute_source(VM& vm, std::string_view function, std::string_view source) {
         return 0;
     }
 
-    for (const Value& argument : arguments) {
+    for (int i = 0; i < argument_count; ++i) {
+        const Value argument = vm.stack.local(i + 1);
         vm.stack.push(argument);
     }
 
     int result_count = 0;
-    if (!vm.call_from_c_function(chunk, static_cast<int>(arguments.size()), result_count)) {
+    if (!vm.call_from_c_function(chunk, argument_count, result_count)) {
         return 0;
     }
 
-    std::vector<Value> results;
-    results.reserve(static_cast<std::size_t>(result_count));
     for (int i = 0; i < result_count; ++i) {
-        results.push_back(vm.stack.at(chunk + i));
+        vm.stack.set_local(i, vm.stack.at(chunk + i));
     }
-    vm.stack.truncate(chunk);
-    for (int i = 0; i < result_count; ++i) {
-        vm.stack.set_local(i, results[static_cast<std::size_t>(i)]);
-    }
+    vm.stack.truncate(vm.stack.fp + result_count);
     return result_count;
 }
 
