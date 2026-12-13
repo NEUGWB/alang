@@ -1,0 +1,111 @@
+#include "alang/embed.h"
+
+#include "alang/vm.h"
+
+#include <cassert>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+
+using namespace alang;
+
+namespace {
+
+std::string read_script() {
+    const std::filesystem::path path =
+        std::filesystem::path(__FILE__).parent_path() / "scripts" / "embed" / "interop.al";
+    std::ifstream input(path, std::ios::binary);
+    assert(input);
+    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+int native_double(VM& vm) {
+    Thread& thread = *vm.current_thread();
+    if (thread.argument_count != 1 || !thread.stack.local(0).is_int()) {
+        thread.set_error("native_double expects one int");
+        return 0;
+    }
+    thread.stack.set_local(0, Value(thread.stack.local(0).as_int() * 2));
+    return 1;
+}
+
+void expect_int(const Handle& value, std::int64_t expected) {
+    assert(value.valid());
+    assert(value.type() == ValueType::Int);
+    assert(value.as_int() == expected);
+}
+
+} // namespace
+
+int main() {
+    Runtime runtime;
+    Handle global_value = runtime.integer(30);
+    runtime.set_global("very_long_global_name", global_value);
+
+    Handle chunk = runtime.compile(read_script());
+    CallResult loaded = runtime.call(chunk);
+    assert(loaded);
+    assert(loaded.values.size() == 5);
+    Handle add = loaded.values[0];
+    Handle pair = loaded.values[1];
+    Handle host_method = loaded.values[2];
+    Handle fail = loaded.values[3];
+    Handle counter_class = loaded.values[4];
+
+    runtime.collect_garbage();
+
+    CallResult sum = runtime.call(add, {runtime.integer(20), runtime.integer(22)});
+    assert(sum && sum.values.size() == 1);
+    expect_int(sum.values[0], 42);
+
+    CallResult multiple = runtime.call(pair, {runtime.integer(7), runtime.integer(8)});
+    assert(multiple && multiple.values.size() == 2);
+    expect_int(multiple.values[0], 7);
+    expect_int(multiple.values[1], 8);
+
+    Handle counter = runtime.new_instance(counter_class);
+    assert(counter && counter.is_object());
+    assert(runtime.set_member(counter, "start", runtime.integer(5)));
+    CallResult increased = runtime.call_method(counter, "increase_by_value", {runtime.integer(7)});
+    assert(increased && increased.values.size() == 1);
+    expect_int(increased.values[0], 42);
+
+    Handle static_value = runtime.string("static value stored in GC");
+    assert(runtime.set_member(counter_class, "very_long_static_field", static_value));
+    Handle read_static = runtime.member(counter_class, "very_long_static_field");
+    assert(read_static && read_static.as_string() == "static value stored in GC");
+
+    Handle base = runtime.create_class("CppCreatedBaseClass");
+    assert(runtime.add_method(base, "host_defined_method", host_method));
+    Handle derived = runtime.create_class("CppCreatedDerivedClass", base);
+    Handle object = runtime.new_instance(derived);
+    assert(runtime.set_member(object, "start", runtime.integer(40)));
+    runtime.collect_garbage();
+    read_static = runtime.member(counter_class, "very_long_static_field");
+    assert(read_static && read_static.as_string() == "static value stored in GC");
+    CallResult inherited = runtime.call_method(object, "host_defined_method", {runtime.integer(2)});
+    assert(inherited && inherited.values.size() == 1);
+    expect_int(inherited.values[0], 42);
+
+    Handle native = runtime.c_function(native_double, 1);
+    CallResult doubled = runtime.call(native, {runtime.integer(21)});
+    assert(doubled && doubled.values.size() == 1);
+    expect_int(doubled.values[0], 42);
+
+    Handle stored_global = runtime.global("very_long_global_name");
+    expect_int(stored_global, 30);
+
+    CallResult failed = runtime.call(fail);
+    assert(!failed);
+    assert(failed.error.valid());
+    runtime.collect_garbage();
+    assert(failed.error_message().find("division by zero") != std::string_view::npos);
+
+    // The VM error is transferred into a rooted Handle, so one failed call
+    // does not poison later independent host calls.
+    CallResult after_failure = runtime.call(add, {runtime.integer(1), runtime.integer(2)});
+    assert(after_failure);
+    expect_int(after_failure.values[0], 3);
+    return 0;
+}

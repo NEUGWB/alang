@@ -21,6 +21,7 @@ param(
         "test-token",
         "test-parser",
         "test-compiler",
+        "test-embed",
         "test-cli",
         "benchmark-fibonacci",
         "all-tests"
@@ -45,7 +46,8 @@ $librarySources = @(
     "thread.cpp",
     "vm.cpp",
     "array.cpp",
-    "loader.cpp"
+    "loader.cpp",
+    "embed.cpp"
 )
 $libraryObjects = $librarySources | ForEach-Object { [System.IO.Path]::ChangeExtension($_, ".obj") }
 $builtTargets = @{}
@@ -217,6 +219,7 @@ try {
         "test-token" { Build-Test "token" }
         "test-parser" { Build-Test "parser" }
         "test-compiler" { Build-Test "compiler" }
+        "test-embed" { Build-Test "embed" }
         "test-cli" { Build-Test "cli" }
         "benchmark-fibonacci" { Build-BenchmarkFibonacci }
         "all-tests" {
@@ -225,6 +228,7 @@ try {
             Build-Test "token"
             Build-Test "parser"
             Build-Test "compiler"
+            Build-Test "embed"
             Build-Test "cli"
         }
     }

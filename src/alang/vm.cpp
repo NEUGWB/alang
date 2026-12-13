@@ -13,6 +13,27 @@
 
 namespace alang {
 
+namespace {
+
+class ErrorSink {
+public:
+    explicit ErrorSink(Thread& thread) : thread(thread) {}
+
+    ErrorSink& operator=(std::string_view message) {
+        thread.set_error(message);
+        return *this;
+    }
+
+    bool empty() const noexcept { return thread.error.empty(); }
+
+private:
+    Thread& thread;
+};
+
+std::string host_string(const StringValue& value) { return std::string(value.view()); }
+
+} // namespace
+
 std::string version_string() {
     std::string result = "alang 0.1.0 (" __DATE__ ", " __TIME__ ") [";
 #if defined(_MSC_VER)
@@ -72,9 +93,9 @@ std::string value_text(const Value& v) {
             std::snprintf(buffer, sizeof(buffer), "type=bytes [%zu bytes]", v.as_bytes()->data.size());
             return buffer;
         case ValueType::Class:
-            return "type=class class " + v.as_class()->class_name;
+            return "type=class class " + host_string(v.as_class()->class_name);
         case ValueType::Object:
-            return "type=object object of " + v.as_instance()->class_value->class_name;
+            return "type=object object of " + host_string(v.as_instance()->class_value->class_name);
     }
     return "type=unknown ?";
 }
@@ -107,9 +128,9 @@ std::string print_text(const Value& value) {
             std::snprintf(buffer, sizeof(buffer), "[%zu bytes]", value.as_bytes()->data.size());
             return buffer;
         case ValueType::Class:
-            return "class " + value.as_class()->class_name;
+            return "class " + host_string(value.as_class()->class_name);
         case ValueType::Object:
-            return "object of " + value.as_instance()->class_value->class_name;
+            return "object of " + host_string(value.as_instance()->class_value->class_name);
     }
     return "?";
 }
@@ -725,6 +746,18 @@ void CompiledUnit::trace(GarbageCollector& collector) {
         for (const Value& constant : prototype.constants) {
             collector.mark(constant);
         }
+        for (const MemberSite& site : prototype.member_sites) {
+            collector.mark(site.name);
+        }
+        for (const StringValue& name : prototype.global_names) {
+            collector.mark(name);
+        }
+    }
+    for (const ClassPrototype& prototype : class_prototypes) {
+        collector.mark(prototype.name);
+        for (const ClassMethodPrototype& method : prototype.methods) {
+            collector.mark(method.name);
+        }
     }
 }
 
@@ -733,7 +766,9 @@ VM::VM()
       constants(host_unit->function_prototypes.front().constants), function_prototypes(host_unit->function_prototypes),
       class_prototypes(host_unit->class_prototypes), member_sites(host_unit->function_prototypes.front().member_sites),
       global_names(host_unit->function_prototypes.front().global_names) {
-    thread_class = gc.allocate<ClassObject>(THREAD_GLOBAL_NAME, false);
+    const StringValue thread_class_name = make_string_value(THREAD_GLOBAL_NAME);
+    auto thread_class_name_root = gc.root(thread_class_name.as_value());
+    thread_class = gc.allocate<ClassObject>(thread_class_name, false);
     main_thread = gc.allocate<Thread>(this, thread_class, nullptr, ThreadState::Running);
     active_thread = main_thread;
     define_global(VERSION_GLOBAL_NAME, make_string(version_string()));
@@ -743,6 +778,27 @@ VM::VM()
 }
 
 VM::~VM() = default;
+
+void VM::define_global(std::string_view name, const Value& value) {
+    const Value rooted_value = value;
+    auto value_root = gc.root(rooted_value);
+    const StringValue global_name = make_string_value(name);
+    set_value_field(globals, global_name, rooted_value);
+}
+
+void VM::add_host_root(const Value* value) {
+    if (value == nullptr || std::find(host_roots.begin(), host_roots.end(), value) != host_roots.end()) {
+        return;
+    }
+    host_roots.push_back(value);
+}
+
+void VM::remove_host_root(const Value* value) noexcept {
+    const auto found = std::find(host_roots.begin(), host_roots.end(), value);
+    if (found != host_roots.end()) {
+        host_roots.erase(found);
+    }
+}
 
 Thread* VM::create_thread(ClosureObject* closure) {
     if (closure == nullptr) {
@@ -760,7 +816,11 @@ Value VM::make_function(CompiledUnit* unit, std::size_t function, std::uint64_t 
     if (entry >= prototype.code.size()) {
         throw std::out_of_range("function entry is outside bytecode");
     }
-    return Value::from_function(allocate<ClosureObject>(unit, function, entry, prototype.arity, prototype.variadic));
+    if (!prototype.upvalues.empty()) {
+        throw std::invalid_argument("capturing function requires an enclosing closure");
+    }
+    return Value::from_function(
+        allocate_extra<ClosureObject>(0, unit, function, entry, prototype.arity, prototype.variadic, 0));
 }
 
 UpvalueObject* VM::capture_upvalue(std::size_t stack_index) {
@@ -791,7 +851,7 @@ void VM::close_upvalues(Thread& thread, std::size_t first_stack_index) {
 }
 
 ClosureObject* VM::instantiate_closure(CompiledUnit* unit, std::size_t function, const char* kind) {
-    std::string& error = active_thread->error;
+    ErrorSink error(*active_thread);
     int& ip = active_thread->ip;
     Stack& stack = active_thread->stack;
     ClosureObject*& current_closure = active_thread->current_closure;
@@ -805,20 +865,22 @@ ClosureObject* VM::instantiate_closure(CompiledUnit* unit, std::size_t function,
         return nullptr;
     }
 
-    ClosureObject* closure =
-        allocate<ClosureObject>(unit, function, prototype.entry, prototype.arity, prototype.variadic);
+    const std::size_t upvalue_count = prototype.upvalues.size();
+    ClosureObject* closure = allocate_extra<ClosureObject>(ClosureObject::extra_size(upvalue_count), unit, function,
+        prototype.entry, prototype.arity, prototype.variadic, upvalue_count);
     auto root = gc.root(closure);
-    for (const UpvalueDescriptor& descriptor : prototype.upvalues) {
+    for (std::size_t i = 0; i < upvalue_count; ++i) {
+        const UpvalueDescriptor& descriptor = prototype.upvalues[i];
         UpvalueObject* upvalue = nullptr;
         if (descriptor.from_local) {
             upvalue = capture_upvalue(static_cast<std::size_t>(stack.fp) + descriptor.index);
-        } else if (current_closure != nullptr && descriptor.index < current_closure->upvalues.size()) {
+        } else if (current_closure != nullptr && descriptor.index < current_closure->upvalue_count) {
             upvalue = current_closure->upvalues[descriptor.index];
         } else {
             error = "ip=" + std::to_string(ip) + ": invalid " + kind + " upvalue descriptor";
             return nullptr;
         }
-        closure->add_upvalue(upvalue);
+        closure->set_upvalue(i, upvalue);
     }
     return closure;
 }
@@ -826,7 +888,7 @@ ClosureObject* VM::instantiate_closure(CompiledUnit* unit, std::size_t function,
 bool VM::begin_code_call(Thread& thread, int base, int return_slot, int nargs, ClosureObject* closure,
     const char* kind) {
     auto& call_stack = thread.call_stack;
-    std::string& error = thread.error;
+    ErrorSink error(thread);
     int& ip = thread.ip;
     Stack& stack = thread.stack;
     CompiledUnit*& current_unit = thread.current_unit;
@@ -876,7 +938,7 @@ bool VM::begin_code_call(Thread& thread, int base, int return_slot, int nargs, C
 }
 
 bool VM::begin_c_function_call(Thread& thread, int base, int return_slot, ClosureObject* closure, int nargs) {
-    std::string& error = thread.error;
+    ErrorSink error(thread);
     int& ip = thread.ip;
     Stack& stack = thread.stack;
     ClosureObject*& current_closure = thread.current_closure;
@@ -943,7 +1005,7 @@ bool VM::begin_closure_call(Thread& thread, int base, int return_slot, ClosureOb
 }
 
 bool VM::begin_value_call(Thread& thread, int base, int return_slot, const Value& callee, int nargs, const char* kind) {
-    std::string& error = thread.error;
+    ErrorSink error(thread);
     int& ip = thread.ip;
     if (!callee.is_function()) {
         char buf[128];
@@ -1069,7 +1131,7 @@ int VM::push_compiled_closure(CompiledUnit* unit, std::size_t function, std::uin
 bool VM::call(int function_slot, int nargs) {
     Thread& thread = *active_thread;
     auto& call_stack = active_thread->call_stack;
-    std::string& error = active_thread->error;
+    ErrorSink error(*active_thread);
     int& ip = active_thread->ip;
     Stack& stack = active_thread->stack;
     ClosureObject*& current_closure = active_thread->current_closure;
@@ -1135,7 +1197,7 @@ bool VM::call(int function_slot, int nargs) {
 bool VM::call_from_c_function(int function_slot, int nargs, int& result_count) {
     Thread& thread = *active_thread;
     auto& call_stack = active_thread->call_stack;
-    std::string& error = active_thread->error;
+    ErrorSink error(*active_thread);
     Stack& stack = active_thread->stack;
     ClosureObject*& current_closure = active_thread->current_closure;
     result_count = 0;
@@ -1221,7 +1283,7 @@ bool VM::run(Thread* thread, int& result_count) {
             result_count = thread->stack.size();
             succeeded = true;
         } else {
-            thread->error = "thread entry ended without returning";
+            thread->set_error("thread entry ended without returning");
             unwind_calls(0);
             close_upvalues(*thread, 0);
             thread->set_state(ThreadState::Dead);
@@ -1285,7 +1347,7 @@ void VM::run() {
 void VM::run_until(std::size_t call_depth) {
     Thread& thread = *active_thread;
     auto& call_stack = active_thread->call_stack;
-    std::string& error = active_thread->error;
+    ErrorSink error(*active_thread);
     int& ip = active_thread->ip;
     Stack& stack = active_thread->stack;
     CompiledUnit*& current_unit = active_thread->current_unit;
@@ -1324,7 +1386,7 @@ void VM::run_until(std::size_t call_depth) {
         }
         const std::vector<Value>& constant_pool = active_function.constants;
         const std::vector<MemberSite>& member_pool = active_function.member_sites;
-        const std::vector<std::string>& global_pool = active_function.global_names;
+        const std::vector<StringValue>& global_pool = active_function.global_names;
         const std::deque<FunctionPrototype>& functions = active_unit->function_prototypes;
         const std::vector<ClassPrototype>& classes = active_unit->class_prototypes;
         Instruction ins = active_function.code[static_cast<std::size_t>(ip)];
@@ -1447,12 +1509,12 @@ void VM::run_until(std::size_t call_depth) {
                         break;
                     }
                     if (instance->find_method(site.name) != nullptr) {
-                        error =
-                            "ip=" + std::to_string(ip) + ": member '" + site.name + "' is a method and must be called";
+                        error = "ip=" + std::to_string(ip) + ": member '" + host_string(site.name) +
+                                "' is a method and must be called";
                         return;
                     }
-                    error = "ip=" + std::to_string(ip) + ": object " + instance->class_value->class_name +
-                            " has no member '" + site.name + "'";
+                    error = "ip=" + std::to_string(ip) + ": object " + host_string(instance->class_value->class_name) +
+                            " has no member '" + host_string(site.name) + "'";
                     return;
                 }
                 if (receiver.is_class()) {
@@ -1463,20 +1525,20 @@ void VM::run_until(std::size_t call_depth) {
                         ++ip;
                         break;
                     }
-                    error = "ip=" + std::to_string(ip) + ": class " + class_value->class_name + " has no member '" +
-                            site.name + "'";
+                    error = "ip=" + std::to_string(ip) + ": class " + host_string(class_value->class_name) +
+                            " has no member '" + host_string(site.name) + "'";
                     return;
                 }
                 const MemberDefinition& definition = resolve_members(receiver.type);
-                const FieldDefinition* field = find_field(definition, site.name);
+                const FieldDefinition* field = find_field(definition, site.name.view());
                 if (field == nullptr) {
-                    if (find_method(definition, site.name) != nullptr) {
-                        error =
-                            "ip=" + std::to_string(ip) + ": member '" + site.name + "' is a method and must be called";
+                    if (find_method(definition, site.name.view()) != nullptr) {
+                        error = "ip=" + std::to_string(ip) + ": member '" + host_string(site.name) +
+                                "' is a method and must be called";
                         return;
                     }
                     error = "ip=" + std::to_string(ip) + ": " + type_name(receiver.type) + " has no member '" +
-                            site.name + "'";
+                            host_string(site.name) + "'";
                     return;
                 }
 
@@ -1512,7 +1574,7 @@ void VM::run_until(std::size_t call_depth) {
                     ++ip;
                     break;
                 }
-                error = "ip=" + std::to_string(ip) + ": cannot assign member '" + site.name + "' on " +
+                error = "ip=" + std::to_string(ip) + ": cannot assign member '" + host_string(site.name) + "' on " +
                         type_name(receiver.type);
                 return;
             }
@@ -1558,7 +1620,8 @@ void VM::run_until(std::size_t call_depth) {
                     if (field != nullptr) {
                         Value callee = *field;
                         if (!callee.is_function()) {
-                            error = "ip=" + std::to_string(ip) + ": member '" + site.name + "' is not callable";
+                            error = "ip=" + std::to_string(ip) + ": member '" + host_string(site.name) +
+                                    "' is not callable";
                             return;
                         }
                         bool called = false;
@@ -1579,8 +1642,9 @@ void VM::run_until(std::size_t call_depth) {
                     }
 
                     if (method == nullptr) {
-                        error = "ip=" + std::to_string(ip) + ": object " + instance->class_value->class_name +
-                                " has no member '" + site.name + "'";
+                        error = "ip=" + std::to_string(ip) + ": object " +
+                                host_string(instance->class_value->class_name) + " has no member '" +
+                                host_string(site.name) + "'";
                         return;
                     }
                     const bool called =
@@ -1594,13 +1658,14 @@ void VM::run_until(std::size_t call_depth) {
                     ClassObject* class_value = receiver.as_class();
                     Value callee;
                     if (!class_value->find_class_member(site.name, callee)) {
-                        error = "ip=" + std::to_string(ip) + ": class " + class_value->class_name + " has no member '" +
-                                site.name + "'";
+                        error = "ip=" + std::to_string(ip) + ": class " + host_string(class_value->class_name) +
+                                " has no member '" + host_string(site.name) + "'";
                         return;
                     }
 
                     if (!callee.is_function()) {
-                        error = "ip=" + std::to_string(ip) + ": member '" + site.name + "' is not callable";
+                        error =
+                            "ip=" + std::to_string(ip) + ": member '" + host_string(site.name) + "' is not callable";
                         return;
                     }
                     const bool called =
@@ -1614,7 +1679,7 @@ void VM::run_until(std::size_t call_depth) {
 
                 // 字段优先于同名方法。字段值若为 Function，按普通函数调用，
                 // 参数从 base+1 开始，返回值仍写入 base，不把 receiver 传入。
-                const FieldDefinition* field = find_field(definition, site.name);
+                const FieldDefinition* field = find_field(definition, site.name.view());
                 if (field != nullptr) {
                     const char* member_error = nullptr;
                     Value callee = field->function(*this, receiver, member_error);
@@ -1623,7 +1688,8 @@ void VM::run_until(std::size_t call_depth) {
                         return;
                     }
                     if (!callee.is_function()) {
-                        error = "ip=" + std::to_string(ip) + ": member '" + site.name + "' is not callable";
+                        error =
+                            "ip=" + std::to_string(ip) + ": member '" + host_string(site.name) + "' is not callable";
                         return;
                     }
 
@@ -1636,10 +1702,10 @@ void VM::run_until(std::size_t call_depth) {
                     break;
                 }
 
-                const MethodDefinition* method = find_method(definition, site.name);
+                const MethodDefinition* method = find_method(definition, site.name.view());
                 if (method == nullptr) {
                     error = "ip=" + std::to_string(ip) + ": " + type_name(receiver.type) + " has no member '" +
-                            site.name + "'";
+                            host_string(site.name) + "'";
                     return;
                 }
 
@@ -1769,8 +1835,8 @@ void VM::run_until(std::size_t call_depth) {
                 ClassObject* class_object = class_value.as_class();
                 ClassObject* base_object = base_value.as_class();
                 if (!class_object->set_base(base_object)) {
-                    error =
-                        "ip=" + std::to_string(ip) + ": inheritance cycle involving class " + class_object->class_name;
+                    error = "ip=" + std::to_string(ip) + ": inheritance cycle involving class " +
+                            host_string(class_object->class_name);
                     return;
                 }
                 ++ip;
@@ -1786,7 +1852,7 @@ void VM::run_until(std::size_t call_depth) {
                     return;
                 }
                 if (!class_value.as_class()->can_use_new()) {
-                    error = "ip=" + std::to_string(ip) + ": class " + class_value.as_class()->class_name +
+                    error = "ip=" + std::to_string(ip) + ": class " + host_string(class_value.as_class()->class_name) +
                             " cannot be used with new";
                     return;
                 }
@@ -1799,7 +1865,7 @@ void VM::run_until(std::size_t call_depth) {
             case Op::GetUpvalue: {
                 const int destination = GET_A(ins);
                 const int index = GET_B(ins);
-                if (current_closure == nullptr || static_cast<std::size_t>(index) >= current_closure->upvalues.size()) {
+                if (current_closure == nullptr || static_cast<std::size_t>(index) >= current_closure->upvalue_count) {
                     char buf[128];
                     std::snprintf(buf, sizeof(buf), "ip=%d: invalid upvalue read", ip);
                     error = buf;
@@ -1813,7 +1879,7 @@ void VM::run_until(std::size_t call_depth) {
             case Op::SetUpvalue: {
                 const int index = GET_A(ins);
                 const int source = GET_B(ins);
-                if (current_closure == nullptr || static_cast<std::size_t>(index) >= current_closure->upvalues.size()) {
+                if (current_closure == nullptr || static_cast<std::size_t>(index) >= current_closure->upvalue_count) {
                     char buf[128];
                     std::snprintf(buf, sizeof(buf), "ip=%d: invalid upvalue write", ip);
                     error = buf;
@@ -1836,10 +1902,10 @@ void VM::run_until(std::size_t call_depth) {
                     error = "ip=" + std::to_string(ip) + ": invalid global reference";
                     return;
                 }
-                const std::string& name = global_pool[index];
-                const Value* value = find_global(name);
+                const StringValue& name = global_pool[index];
+                const Value* value = find_global_value(name);
                 if (value == nullptr) {
-                    error = "ip=" + std::to_string(ip) + ": undefined global '" + name + "'";
+                    error = "ip=" + std::to_string(ip) + ": undefined global '" + host_string(name) + "'";
                     return;
                 }
                 stack.set_local(destination, *value);

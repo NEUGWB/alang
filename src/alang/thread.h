@@ -5,7 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -46,7 +46,7 @@ struct Thread final : ObjectInstance {
     ThreadState state;
     std::vector<FrameInfo> call_stack;
     std::unordered_map<std::size_t, UpvalueObject*> open_upvalues;
-    std::string error;
+    StringValue error;
     int ip{0};
     Stack stack;
     CompiledUnit* current_unit{nullptr};
@@ -68,6 +68,10 @@ struct Thread final : ObjectInstance {
     void trace(GarbageCollector& collector) override;
 
     void set_state(ThreadState value);
+
+    void set_error(std::string_view message);
+
+    void clear_error() noexcept { error = StringValue{}; }
 };
 
 void register_thread(VM& vm);

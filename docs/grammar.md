@@ -659,7 +659,7 @@ print(Counter.combine(20, 22))
 - `==` 和 `!=` 支持全部当前 Value 类型；
 - 函数、Class 和 Object 相等比较使用各自的堆对象身份；调用非函数值会产生运行时错误；ClosureObject 调用不因实参与形参数量不同而报错，具体内置成员仍可自行检查参数数量和类型；
 - 编译器报告变量重复声明和未声明变量；
-- VM 运行错误写入当前 thread 的 `vm.current_thread()->error`；内置 `print` 通过标准 C++ `std::cout` 将值的普通文本写入标准输出，不附加类型前缀。VM 不保存输出副本；测试在 VM 外部临时替换 `std::cout` 的 `streambuf`，直接检查 `print` 实际产生的输出。该捕获方式仅使用标准 C++ I/O API，不依赖平台文件描述符。
+- VM 运行错误通过 `vm.current_thread()->set_error(...)` 写入当前 thread 的 GC 字符串；内置 `print` 通过标准 C++ `std::cout` 将值的普通文本写入标准输出，不附加类型前缀。VM 不保存输出副本；测试在 VM 外部临时替换 `std::cout` 的 `streambuf`，直接检查 `print` 实际产生的输出。该捕获方式仅使用标准 C++ I/O API，不依赖平台文件描述符。
 
 ### Thread 执行状态
 

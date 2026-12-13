@@ -63,6 +63,8 @@ void GarbageCollector::mark(const Value& value) {
     }
 }
 
+void GarbageCollector::mark(const StringValue& value) { mark(value.as_value()); }
+
 void GarbageCollector::mark(Object* object) {
     if (object == nullptr || object->gc_marked) {
         return;
@@ -73,6 +75,7 @@ void GarbageCollector::mark(Object* object) {
 
 void GarbageCollector::mark(const ValueFields& fields) {
     for (const auto& field : fields) {
+        mark(field.first);
         mark(field.second);
     }
 }
@@ -97,6 +100,11 @@ void GarbageCollector::trace_roots() {
     mark(vm.thread_class);
     mark(vm.main_thread);
     mark(vm.current_thread());
+    for (const Value* value : vm.host_roots) {
+        if (value != nullptr) {
+            mark(*value);
+        }
+    }
     for (Object* object : temporary_roots) {
         mark(object);
     }

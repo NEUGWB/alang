@@ -28,16 +28,18 @@ namespace {
 
 void array_runtime_error(VM& vm, const std::string& message) {
     Thread& thread = *vm.current_thread();
-    thread.error = "ip=" + std::to_string(thread.ip) + ": " + message;
+    thread.set_error("ip=" + std::to_string(thread.ip) + ": " + message);
 }
 
 void add_native_class_member(VM& vm, ClassObject& class_value, const char* name, CFunction function, std::size_t arity,
     bool is_method) {
     Value callable = vm.make_c_function(function, arity);
+    auto root = vm.gc.root(callable);
+    const StringValue member_name = vm.make_string_value(name);
     if (is_method) {
-        class_value.add_method(name, callable.as_closure());
+        class_value.add_method(member_name, callable.as_closure());
     } else {
-        class_value.set_field(name, callable);
+        class_value.set_field(member_name, callable);
     }
 }
 
@@ -167,7 +169,9 @@ int builtin_array_clear(VM& vm) {
 } // namespace
 
 void register_array(VM& vm) {
-    Value array_class = Value::from_class(vm.allocate<ClassObject>(ARRAY_GLOBAL_NAME, false));
+    const StringValue class_name = vm.make_string_value(ARRAY_GLOBAL_NAME);
+    auto name_root = vm.gc.root(class_name.as_value());
+    Value array_class = Value::from_class(vm.allocate<ClassObject>(class_name, false));
     auto root = vm.gc.root(array_class);
     ClassObject& class_value = *array_class.as_class();
     add_native_class_member(vm, class_value, "create", builtin_array_create, 0, false);

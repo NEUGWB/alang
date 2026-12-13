@@ -7,6 +7,7 @@ namespace alang {
 
 void Thread::trace(GarbageCollector& collector) {
     ObjectInstance::trace(collector);
+    collector.mark(error);
     collector.mark(closure);
     collector.mark(current_unit);
     collector.mark(current_closure);
@@ -30,23 +31,27 @@ void Thread::trace(GarbageCollector& collector) {
 
 void Thread::set_state(ThreadState value) {
     state = value;
-    set_field(THREAD_STATE_FIELD_NAME, Value(static_cast<std::int64_t>(value)));
+    set_field(StringValue::from_short(THREAD_STATE_FIELD_NAME), Value(static_cast<std::int64_t>(value)));
 }
+
+void Thread::set_error(std::string_view message) { error = owner->make_string_value(message); }
 
 namespace {
 
 void thread_runtime_error(VM& vm, const std::string& message) {
     Thread& current = *vm.current_thread();
-    current.error = "ip=" + std::to_string(current.ip) + ": " + message;
+    current.set_error("ip=" + std::to_string(current.ip) + ": " + message);
 }
 
 void add_native_class_member(VM& vm, ClassObject& class_value, const char* name, CFunction function, std::size_t arity,
     bool is_method) {
     Value callable = vm.make_c_function(function, arity);
+    auto root = vm.gc.root(callable);
+    const StringValue member_name = vm.make_string_value(name);
     if (is_method) {
-        class_value.add_method(name, callable.as_closure());
+        class_value.add_method(member_name, callable.as_closure());
     } else {
-        class_value.set_field(name, callable);
+        class_value.set_field(member_name, callable);
     }
 }
 
@@ -133,10 +138,10 @@ void register_thread(VM& vm) {
     add_native_class_member(vm, class_value, "create", builtin_thread_create, 1, false);
     add_native_class_member(vm, class_value, "current", builtin_thread_current, 0, false);
     add_native_class_member(vm, class_value, "run", builtin_thread_run, 1, true);
-    class_value.set_field("ready", Value(static_cast<std::int64_t>(ThreadState::Ready)));
-    class_value.set_field("running", Value(static_cast<std::int64_t>(ThreadState::Running)));
-    class_value.set_field("suspended", Value(static_cast<std::int64_t>(ThreadState::Suspended)));
-    class_value.set_field("dead", Value(static_cast<std::int64_t>(ThreadState::Dead)));
+    class_value.set_field(vm.make_string_value("ready"), Value(static_cast<std::int64_t>(ThreadState::Ready)));
+    class_value.set_field(vm.make_string_value("running"), Value(static_cast<std::int64_t>(ThreadState::Running)));
+    class_value.set_field(vm.make_string_value("suspended"), Value(static_cast<std::int64_t>(ThreadState::Suspended)));
+    class_value.set_field(vm.make_string_value("dead"), Value(static_cast<std::int64_t>(ThreadState::Dead)));
     vm.define_global(THREAD_GLOBAL_NAME, thread_class);
 }
 

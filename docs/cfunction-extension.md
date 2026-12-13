@@ -20,7 +20,7 @@ int native_function(alang::VM& vm);
 - `vm.current_thread()->argument_count` 是本次调用真正传入的实参数量，也包括脚本通过 `...` 展开的参数。
 - 函数将返回值依次写入 `local(0)`、`local(1)`……。
 - C++ 函数的 `int` 返回值表示结果数量；返回 `0` 表示脚本函数没有返回值。
-- 发生运行错误时设置 `vm.current_thread()->error` 并返回 `0`。VM 看到非空错误后会终止当前执行，不会把这个 `0` 当作一次成功的空返回。
+- 发生运行错误时调用 `vm.current_thread()->set_error(...)` 并返回 `0`。VM 看到非空错误后会终止当前执行，不会把这个 `0` 当作一次成功的空返回。
 
 创建 CFunction Value 并注册为 global：
 
@@ -49,14 +49,14 @@ namespace {
 
 int native_add(alang::VM& vm) {
     if (vm.current_thread()->argument_count != 2) {
-        vm.current_thread()->error = "native_add expects exactly 2 arguments";
+        vm.current_thread()->set_error("native_add expects exactly 2 arguments");
         return 0;
     }
 
     const alang::Value left = vm.current_thread()->stack.local(0);
     const alang::Value right = vm.current_thread()->stack.local(1);
     if (!left.is_int() || !right.is_int()) {
-        vm.current_thread()->error = "native_add arguments must be int";
+        vm.current_thread()->set_error("native_add arguments must be int");
         return 0;
     }
 
@@ -96,7 +96,7 @@ int native_sum(alang::VM& vm) {
     for (std::size_t i = 0; i < vm.current_thread()->argument_count; ++i) {
         const alang::Value value = vm.current_thread()->stack.local(static_cast<int>(i));
         if (!value.is_int()) {
-            vm.current_thread()->error = "native_sum arguments must be int";
+            vm.current_thread()->set_error("native_sum arguments must be int");
             return 0;
         }
         result += value.as_int();
@@ -141,18 +141,18 @@ namespace {
 
 int native_divmod(alang::VM& vm) {
     if (vm.current_thread()->argument_count != 2) {
-        vm.current_thread()->error = "native_divmod expects exactly 2 arguments";
+        vm.current_thread()->set_error("native_divmod expects exactly 2 arguments");
         return 0;
     }
 
     const alang::Value left = vm.current_thread()->stack.local(0);
     const alang::Value right = vm.current_thread()->stack.local(1);
     if (!left.is_int() || !right.is_int()) {
-        vm.current_thread()->error = "native_divmod arguments must be int";
+        vm.current_thread()->set_error("native_divmod arguments must be int");
         return 0;
     }
     if (right.as_int() == 0) {
-        vm.current_thread()->error = "native_divmod division by zero";
+        vm.current_thread()->set_error("native_divmod division by zero");
         return 0;
     }
 
@@ -293,5 +293,5 @@ return 1;
 - method 从 `local(0)` 读取 receiver，从 `local(1)` 起读取调用处写出的参数。
 - 写返回值前复制仍需使用的输入。
 - 返回值写入连续 local，C++ 返回结果数量。
-- 出错时设置 `vm.current_thread()->error` 并返回 `0`。
+- 出错时调用 `vm.current_thread()->set_error(...)` 并返回 `0`。
 - GC 对象使用 `vm.allocate<T>()`，跨后续分配时使用 `vm.gc.root(...)`。

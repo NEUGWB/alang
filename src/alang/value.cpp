@@ -9,7 +9,7 @@ namespace alang {
 
 Value Value::from_string(StringObject* s) noexcept { return from_object(s, ValueType::String); }
 
-Value VM::make_string(std::string_view string) {
+StringValue VM::make_string_value(std::string_view string) {
     // '\0' 是短字符串的长度终止符；包含内嵌零字节时仍使用堆字符串。
     if (string.size() <= Value::SHORT_STRING_CAPACITY && string.find('\0') == std::string_view::npos) {
         Value value;
@@ -18,17 +18,19 @@ Value VM::make_string(std::string_view string) {
         if (!string.empty()) {
             std::memcpy(value.payload, string.data(), string.size());
         }
-        return value;
+        return StringValue::from_value(value);
     }
-    return Value::from_string(allocate<StringObject>(std::string(string)));
+    return StringValue::from_value(Value::from_string(allocate_extra<StringObject>(string.size(), string)));
 }
+
+Value VM::make_string(std::string_view string) { return make_string_value(string).as_value(); }
 
 std::string_view Value::as_string_view() const noexcept {
     assert(is_string());
     if (is_short_string()) {
         return std::string_view(payload);
     }
-    return as_string()->data;
+    return as_string()->view();
 }
 
 void ObjectInstance::trace(GarbageCollector& collector) {
@@ -63,14 +65,30 @@ void UpvalueObject::set_closed(const Value& value) {
 
 void ClosureObject::trace(GarbageCollector& collector) {
     collector.mark(unit);
-    for (UpvalueObject* upvalue : upvalues) {
-        collector.mark(upvalue);
+    for (std::size_t i = 0; i < upvalue_count; ++i) {
+        collector.mark(upvalues[i]);
     }
 }
 
-void ClosureObject::add_upvalue(UpvalueObject* upvalue) { upvalues.push_back(upvalue); }
+Value* find_value_field(ValueFields& fields, std::string_view name) {
+    for (auto& field : fields) {
+        if (field.first == name) {
+            return &field.second;
+        }
+    }
+    return nullptr;
+}
 
-void set_value_field(ValueFields& fields, const std::string& name, const Value& value) {
+const Value* find_value_field(const ValueFields& fields, std::string_view name) {
+    for (const auto& field : fields) {
+        if (field.first == name) {
+            return &field.second;
+        }
+    }
+    return nullptr;
+}
+
+void set_value_field(ValueFields& fields, const StringValue& name, const Value& value) {
     if (Value* field = find_value_field(fields, name)) {
         *field = value;
         return;
@@ -188,9 +206,11 @@ const char* type_name(ValueType t) noexcept {
 }
 
 void ClassObject::trace(GarbageCollector& collector) {
+    collector.mark(class_name);
     collector.mark(base);
     collector.mark(fields);
     for (auto& method : methods) {
+        collector.mark(method.first);
         collector.mark(method.second);
     }
 }
@@ -221,15 +241,15 @@ bool ClassObject::can_use_new() const noexcept {
     return true;
 }
 
-void ClassObject::add_method(std::string name, ClosureObject* closure) {
+void ClassObject::add_method(const StringValue& name, ClosureObject* closure) {
     assert(closure != nullptr);
-    const auto result = methods.emplace(std::move(name), closure);
+    const auto result = methods.emplace(name, closure);
     if (!result.second) {
         result.first->second = closure;
     }
 }
 
-ClosureObject* ClassObject::find_method(const std::string& name) const {
+ClosureObject* ClassObject::find_method(const StringValue& name) const {
     for (const ClassObject* current = this; current != nullptr; current = current->base) {
         const auto found = current->methods.find(name);
         if (found != current->methods.end()) {
@@ -239,7 +259,18 @@ ClosureObject* ClassObject::find_method(const std::string& name) const {
     return nullptr;
 }
 
-bool ClassObject::find_class_member(const std::string& name, Value& result) const {
+ClosureObject* ClassObject::find_method(std::string_view name) const {
+    for (const ClassObject* current = this; current != nullptr; current = current->base) {
+        for (const auto& method : current->methods) {
+            if (method.first == name) {
+                return method.second;
+            }
+        }
+    }
+    return nullptr;
+}
+
+bool ClassObject::find_class_member(const StringValue& name, Value& result) const {
     for (const ClassObject* current = this; current != nullptr; current = current->base) {
         if (const Value* field = find_value_field(current->fields, name)) {
             result = *field;
@@ -254,7 +285,23 @@ bool ClassObject::find_class_member(const std::string& name, Value& result) cons
     return false;
 }
 
-Value* ClassObject::find_field(const std::string& name) {
+bool ClassObject::find_class_member(std::string_view name, Value& result) const {
+    for (const ClassObject* current = this; current != nullptr; current = current->base) {
+        if (const Value* field = find_value_field(current->fields, name)) {
+            result = *field;
+            return true;
+        }
+        for (const auto& method : current->methods) {
+            if (method.first == name) {
+                result = Value::from_function(method.second);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+Value* ClassObject::find_field(const StringValue& name) {
     for (ClassObject* current = this; current != nullptr; current = current->base) {
         if (Value* field = find_value_field(current->fields, name)) {
             return field;
@@ -263,7 +310,16 @@ Value* ClassObject::find_field(const std::string& name) {
     return nullptr;
 }
 
-const Value* ClassObject::find_field(const std::string& name) const {
+Value* ClassObject::find_field(std::string_view name) {
+    for (ClassObject* current = this; current != nullptr; current = current->base) {
+        if (Value* field = find_value_field(current->fields, name)) {
+            return field;
+        }
+    }
+    return nullptr;
+}
+
+const Value* ClassObject::find_field(const StringValue& name) const {
     for (const ClassObject* current = this; current != nullptr; current = current->base) {
         if (const Value* field = find_value_field(current->fields, name)) {
             return field;
@@ -272,7 +328,16 @@ const Value* ClassObject::find_field(const std::string& name) const {
     return nullptr;
 }
 
-void ClassObject::set_field(const std::string& name, const Value& value) { set_value_field(fields, name, value); }
+const Value* ClassObject::find_field(std::string_view name) const {
+    for (const ClassObject* current = this; current != nullptr; current = current->base) {
+        if (const Value* field = find_value_field(current->fields, name)) {
+            return field;
+        }
+    }
+    return nullptr;
+}
+
+void ClassObject::set_field(const StringValue& name, const Value& value) { set_value_field(fields, name, value); }
 
 Value Value::from_function(ClosureObject* closure) noexcept {
     assert(closure != nullptr);

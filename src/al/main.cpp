@@ -27,7 +27,7 @@ int run_source(std::string_view source, int argument_count, char* arguments[]) {
         vm.current_thread()->stack.push(vm.make_string(arguments[i]));
     }
     if (!vm.call(chunk, argument_count)) {
-        std::cerr << "al: runtime error: " << vm.current_thread()->error << '\n';
+        std::cerr << "al: runtime error: " << vm.current_thread()->error.view() << '\n';
         return 1;
     }
     return 0;

@@ -4,7 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <string>
+#include <limits>
+#include <new>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
@@ -20,6 +21,7 @@ struct ClosureObject;
 struct UpvalueObject;
 struct ClassObject;
 struct ObjectInstance;
+class StringValue;
 
 using CFunction = int (*)(VM& vm);
 
@@ -58,11 +60,29 @@ struct Object {
     virtual void trace(GarbageCollector&) {}
 };
 
-// 字符串对象
-struct StringObject : Object {
-    std::string data;
+// Long strings are immutable, so their bytes live in the same allocation as
+// the GC header. data[1] is an intentional trailing-array layout: the
+// allocator reserves length additional bytes for the contents and final '\0'.
+struct StringObject final : Object {
+    std::size_t length;
+    char data[1];
 
-    explicit StringObject(std::string s) : data(std::move(s)) {}
+    explicit StringObject(std::string_view value) : length(value.size()), data{} {
+        if (!value.empty()) {
+            std::memcpy(data, value.data(), value.size());
+        }
+        data[length] = '\0';
+    }
+
+    static void* operator new(std::size_t size, std::size_t extra_size) {
+        return ::operator new(size + extra_size);
+    }
+
+    static void operator delete(void* pointer) noexcept { ::operator delete(pointer); }
+
+    static void operator delete(void* pointer, std::size_t) noexcept { ::operator delete(pointer); }
+
+    std::string_view view() const noexcept { return {data, length}; }
 };
 
 // 字节数组对象
@@ -203,41 +223,127 @@ static_assert(sizeof(Value) == 16, "Value must remain 16 bytes");
 static_assert(offsetof(Value, payload) == 0, "Value payload must start at offset 0");
 static_assert(offsetof(Value, type) == 15, "Value type must occupy the last byte");
 
-using ValueFields = std::unordered_map<std::string, Value>;
+// A type-safe script string. Short strings remain inline in the contained
+// Value; longer strings point to a GC-managed StringObject. Any Object that
+// stores a StringValue must mark it from trace().
+class StringValue {
+public:
+    StringValue() noexcept {
+        value.type = ValueType::ShortString;
+        std::memset(value.payload, 0, sizeof(value.payload));
+    }
 
-inline Value* find_value_field(ValueFields& fields, const std::string& name) {
+    template <std::size_t Size> StringValue(const char (&source)[Size]) noexcept : StringValue() {
+        static_assert(Size > 0, "string literal includes a null terminator");
+        static_assert(Size - 1 <= Value::SHORT_STRING_CAPACITY, "long strings must be allocated by VM");
+        if constexpr (Size > 1) {
+            std::memcpy(value.payload, source, Size - 1);
+        }
+    }
+
+    static StringValue from_value(const Value& source) noexcept {
+        assert(source.is_string());
+        return StringValue(source);
+    }
+
+    static StringValue from_short(std::string_view source) noexcept {
+        assert(source.size() <= Value::SHORT_STRING_CAPACITY);
+        assert(source.find('\0') == std::string_view::npos);
+        Value result;
+        result.type = ValueType::ShortString;
+        std::memset(result.payload, 0, sizeof(result.payload));
+        if (!source.empty()) {
+            std::memcpy(result.payload, source.data(), source.size());
+        }
+        return StringValue(result);
+    }
+
+    const Value& as_value() const noexcept { return value; }
+    std::string_view view() const noexcept { return value.as_string_view(); }
+    const char* c_str() const noexcept {
+        return value.is_short_string() ? value.payload : value.as_string()->data;
+    }
+    bool empty() const noexcept { return view().empty(); }
+    std::size_t size() const noexcept { return view().size(); }
+    std::size_t find(std::string_view text) const noexcept { return view().find(text); }
+
+    friend bool operator==(const StringValue& left, const StringValue& right) noexcept {
+        return left.view() == right.view();
+    }
+    friend bool operator!=(const StringValue& left, const StringValue& right) noexcept { return !(left == right); }
+    friend bool operator==(const StringValue& left, std::string_view right) noexcept { return left.view() == right; }
+    friend bool operator==(std::string_view left, const StringValue& right) noexcept { return left == right.view(); }
+    template <std::size_t Size> friend bool operator==(const StringValue& left, const char (&right)[Size]) noexcept {
+        return left.view() == std::string_view(right, Size - 1);
+    }
+    template <std::size_t Size> friend bool operator==(const char (&left)[Size], const StringValue& right) noexcept {
+        return std::string_view(left, Size - 1) == right.view();
+    }
+
+private:
+    explicit StringValue(const Value& source) noexcept : value(source) {}
+
+    Value value;
+};
+
+struct StringValueHash {
+    std::size_t operator()(const StringValue& value) const noexcept {
+        return std::hash<std::string_view>{}(value.view());
+    }
+};
+
+using ValueFields = std::unordered_map<StringValue, Value, StringValueHash>;
+
+inline Value* find_value_field(ValueFields& fields, const StringValue& name) {
     const auto found = fields.find(name);
     return found == fields.end() ? nullptr : &found->second;
 }
 
-inline const Value* find_value_field(const ValueFields& fields, const std::string& name) {
+inline const Value* find_value_field(const ValueFields& fields, const StringValue& name) {
     const auto found = fields.find(name);
     return found == fields.end() ? nullptr : &found->second;
 }
 
-void set_value_field(ValueFields& fields, const std::string& name, const Value& value);
+Value* find_value_field(ValueFields& fields, std::string_view name);
+const Value* find_value_field(const ValueFields& fields, std::string_view name);
+void set_value_field(ValueFields& fields, const StringValue& name, const Value& value);
 
 // Class 是可赋值的运行时值，保存共享的方法表和动态静态字段。
 struct ClassObject final : Object {
-    std::string class_name;
+    StringValue class_name;
     bool newable;
     ClassObject* base{nullptr};
     ValueFields fields;
-    std::unordered_map<std::string, ClosureObject*> methods;
+    std::unordered_map<StringValue, ClosureObject*, StringValueHash> methods;
 
-    explicit ClassObject(std::string name, bool can_use_new = true)
-        : class_name(std::move(name)), newable(can_use_new) {}
+    explicit ClassObject(StringValue name, bool can_use_new = true) : class_name(name), newable(can_use_new) {}
     void trace(GarbageCollector& collector) override;
 
     bool set_base(ClassObject* value) noexcept;
     bool inherits_from(const ClassObject* value) const noexcept;
     bool can_use_new() const noexcept;
-    void add_method(std::string name, ClosureObject* closure);
-    ClosureObject* find_method(const std::string& name) const;
-    bool find_class_member(const std::string& name, Value& result) const;
-    Value* find_field(const std::string& name);
-    const Value* find_field(const std::string& name) const;
-    void set_field(const std::string& name, const Value& value);
+    void add_method(const StringValue& name, ClosureObject* closure);
+    ClosureObject* find_method(const StringValue& name) const;
+    ClosureObject* find_method(std::string_view name) const;
+    template <std::size_t Size> ClosureObject* find_method(const char (&name)[Size]) const {
+        return find_method(std::string_view(name, Size - 1));
+    }
+    bool find_class_member(const StringValue& name, Value& result) const;
+    bool find_class_member(std::string_view name, Value& result) const;
+    template <std::size_t Size> bool find_class_member(const char (&name)[Size], Value& result) const {
+        return find_class_member(std::string_view(name, Size - 1), result);
+    }
+    Value* find_field(const StringValue& name);
+    Value* find_field(std::string_view name);
+    template <std::size_t Size> Value* find_field(const char (&name)[Size]) {
+        return find_field(std::string_view(name, Size - 1));
+    }
+    const Value* find_field(const StringValue& name) const;
+    const Value* find_field(std::string_view name) const;
+    template <std::size_t Size> const Value* find_field(const char (&name)[Size]) const {
+        return find_field(std::string_view(name, Size - 1));
+    }
+    void set_field(const StringValue& name, const Value& value);
 };
 
 // Object 实例持有 Class；字段可在运行时动态添加，方法由 Class 共享。
@@ -249,13 +355,25 @@ struct ObjectInstance : Object {
 
     void trace(GarbageCollector& collector) override;
 
-    Value* find_field(const std::string& name) { return find_value_field(fields, name); }
+    Value* find_field(const StringValue& name) { return find_value_field(fields, name); }
+    Value* find_field(std::string_view name) { return find_value_field(fields, name); }
+    template <std::size_t Size> Value* find_field(const char (&name)[Size]) {
+        return find_field(std::string_view(name, Size - 1));
+    }
 
-    const Value* find_field(const std::string& name) const { return find_value_field(fields, name); }
+    const Value* find_field(const StringValue& name) const { return find_value_field(fields, name); }
+    const Value* find_field(std::string_view name) const { return find_value_field(fields, name); }
+    template <std::size_t Size> const Value* find_field(const char (&name)[Size]) const {
+        return find_field(std::string_view(name, Size - 1));
+    }
 
-    ClosureObject* find_method(const std::string& name) const { return class_value->find_method(name); }
+    ClosureObject* find_method(const StringValue& name) const { return class_value->find_method(name); }
+    ClosureObject* find_method(std::string_view name) const { return class_value->find_method(name); }
+    template <std::size_t Size> ClosureObject* find_method(const char (&name)[Size]) const {
+        return find_method(std::string_view(name, Size - 1));
+    }
 
-    void set_field(const std::string& name, const Value& value) { set_value_field(fields, name, value); }
+    void set_field(const StringValue& name, const Value& value) { set_value_field(fields, name, value); }
 };
 
 inline Value Value::from_class(ClassObject* class_value) noexcept {
@@ -382,30 +500,62 @@ struct ClosureObject final : Object {
     };
     std::size_t arity;
     bool variadic;
-    std::vector<UpvalueObject*> upvalues;
+    std::size_t upvalue_count;
+    UpvalueObject* upvalues[1];
 
     ClosureObject(CompiledUnit* unit, std::size_t function, std::uint64_t entry, std::size_t arity,
-        bool variadic = false)
-        : kind(Kind::Bytecode), unit(unit), function(function), entry(entry), arity(arity), variadic(variadic) {
+        bool variadic, std::size_t upvalue_count)
+        : kind(Kind::Bytecode), unit(unit), function(function), entry(entry), arity(arity), variadic(variadic),
+          upvalue_count(upvalue_count), upvalues{} {
         assert(unit != nullptr);
+        for (std::size_t i = 0; i < upvalue_count; ++i) {
+            upvalues[i] = nullptr;
+        }
     }
 
     // Only useful for detached metadata tests. Executable bytecode closures are
     // always created by VM with a CompiledUnit.
-    ClosureObject(std::uint64_t entry, std::size_t arity, bool variadic = false)
-        : kind(Kind::Bytecode), unit(nullptr), function(0), entry(entry), arity(arity), variadic(variadic) {}
+    ClosureObject(std::uint64_t entry, std::size_t arity, bool variadic, std::size_t upvalue_count)
+        : kind(Kind::Bytecode), unit(nullptr), function(0), entry(entry), arity(arity), variadic(variadic),
+          upvalue_count(upvalue_count), upvalues{} {
+        for (std::size_t i = 0; i < upvalue_count; ++i) {
+            upvalues[i] = nullptr;
+        }
+    }
 
     ClosureObject(alang::CFunction function, std::size_t arity)
-        : kind(Kind::CFunction), unit(nullptr), function(0), c_function(function), arity(arity), variadic(true) {
+        : kind(Kind::CFunction), unit(nullptr), function(0), c_function(function), arity(arity), variadic(true),
+          upvalue_count(0), upvalues{} {
         assert(c_function != nullptr);
     }
+
+    static std::size_t extra_size(std::size_t count) {
+        if (count <= 1) {
+            return 0;
+        }
+        if (count - 1 > std::numeric_limits<std::size_t>::max() / sizeof(UpvalueObject*)) {
+            throw std::bad_array_new_length();
+        }
+        return (count - 1) * sizeof(UpvalueObject*);
+    }
+
+    static void* operator new(std::size_t size, std::size_t extra_size) {
+        return ::operator new(size + extra_size);
+    }
+
+    static void operator delete(void* pointer) noexcept { ::operator delete(pointer); }
+
+    static void operator delete(void* pointer, std::size_t) noexcept { ::operator delete(pointer); }
 
     bool is_bytecode() const noexcept { return kind == Kind::Bytecode; }
     bool is_c_function() const noexcept { return kind == Kind::CFunction; }
 
     void trace(GarbageCollector& collector) override;
 
-    void add_upvalue(UpvalueObject* upvalue);
+    void set_upvalue(std::size_t index, UpvalueObject* upvalue) noexcept {
+        assert(index < upvalue_count);
+        upvalues[index] = upvalue;
+    }
 };
 
 // ============================================================================

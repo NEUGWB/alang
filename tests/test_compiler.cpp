@@ -281,7 +281,7 @@ return holder, fail
     assert(vm.current_thread()->error.find("division by zero") != std::string::npos);
     assert(holder->elements.size() == 1);
     ClosureObject* saved = holder->elements[0].as_closure();
-    assert(saved->upvalues.size() == 1);
+    assert(saved->upvalue_count == 1);
     assert(!saved->upvalues[0]->is_open());
     assert(saved->upvalues[0]->closed.as_int() == 42);
 }
@@ -676,23 +676,23 @@ static void test_lua_style_closures_and_multilevel_upvalues() {
 
     ClosureObject* first_counter = vm.current_thread()->stack.at(first_counter_slot).as_closure();
     ClosureObject* second_counter = vm.current_thread()->stack.at(second_counter_slot).as_closure();
-    assert(first_counter->upvalues.size() == 1);
-    assert(second_counter->upvalues.size() == 1);
+    assert(first_counter->upvalue_count == 1);
+    assert(second_counter->upvalue_count == 1);
     assert(!first_counter->upvalues[0]->is_open());
     assert(!second_counter->upvalues[0]->is_open());
     assert(first_counter->upvalues[0] != second_counter->upvalues[0]);
 
     ClosureObject* shared = vm.current_thread()->stack.at(shared_slot).as_closure();
-    assert(shared->upvalues.size() == 2);
+    assert(shared->upvalue_count == 2);
     ClosureObject* increment = shared->upvalues[0]->closed.as_closure();
     ClosureObject* read = shared->upvalues[1]->closed.as_closure();
     assert(increment->upvalues[0] == read->upvalues[0]);
     assert(!increment->upvalues[0]->is_open());
 
     ClosureObject* l4 = vm.current_thread()->stack.at(l4_slot).as_closure();
-    assert(l4->upvalues.size() == 3);
-    for (UpvalueObject* upvalue : l4->upvalues) {
-        assert(!upvalue->is_open());
+    assert(l4->upvalue_count == 3);
+    for (std::size_t i = 0; i < l4->upvalue_count; ++i) {
+        assert(!l4->upvalues[i]->is_open());
     }
 
     ClosureObject* get = vm.current_thread()->stack.at(get_slot).as_closure();

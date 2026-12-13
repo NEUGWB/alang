@@ -3,6 +3,8 @@
 #include "alang/value.h"
 
 #include <cstddef>
+#include <limits>
+#include <new>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -39,15 +41,23 @@ public:
         collect_if_needed(sizeof(T));
 
         T* object = new T(std::forward<Args>(args)...);
-        object->gc_size = sizeof(T);
-        try {
-            objects.push_back(object);
-        } catch (...) {
-            delete object;
-            throw;
+        return track(object, sizeof(T));
+    }
+
+    // Allocate an Object together with fixed-size trailing storage. T must
+    // provide operator new(size_t, size_t) and the matching delete overloads.
+    template <typename T, typename... Args>
+    typename std::enable_if<std::is_base_of<Object, T>::value, T*>::type allocate_extra(
+        std::size_t extra_size, Args&&... args) {
+        if (extra_size > std::numeric_limits<std::size_t>::max() - sizeof(T)) {
+            throw std::bad_array_new_length();
         }
-        allocated_byte_count += sizeof(T);
-        return object;
+
+        const std::size_t allocation_size = sizeof(T) + extra_size;
+        collect_if_needed(allocation_size);
+
+        T* object = new (extra_size) T(std::forward<Args>(args)...);
+        return track(object, allocation_size);
     }
 
     RootGuard root(Object* object) { return RootGuard(*this, object); }
@@ -55,6 +65,7 @@ public:
 
     void collect();
     void mark(const Value& value);
+    void mark(const StringValue& value);
     void mark(Object* object);
     void mark(const ValueFields& fields);
 
@@ -69,6 +80,19 @@ private:
     static constexpr std::size_t INITIAL_THRESHOLD = 1024 * 1024;
 
     void collect_if_needed(std::size_t allocation_size);
+
+    template <typename T> T* track(T* object, std::size_t allocation_size) {
+        object->gc_size = allocation_size;
+        try {
+            objects.push_back(object);
+        } catch (...) {
+            delete object;
+            throw;
+        }
+        allocated_byte_count += allocation_size;
+        return object;
+    }
+
     void push_temporary_root(Object* object);
     void pop_temporary_root(Object* object) noexcept;
     void trace_roots();

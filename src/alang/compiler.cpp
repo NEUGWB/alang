@@ -199,12 +199,12 @@ int Compiler::add_member_site(std::string_view name, std::size_t argument_count)
     if (member_sites.size() > MASK_C) {
         throw CompileError("too many member access sites");
     }
-    member_sites.push_back({std::string(name), argument_count});
+    member_sites.push_back({vm.make_string_value(name), argument_count});
     return static_cast<int>(member_sites.size() - 1);
 }
 
 int Compiler::add_global_name(std::string_view name) {
-    std::vector<std::string>& global_names = active_prototype().global_names;
+    std::vector<StringValue>& global_names = active_prototype().global_names;
     for (std::size_t i = 0; i < global_names.size(); ++i) {
         if (global_names[i] == name)
             return static_cast<int>(i);
@@ -212,7 +212,7 @@ int Compiler::add_global_name(std::string_view name) {
     if (global_names.size() > MASK_Bx) {
         throw CompileError("too many global references");
     }
-    global_names.emplace_back(name);
+    global_names.push_back(vm.make_string_value(name));
     return static_cast<int>(global_names.size() - 1);
 }
 
@@ -390,7 +390,7 @@ std::optional<Compiler::VariableRef> Compiler::resolve_variable(std::string_view
             return VariableRef{VariableKind::Upvalue, upvalue};
         }
     }
-    if (vm.find_global(std::string(name)) != nullptr) {
+    if (vm.find_global(name) != nullptr) {
         return VariableRef{VariableKind::Global, add_global_name(name)};
     }
     return std::nullopt;
@@ -997,8 +997,8 @@ ClassMethodPrototype Compiler::compile_class_method(const ClassMethod& method) {
     if (!method.variadic && method.parameters.empty()) {
         throw CompileError("method '" + method.name + "' must declare a receiver parameter");
     }
-    return ClassMethodPrototype{
-        method.name, compile_function_prototype(method.parameters, method.variadic, method.body)};
+    const std::size_t function = compile_function_prototype(method.parameters, method.variadic, method.body);
+    return ClassMethodPrototype{vm.make_string_value(method.name), function};
 }
 
 void Compiler::compile_class_definition(const ClassDefinitionStatement& statement) {
@@ -1028,14 +1028,14 @@ void Compiler::compile_class_definition(const ClassDefinitionStatement& statemen
 
     // Class 保存方法 ClosureObject。方法可以捕获类定义处的外层变量；
     // 对象状态通过第一个 receiver 形参上的动态字段访问。
-    ClassPrototype prototype;
-    prototype.name = statement.name;
+    const std::size_t prototype_index = active_unit->class_prototypes.size();
+    active_unit->class_prototypes.emplace_back();
+    ClassPrototype& prototype = active_unit->class_prototypes.back();
+    prototype.name = vm.make_string_value(statement.name);
     for (const ClassMethod& method : statement.methods) {
         prototype.methods.push_back(compile_class_method(method));
     }
 
-    const std::size_t prototype_index = active_unit->class_prototypes.size();
-    active_unit->class_prototypes.push_back(std::move(prototype));
     emit(iMakeClass(destination, static_cast<int>(prototype_index)));
     if (base.has_value()) {
         emit(iSetClassBase(destination, *base));

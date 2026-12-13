@@ -215,7 +215,7 @@ struct UpvalueDescriptor {
 };
 
 struct MemberSite {
-    std::string name;
+    StringValue name;
     std::size_t argument_count;
 };
 
@@ -227,16 +227,16 @@ struct FunctionPrototype {
     std::vector<Instruction> code;
     std::vector<Value> constants;
     std::vector<MemberSite> member_sites;
-    std::vector<std::string> global_names;
+    std::vector<StringValue> global_names;
 };
 
 struct ClassMethodPrototype {
-    std::string name;
+    StringValue name;
     std::size_t function_prototype;
 };
 
 struct ClassPrototype {
-    std::string name;
+    StringValue name;
     std::vector<ClassMethodPrototype> methods;
 };
 
@@ -256,6 +256,8 @@ struct CompiledUnit final : Object {
 // 虚拟机持有 GC、globals 和共享字节码元数据；栈、帧、ip 与错误属于 Thread。
 // ============================================================================
 struct VM {
+    friend class GarbageCollector;
+
     using MemberResolver = const MemberDefinition& (*)(ValueType);
 
     // Declared before every root container so it is destroyed last.
@@ -268,13 +270,14 @@ struct VM {
     std::deque<FunctionPrototype>& function_prototypes;
     std::vector<ClassPrototype>& class_prototypes;
     std::vector<MemberSite>& member_sites;
-    std::vector<std::string>& global_names;
+    std::vector<StringValue>& global_names;
     ValueFields globals;
     ClassObject* thread_class{nullptr};
     Thread* main_thread{nullptr};
 
 private:
     Thread* active_thread{nullptr};
+    std::vector<const Value*> host_roots;
 
 public:
     MemberResolver resolve_members = member_definition;
@@ -294,21 +297,35 @@ public:
         return gc.allocate<T>(std::forward<Args>(args)...);
     }
 
+    template <typename T, typename... Args>
+    typename std::enable_if<std::is_base_of<Object, T>::value, T*>::type allocate_extra(
+        std::size_t extra_size, Args&&... args) {
+        return gc.allocate_extra<T>(extra_size, std::forward<Args>(args)...);
+    }
+
     Value make_string(std::string_view string);
 
+    StringValue make_string_value(std::string_view string);
+
     Value make_function(std::uint64_t entry, std::size_t arity = 0, bool variadic = false) {
-        return Value::from_function(allocate<ClosureObject>(host_unit, 0, entry, arity, variadic));
+        return Value::from_function(allocate_extra<ClosureObject>(0, host_unit, 0, entry, arity, variadic, 0));
     }
 
     Value make_function(CompiledUnit* unit, std::size_t function, std::uint64_t entry = 0);
 
     Value make_c_function(CFunction function, std::size_t arity = 0) {
-        return Value::from_function(allocate<ClosureObject>(function, arity));
+        return Value::from_function(allocate_extra<ClosureObject>(0, function, arity));
     }
 
-    const Value* find_global(const std::string& name) const { return find_value_field(globals, name); }
+    const Value* find_global_value(const StringValue& name) const { return find_value_field(globals, name); }
 
-    void define_global(const std::string& name, const Value& value) { set_value_field(globals, name, value); }
+    const Value* find_global(std::string_view name) const { return find_value_field(globals, name); }
+
+    void define_global(std::string_view name, const Value& value);
+
+    void add_host_root(const Value* value);
+
+    void remove_host_root(const Value* value) noexcept;
 
     Thread* create_thread(ClosureObject* closure);
 

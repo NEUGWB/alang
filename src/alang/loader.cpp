@@ -12,7 +12,7 @@ namespace {
 
 void loader_error(VM& vm, std::string_view function, std::string_view message) {
     Thread& thread = *vm.current_thread();
-    thread.error = "ip=" + std::to_string(thread.ip) + ": " + std::string(function) + ": " + std::string(message);
+    thread.set_error("ip=" + std::to_string(thread.ip) + ": " + std::string(function) + ": " + std::string(message));
 }
 
 bool source_argument(VM& vm, std::string_view function, std::string& result) {

@@ -374,12 +374,18 @@ static void test_closure_temporary_root_during_upvalue_allocation() {
     assert(&vm.code == &prototype.code);
     prototype.entry = 0;
     prototype.upvalues.push_back({true, 0});
+    prototype.upvalues.push_back({true, 0});
+    prototype.upvalues.push_back({true, 0});
 
-    vm.gc.set_next_collection(vm.gc.allocated_bytes() + sizeof(ClosureObject));
+    const std::size_t closure_size = sizeof(ClosureObject) + ClosureObject::extra_size(prototype.upvalues.size());
+    vm.gc.set_next_collection(vm.gc.allocated_bytes() + closure_size);
     ClosureObject* closure = vm.instantiate_closure(vm.host_unit, 0, "test closure");
     assert(closure != nullptr);
     assert(vm.current_thread()->error.empty());
-    assert(closure->upvalues.size() == 1);
+    assert(closure->upvalue_count == 3);
+    assert(closure->gc_size == closure_size);
+    assert(closure->upvalues[0] == closure->upvalues[1]);
+    assert(closure->upvalues[1] == closure->upvalues[2]);
 
     vm.current_thread()->stack.push(Value::from_function(closure));
     vm.gc.collect();

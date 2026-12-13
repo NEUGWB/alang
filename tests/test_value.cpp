@@ -83,9 +83,26 @@ int main() {
     assert(v_embedded_null.type == ValueType::String);
     assert(v_embedded_null.as_string_view() == std::string_view("a\0b", 3));
 
+    VM string_gc_vm;
+    const std::size_t string_permanent_objects = string_gc_vm.gc.object_count();
+    const std::size_t string_permanent_bytes = string_gc_vm.gc.allocated_bytes();
+    constexpr std::string_view tail_string = "a long GC string";
+    Value tail_value = string_gc_vm.make_string(tail_string);
+    assert(tail_value.type == ValueType::String);
+    assert(tail_value.as_string()->gc_size == sizeof(StringObject) + tail_string.size());
+    assert(string_gc_vm.gc.allocated_bytes() ==
+        string_permanent_bytes + sizeof(StringObject) + tail_string.size());
+    {
+        auto tail_root = string_gc_vm.gc.root(tail_value);
+        string_gc_vm.gc.collect();
+        assert(string_gc_vm.gc.object_count() == string_permanent_objects + 1);
+    }
+    string_gc_vm.gc.collect();
+    assert(string_gc_vm.gc.object_count() == string_permanent_objects);
+    assert(string_gc_vm.gc.allocated_bytes() == string_permanent_bytes);
+
     // ---- GC 堆对象类型 ----
-    StringObject* s = vm.allocate<StringObject>("hello alang");
-    Value v_str = Value::from_string(s);
+    Value v_str = vm.make_string("hello alang string");
     print_value(v_str);
 
     BytesObject* b = vm.allocate<BytesObject>();
@@ -113,7 +130,8 @@ int main() {
     ClassObject* base_class = vm.allocate<ClassObject>("Base");
     ClassObject* child_class = vm.allocate<ClassObject>("Child");
     base_class->set_field("inherited", Value((int64_t)7));
-    ClosureObject* base_method = vm.allocate<ClosureObject>(std::uint64_t{123}, 1);
+    ClosureObject* base_method =
+        vm.allocate_extra<ClosureObject>(0, std::uint64_t{123}, 1, false, std::size_t{0});
     base_class->add_method("method", base_method);
     assert(child_class->set_base(base_class));
     assert(child_class->base == base_class);
@@ -126,7 +144,8 @@ int main() {
     assert(class_member.as_closure() == base_method);
 
     base_class->set_field("shadowed", Value((int64_t)1));
-    ClosureObject* child_method = vm.allocate<ClosureObject>(std::uint64_t{456}, 1);
+    ClosureObject* child_method =
+        vm.allocate_extra<ClosureObject>(0, std::uint64_t{456}, 1, false, std::size_t{0});
     child_class->add_method("shadowed", child_method);
     assert(child_class->find_class_member("shadowed", class_member));
     assert(class_member.is_function());
