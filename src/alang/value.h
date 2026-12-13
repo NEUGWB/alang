@@ -319,6 +319,21 @@ struct StringValueHash {
 using ValueFields = std::unordered_map<StringValue, Value, StringValueHash>;
 
 inline constexpr char CALL_METAMETHOD_NAME[] = "__call";
+inline constexpr char ADD_METAMETHOD_NAME[] = "__add";
+inline constexpr char SUBTRACT_METAMETHOD_NAME[] = "__sub";
+inline constexpr char MULTIPLY_METAMETHOD_NAME[] = "__mul";
+inline constexpr char DIVIDE_METAMETHOD_NAME[] = "__div";
+inline constexpr char INTEGER_DIVIDE_METAMETHOD_NAME[] = "__idiv";
+inline constexpr char MODULO_METAMETHOD_NAME[] = "__mod";
+inline constexpr char BIT_AND_METAMETHOD_NAME[] = "__band";
+inline constexpr char BIT_OR_METAMETHOD_NAME[] = "__bor";
+inline constexpr char BIT_XOR_METAMETHOD_NAME[] = "__bxor";
+inline constexpr char SHIFT_LEFT_METAMETHOD_NAME[] = "__shl";
+inline constexpr char SHIFT_RIGHT_METAMETHOD_NAME[] = "__shr";
+inline constexpr char POSITIVE_METAMETHOD_NAME[] = "__pos";
+inline constexpr char NEGATIVE_METAMETHOD_NAME[] = "__neg";
+inline constexpr char BIT_NOT_METAMETHOD_NAME[] = "__bnot";
+inline constexpr char NOT_METAMETHOD_NAME[] = "__not";
 inline constexpr char EQUAL_METAMETHOD_NAME[] = "__eq";
 inline constexpr char LESS_METAMETHOD_NAME[] = "__lt";
 inline constexpr char LESS_EQUAL_METAMETHOD_NAME[] = "__le";

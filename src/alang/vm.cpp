@@ -1263,6 +1263,273 @@ bool VM::call_from_c_function(int function_slot, int nargs, int& result_count) {
     return true;
 }
 
+bool VM::invoke_metamethod(const Value& callable, const char* metamethod_name, std::string_view operation_kind,
+    const Value* arguments, int argument_count, Value& result) {
+    Thread& thread = *active_thread;
+    ErrorSink error(thread);
+    const int caller_ip = thread.ip;
+
+    if (!callable.is_function()) {
+        error = "ip=" + std::to_string(caller_ip) + ": '" + metamethod_name + "' field must be function";
+        return false;
+    }
+
+    Stack& stack = thread.stack;
+    const int call_slot = stack.size();
+    stack.slots.reserve(stack.slots.size() + static_cast<std::size_t>(argument_count) + 1);
+    stack.push(callable);
+    for (int index = 0; index < argument_count; ++index) {
+        stack.push(arguments[index]);
+    }
+    const std::size_t call_depth = thread.call_stack.size();
+    const int relative_function = call_slot - stack.fp;
+    if (!begin_value_call(
+            thread, relative_function + 1, relative_function, callable, argument_count, metamethod_name)) {
+        stack.truncate(call_slot);
+        thread.ip = caller_ip;
+        return false;
+    }
+    if (thread.call_stack.size() > call_depth) {
+        run_until(call_depth);
+    }
+    if (error.empty() && thread.state == ThreadState::Suspended) {
+        error = "ip=" + std::to_string(caller_ip) + ": " + std::string(operation_kind) +
+                " metamethod cannot yield";
+        thread.set_state(ThreadState::Running);
+    }
+    if (!error.empty()) {
+        unwind_calls(call_depth);
+        stack.truncate(call_slot);
+        thread.ip = caller_ip;
+        return false;
+    }
+    if (thread.call_stack.size() != call_depth) {
+        error = "ip=" + std::to_string(caller_ip) + ": " + std::string(operation_kind) +
+                " metamethod ended without returning";
+        unwind_calls(call_depth);
+        stack.truncate(call_slot);
+        thread.ip = caller_ip;
+        return false;
+    }
+
+    const int result_count = stack.size() - call_slot;
+    result = result_count == 0 ? Value::null() : stack.at(call_slot);
+    stack.truncate(call_slot);
+    thread.ip = caller_ip;
+    return true;
+}
+
+bool VM::invoke_binary_metamethod(const char* metamethod_name, std::string_view operation_kind,
+    const Value& lhs, const Value& rhs, Value& result, bool& found) {
+    const Value* metamethod = find_object_metamethod(lhs, metamethod_name);
+    if (metamethod == nullptr) {
+        metamethod = find_object_metamethod(rhs, metamethod_name);
+    }
+    if (metamethod == nullptr) {
+        found = false;
+        return true;
+    }
+
+    found = true;
+    const Value callable = *metamethod;
+    const Value arguments[] = {lhs, rhs};
+    return invoke_metamethod(callable, metamethod_name, operation_kind, arguments, 2, result);
+}
+
+bool VM::invoke_unary_metamethod(const char* metamethod_name, std::string_view operation_kind,
+    const Value& operand, Value& result, bool& found) {
+    const Value* metamethod = find_object_metamethod(operand, metamethod_name);
+    if (metamethod == nullptr) {
+        found = false;
+        return true;
+    }
+
+    found = true;
+    const Value callable = *metamethod;
+    const Value arguments[] = {operand};
+    return invoke_metamethod(callable, metamethod_name, operation_kind, arguments, 1, result);
+}
+
+bool VM::arithmetic(Op op, const Value& lhs, const Value& rhs, Value& result) {
+    Thread& thread = *active_thread;
+    ErrorSink error(thread);
+    const int caller_ip = thread.ip;
+    const Value left = lhs;
+    const Value right = rhs;
+
+    const auto arithmetic_builtin = [&]() {
+        const char* arithmetic_error = nullptr;
+        result = arith_eval(op, left, right, arithmetic_error);
+        if (arithmetic_error != nullptr) {
+            error = "ip=" + std::to_string(caller_ip) + ": " + arithmetic_error;
+            return false;
+        }
+        return true;
+    };
+
+    if (both_number_types(left.type, right.type)) {
+        return arithmetic_builtin();
+    }
+
+    const char* metamethod_name = nullptr;
+    switch (op) {
+        case Op::Add:
+            metamethod_name = ADD_METAMETHOD_NAME;
+            break;
+        case Op::Sub:
+            metamethod_name = SUBTRACT_METAMETHOD_NAME;
+            break;
+        case Op::Mul:
+            metamethod_name = MULTIPLY_METAMETHOD_NAME;
+            break;
+        case Op::Div:
+            metamethod_name = DIVIDE_METAMETHOD_NAME;
+            break;
+        case Op::IDiv:
+            metamethod_name = INTEGER_DIVIDE_METAMETHOD_NAME;
+            break;
+        case Op::Mod:
+            metamethod_name = MODULO_METAMETHOD_NAME;
+            break;
+        default:
+            error = "ip=" + std::to_string(caller_ip) + ": unknown arithmetic operator";
+            return false;
+    }
+
+    if (!left.is_instance() && !right.is_instance()) {
+        return arithmetic_builtin();
+    }
+
+    bool found = false;
+    if (!invoke_binary_metamethod(metamethod_name, "arithmetic", left, right, result, found)) {
+        return false;
+    }
+    return found ? true : arithmetic_builtin();
+}
+
+bool VM::bitwise(Op op, const Value& lhs, const Value& rhs, Value& result) {
+    Thread& thread = *active_thread;
+    ErrorSink error(thread);
+    const int caller_ip = thread.ip;
+    const Value left = lhs;
+    const Value right = rhs;
+
+    const auto bitwise_builtin = [&]() {
+        const char* bitwise_error = nullptr;
+        result = bit_eval(op, left, right, bitwise_error);
+        if (bitwise_error != nullptr) {
+            error = "ip=" + std::to_string(caller_ip) + ": " + bitwise_error;
+            return false;
+        }
+        return true;
+    };
+
+    if (left.is_int() && right.is_int()) {
+        return bitwise_builtin();
+    }
+
+    const char* metamethod_name = nullptr;
+    switch (op) {
+        case Op::BitAnd:
+            metamethod_name = BIT_AND_METAMETHOD_NAME;
+            break;
+        case Op::BitOr:
+            metamethod_name = BIT_OR_METAMETHOD_NAME;
+            break;
+        case Op::BitXor:
+            metamethod_name = BIT_XOR_METAMETHOD_NAME;
+            break;
+        case Op::Shl:
+            metamethod_name = SHIFT_LEFT_METAMETHOD_NAME;
+            break;
+        case Op::Shr:
+            metamethod_name = SHIFT_RIGHT_METAMETHOD_NAME;
+            break;
+        default:
+            error = "ip=" + std::to_string(caller_ip) + ": unknown bitwise operator";
+            return false;
+    }
+
+    if (!left.is_instance() && !right.is_instance()) {
+        return bitwise_builtin();
+    }
+
+    bool found = false;
+    if (!invoke_binary_metamethod(metamethod_name, "bitwise", left, right, result, found)) {
+        return false;
+    }
+    return found ? true : bitwise_builtin();
+}
+
+bool VM::unary(Op op, const Value& operand, Value& result) {
+    Thread& thread = *active_thread;
+    ErrorSink error(thread);
+    const int caller_ip = thread.ip;
+    const Value value = operand;
+
+    const auto unary_builtin = [&]() {
+        const char* unary_error = nullptr;
+        result = unary_eval(op, value, unary_error);
+        if (unary_error != nullptr) {
+            error = "ip=" + std::to_string(caller_ip) + ": " + unary_error;
+            return false;
+        }
+        return true;
+    };
+
+    if ((op == Op::Positive || op == Op::Negative) && is_number_type(value.type)) {
+        return unary_builtin();
+    }
+    if (op == Op::BitNot && value.is_int()) {
+        return unary_builtin();
+    }
+    if (op == Op::Not && !value.is_instance()) {
+        return unary_builtin();
+    }
+
+    const char* metamethod_name = nullptr;
+    switch (op) {
+        case Op::Positive:
+            metamethod_name = POSITIVE_METAMETHOD_NAME;
+            break;
+        case Op::Negative:
+            metamethod_name = NEGATIVE_METAMETHOD_NAME;
+            break;
+        case Op::BitNot:
+            metamethod_name = BIT_NOT_METAMETHOD_NAME;
+            break;
+        case Op::Not:
+            metamethod_name = NOT_METAMETHOD_NAME;
+            break;
+        default:
+            error = "ip=" + std::to_string(caller_ip) + ": unknown unary operator";
+            return false;
+    }
+
+    if (!value.is_instance()) {
+        return unary_builtin();
+    }
+
+    bool found = false;
+    if (!invoke_unary_metamethod(metamethod_name, "unary", value, result, found)) {
+        return false;
+    }
+    if (!found) {
+        return unary_builtin();
+    }
+    if (op != Op::Not) {
+        return true;
+    }
+
+    const char* conversion_error = nullptr;
+    result = bool_eval(result, conversion_error);
+    if (conversion_error != nullptr) {
+        error = "ip=" + std::to_string(caller_ip) + ": logical-not metamethod result " + conversion_error;
+        return false;
+    }
+    return true;
+}
+
 bool VM::compare(Op op, const Value& lhs, const Value& rhs, Value& result) {
     Thread& thread = *active_thread;
     ErrorSink error(thread);
@@ -1314,57 +1581,13 @@ bool VM::compare(Op op, const Value& lhs, const Value& rhs, Value& result) {
 
     const Value meta_left = swap_operands ? rhs : lhs;
     const Value meta_right = swap_operands ? lhs : rhs;
-    const Value* metamethod = find_object_metamethod(meta_left, metamethod_name);
-    if (metamethod == nullptr) {
-        metamethod = find_object_metamethod(meta_right, metamethod_name);
+    Value metamethod_result;
+    bool found = false;
+    if (!invoke_binary_metamethod(
+            metamethod_name, "comparison", meta_left, meta_right, metamethod_result, found)) {
+        return false;
     }
-
-    if (metamethod != nullptr) {
-        const Value callable = *metamethod;
-        if (!callable.is_function()) {
-            error = "ip=" + std::to_string(caller_ip) + ": '" + metamethod_name + "' field must be function";
-            return false;
-        }
-
-        Stack& stack = thread.stack;
-        const int call_slot = stack.size();
-        stack.slots.reserve(stack.slots.size() + 3);
-        stack.push(callable);
-        stack.push(meta_left);
-        stack.push(meta_right);
-        const std::size_t call_depth = thread.call_stack.size();
-        const int relative_function = call_slot - stack.fp;
-        if (!begin_value_call(thread, relative_function + 1, relative_function, callable, 2, metamethod_name)) {
-            stack.truncate(call_slot);
-            thread.ip = caller_ip;
-            return false;
-        }
-        if (thread.call_stack.size() > call_depth) {
-            run_until(call_depth);
-        }
-        if (error.empty() && thread.state == ThreadState::Suspended) {
-            error = "ip=" + std::to_string(caller_ip) + ": comparison metamethod cannot yield";
-            thread.set_state(ThreadState::Running);
-        }
-        if (!error.empty()) {
-            unwind_calls(call_depth);
-            stack.truncate(call_slot);
-            thread.ip = caller_ip;
-            return false;
-        }
-        if (thread.call_stack.size() != call_depth) {
-            error = "ip=" + std::to_string(caller_ip) + ": comparison metamethod ended without returning";
-            unwind_calls(call_depth);
-            stack.truncate(call_slot);
-            thread.ip = caller_ip;
-            return false;
-        }
-
-        const int result_count = stack.size() - call_slot;
-        const Value metamethod_result = result_count == 0 ? Value::null() : stack.at(call_slot);
-        stack.truncate(call_slot);
-        thread.ip = caller_ip;
-
+    if (found) {
         const char* conversion_error = nullptr;
         result = bool_eval(metamethod_result, conversion_error);
         if (conversion_error != nullptr) {
@@ -1559,15 +1782,13 @@ void VM::run_until(std::size_t call_depth) {
             case Op::Div:
             case Op::IDiv:
             case Op::Mod: {
-                int a = GET_A(ins);
-                int b = GET_B(ins);
-                int c = GET_C(ins);
-                const char* err = nullptr;
-                Value result = arith_eval(GET_OP(ins), stack.local(b), stack.local(c), err);
-                if (err) {
-                    char buf[128];
-                    std::snprintf(buf, sizeof(buf), "ip=%d: %s", ip, err);
-                    error = buf;
+                const int a = GET_A(ins);
+                const int b = GET_B(ins);
+                const int c = GET_C(ins);
+                const Value left = stack.local(b);
+                const Value right = stack.local(c);
+                Value result;
+                if (!arithmetic(GET_OP(ins), left, right, result)) {
                     return;
                 }
                 stack.set_local(a, result);
@@ -1583,12 +1804,10 @@ void VM::run_until(std::size_t call_depth) {
                 const int a = GET_A(ins);
                 const int b = GET_B(ins);
                 const int c = GET_C(ins);
-                const char* err = nullptr;
-                Value result = bit_eval(GET_OP(ins), stack.local(b), stack.local(c), err);
-                if (err) {
-                    char buf[128];
-                    std::snprintf(buf, sizeof(buf), "ip=%d: %s", ip, err);
-                    error = buf;
+                const Value left = stack.local(b);
+                const Value right = stack.local(c);
+                Value result;
+                if (!bitwise(GET_OP(ins), left, right, result)) {
                     return;
                 }
                 stack.set_local(a, result);
@@ -1622,12 +1841,9 @@ void VM::run_until(std::size_t call_depth) {
             case Op::Not: {
                 const int a = GET_A(ins);
                 const int b = GET_B(ins);
-                const char* err = nullptr;
-                Value result = unary_eval(GET_OP(ins), stack.local(b), err);
-                if (err) {
-                    char buf[128];
-                    std::snprintf(buf, sizeof(buf), "ip=%d: %s", ip, err);
-                    error = buf;
+                const Value operand = stack.local(b);
+                Value result;
+                if (!unary(GET_OP(ins), operand, result)) {
                     return;
                 }
                 stack.set_local(a, result);

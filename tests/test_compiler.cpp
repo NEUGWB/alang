@@ -853,6 +853,47 @@ static void test_binary_metamethods_and_stable_array_sort() {
                               }));
 }
 
+static void test_arithmetic_metamethods() {
+    VM vm;
+    StdoutCapture output;
+    assert(dofile(vm, "compiler/arithmetic_metamethods.al"));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{
+                                  "26",
+                                  "19",
+                                  "14",
+                                  "11",
+                                  "60",
+                                  "45",
+                                  "10",
+                                  "7",
+                                  "3",
+                                  "2",
+                                  "2",
+                                  "3",
+                                  "12",
+                              }));
+}
+
+static void test_bitwise_and_unary_metamethods() {
+    VM vm;
+    StdoutCapture output;
+    assert(dofile(vm, "compiler/bitwise_unary_metamethods.al"));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{
+                                  "8",
+                                  "14",
+                                  "6",
+                                  "48",
+                                  "3",
+                                  "12",
+                                  "-12",
+                                  "-13",
+                                  "false",
+                                  "true",
+                              }));
+}
+
 static void assert_function_runtime_error(std::string_view filename, const std::string& expected_error) {
     VM vm;
     assert(!dofile(vm, filename));
@@ -1301,6 +1342,8 @@ int main() {
     test_class_inheritance();
     test_call_metamethod();
     test_binary_metamethods_and_stable_array_sort();
+    test_arithmetic_metamethods();
+    test_bitwise_and_unary_metamethods();
     test_multiple_compile_chunks();
     test_chunk_varargs();
     test_builtin_loaders();
@@ -1321,6 +1364,14 @@ int main() {
         "compiler/runtime_errors/call_metamethod_non_function.al", "'__call' field must be function");
     assert_function_runtime_error(
         "compiler/runtime_errors/comparison_metamethod_non_function.al", "'__lt' field must be function");
+    assert_function_runtime_error(
+        "compiler/runtime_errors/arithmetic_metamethod_non_function.al", "'__add' field must be function");
+    assert_function_runtime_error(
+        "compiler/runtime_errors/arithmetic_metamethod_invalid_direction.al", "int has no member 'x'");
+    assert_function_runtime_error(
+        "compiler/runtime_errors/bitwise_metamethod_non_function.al", "'__band' field must be function");
+    assert_function_runtime_error(
+        "compiler/runtime_errors/unary_metamethod_non_function.al", "'__neg' field must be function");
     assert_function_runtime_error("compiler/runtime_errors/missing_string_member.al", "string has no member 'missing'");
     assert_function_runtime_error("compiler/runtime_errors/missing_int_member.al", "int has no member 'size'");
     assert_function_runtime_error("compiler/runtime_errors/read_method.al",

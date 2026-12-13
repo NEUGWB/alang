@@ -279,6 +279,15 @@ private:
     Thread* active_thread{nullptr};
     std::vector<const Value*> host_roots;
 
+    bool invoke_metamethod(const Value& callable, const char* metamethod_name, std::string_view operation_kind,
+        const Value* arguments, int argument_count, Value& result);
+
+    bool invoke_binary_metamethod(const char* metamethod_name, std::string_view operation_kind,
+        const Value& lhs, const Value& rhs, Value& result, bool& found);
+
+    bool invoke_unary_metamethod(const char* metamethod_name, std::string_view operation_kind,
+        const Value& operand, Value& result, bool& found);
+
 public:
     MemberResolver resolve_members = member_definition;
 
@@ -391,6 +400,14 @@ public:
     // Evaluate a comparison using Object binary metamethods when present, then
     // fall back to the built-in numeric, string, and identity comparison rules.
     bool compare(Op op, const Value& lhs, const Value& rhs, Value& result);
+
+    // Evaluate arithmetic using the built-in numeric fast path or an Object
+    // binary metamethod when either operand is an Object instance.
+    bool arithmetic(Op op, const Value& lhs, const Value& rhs, Value& result);
+
+    bool bitwise(Op op, const Value& lhs, const Value& rhs, Value& result);
+
+    bool unary(Op op, const Value& operand, Value& result);
 
     // Run a fresh thread to completion. On success its return values are
     // appended to the caller thread's stack and result_count reports how many.
