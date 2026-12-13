@@ -824,6 +824,35 @@ static void test_call_metamethod() {
                               }));
 }
 
+static void test_binary_metamethods_and_stable_array_sort() {
+    VM vm;
+    register_array(vm);
+    StdoutCapture output;
+    assert(dofile(vm, "compiler/binary_metamethods.al"));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{
+                                  "false",
+                                  "true",
+                                  "true",
+                                  "false",
+                                  "true",
+                                  "true",
+                                  "true",
+                                  "true",
+                                  "true",
+                                  "false",
+                                  "true",
+                                  "true",
+                                  "false",
+                                  "1",
+                                  "2",
+                                  "3",
+                                  "lower",
+                                  "first-two",
+                                  "second-two",
+                              }));
+}
+
 static void assert_function_runtime_error(std::string_view filename, const std::string& expected_error) {
     VM vm;
     assert(!dofile(vm, filename));
@@ -965,6 +994,7 @@ static void test_builtin_array() {
     assert(!array_class->as_class()->newable);
     assert(array_class->as_class()->find_field("create") != nullptr);
     assert(array_class->as_class()->find_method("resize") != nullptr);
+    assert(array_class->as_class()->find_method("sort") != nullptr);
 
     assert(dofile(vm, "compiler/builtin_array.al"));
     assert(vm.current_thread()->error.empty());
@@ -1270,6 +1300,7 @@ int main() {
     test_class_and_object_runtime();
     test_class_inheritance();
     test_call_metamethod();
+    test_binary_metamethods_and_stable_array_sort();
     test_multiple_compile_chunks();
     test_chunk_varargs();
     test_builtin_loaders();
@@ -1288,6 +1319,8 @@ int main() {
     assert_function_runtime_error("compiler/runtime_errors/call_non_function.al", "call target must be function");
     assert_function_runtime_error(
         "compiler/runtime_errors/call_metamethod_non_function.al", "'__call' field must be function");
+    assert_function_runtime_error(
+        "compiler/runtime_errors/comparison_metamethod_non_function.al", "'__lt' field must be function");
     assert_function_runtime_error("compiler/runtime_errors/missing_string_member.al", "string has no member 'missing'");
     assert_function_runtime_error("compiler/runtime_errors/missing_int_member.al", "int has no member 'size'");
     assert_function_runtime_error("compiler/runtime_errors/read_method.al",
@@ -1323,6 +1356,8 @@ int main() {
     assert_array_runtime_error("compiler/runtime_errors/array_resize_negative.al",
         "array.resize size must be non-negative");
     assert_array_runtime_error("compiler/runtime_errors/array_resize_invalid_size.al", "array.resize size must be int");
+    assert_array_runtime_error(
+        "compiler/runtime_errors/array_sort_incomparable.al", "comparison operands must both be numeric or string");
     assert_function_runtime_error("compiler/runtime_errors/main_thread_yield.al",
         "yield is not allowed on the main thread");
     assert_function_runtime_error("compiler/runtime_errors/resume_thread_with_arguments.al",

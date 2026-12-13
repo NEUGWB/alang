@@ -463,6 +463,8 @@ Class 值可以按名称读取 method Closure。`Base.method` 得到普通 Funct
 
 Object 可以通过名为 `__call` 的字段变成可调用值。执行 `object(arguments)` 时，VM 先查对象自身的 `fields["__call"]`，再按“当前 Class → base”顺序查找 Class fields；不查询 Class methods。命中的值必须是 Function 或 CFunction，VM 自动形成 `[object, argument1, ...]` 参数序列，因此 `__call` 的第一个固定形参是 receiver，变参版本的第一个 `...` 值也是 receiver。对象自己的同名字段会遮蔽 Class field，即使它不是函数也不会继续向父类回退，而是报告运行时错误。该协议沿用普通调用的固定参数补齐、变参展开和多返回值规则，也适用于 C++ embedding API 发起的调用。
 
+Object 的比较支持 `__eq`、`__lt` 和 `__le` 三个二元元方法。`==` 调用 `__eq(left, right)`，`!=` 调用同一元方法后取反；`<` 调用 `__lt(left, right)`，`>` 等价于交换操作数后的 `<`；`<=` 调用 `__le(left, right)`，`>=` 等价于交换操作数后的 `<=`。规范化操作数后，VM 先查左侧 Object，再查右侧 Object；对每个 Object 都先查实例 field，再沿“当前 Class → base”查 Class field，不查询 methods。找到的 field 必须是 Function 或 CFunction，并始终接收两个规范化后的操作数；元方法返回值按普通布尔转换规则得到最终 Bool，多个返回值只取第一个，零返回值按 `null` 处理。没有找到元方法时沿用数字、字符串和对象身份比较规则。目前只有至少一个操作数为 ObjectInstance 时才可能命中这些元方法；比较元方法同步执行，不能 `yield`。
+
 当前元方法名称与普通成员名称一样使用 `StringValue`，并直接通过现有 `std::unordered_map` 查找；第一版不维护额外的整数槽或元方法缓存。将已知名称转换为整数枚举、再用按枚举排序的稀疏数组进行二分查找，只作为低优先级性能优化保留，不属于元方法语义的一部分。
 
 语言不计划增加独立的构造函数语法。`new ClassVariable` 后没有参数和括号，也不会自动调用名为 `init` 的方法；需要初始化时，用户显式执行 `object.init(arguments)`。未来如果确实需要让 `new` 自动执行初始化逻辑，应把它设计成普通元方法分派，因此构造行为只是元方法协议的一种应用，不成为另一套特殊规则。Class method 使用与普通函数相同的 `ClosureObject`，因此可以捕获类定义外围的局部变量；对象自身的持久状态通常保存在 receiver 的动态字段中。同类方法之间通过 `self.otherMethod()` 调用。方法内部显式定义的普通嵌套函数也可以按普通闭包规则捕获 receiver 参数、其他参数和方法局部变量。
@@ -531,7 +533,7 @@ VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任�
 
 裸 `VM` 默认提供 `dostring(source, ...)` 与 `dofile(filename, ...)` 两个 global CFunction。两者都把第一个 string 实参用于加载，将其余实参原样传给新 chunk 的 `...`，并把 chunk 的全部实际返回值交还调用点；普通多值规则随后按上下文截断多余结果或用 `null` 补齐不足结果。`dofile` 按宿主进程当前工作目录解析相对路径，不缓存已加载文件。动态源码与当前 VM 只共享 globals，每次加载拥有独立的 `CompiledUnit` 和 chunk local；执行完毕后若没有返回的 closure、Class method 或其他可达值间接引用该单元，下一次 GC 会自动回收整份代码和元数据。解析、编译、文件读取或嵌套运行错误会终止当前执行并标明由 `dostring` 或 `dofile` 产生。
 
-`src/alang/array.h` 提供可选的原生 Class `array`。裸 `VM` 不认识数组；宿主应在编译使用数组的脚本前显式执行 `register_array(vm)`，由扩展自行向 globals 注册类型，不修改 VM 实现。数组由 `array.create(values...)` 创建，初始元素按实参顺序保存，零参数时仍创建空数组；实例提供 `push(value)`、`set(index, value)`、`get(index)`、`size()`、`resize(size)` 和 `clear()`。下标从 `0` 开始，`get`/`set` 要求下标是范围内的非负 `Int`。`set` 只替换已有元素，追加使用 `push`。`resize` 缩小时释放被移除的值，扩大时用 `null` 填充新位置。数组可保存任意 `Value`，变量复制数组时共享同一实例。`array.create` 是 Class 静态 CFunction 字段，不接收 receiver；其余操作是实例 method，VM 会把 Array Object 放入参数 0。原生实例沿用普通 Object 的成员分派，但由宿主派生的 `ArrayObject` 保存实际数据；`new array` 会在运行时报错，避免生成不带原生存储的普通 `ObjectInstance`。
+`src/alang/array.h` 提供可选的原生 Class `array`。裸 `VM` 不认识数组；宿主应在编译使用数组的脚本前显式执行 `register_array(vm)`，由扩展自行向 globals 注册类型，不修改 VM 实现。数组由 `array.create(values...)` 创建，初始元素按实参顺序保存，零参数时仍创建空数组；实例提供 `push(value)`、`set(index, value)`、`get(index)`、`size()`、`resize(size)`、`clear()` 和 `sort()`。下标从 `0` 开始，`get`/`set` 要求下标是范围内的非负 `Int`。`set` 只替换已有元素，追加使用 `push`。`resize` 缩小时释放被移除的值，扩大时用 `null` 填充新位置。`sort` 使用语言的 `<` 比较规则原地升序排列，因此 Object 元素可以通过 `__lt` 定义顺序；底层使用 `std::stable_sort`，在 `<` 关系下等价的元素保持原有先后顺序。数组可保存任意 `Value`，变量复制数组时共享同一实例。`array.create` 是 Class 静态 CFunction 字段，不接收 receiver；其余操作是实例 method，VM 会把 Array Object 放入参数 0。原生实例沿用普通 Object 的成员分派，但由宿主派生的 `ArrayObject` 保存实际数据；`new array` 会在运行时报错，避免生成不带原生存储的普通 `ObjectInstance`。
 
 内置 Class `thread` 使用相同的原生 Object 扩展方式，但由 VM 自动注册。`thread.create(function)` 接收字节码 closure 或 CFunction，并返回持有该入口函数的 Thread Object；`thread.current()` 返回正在执行调用的 Thread Object，在顶层代码中是 main thread，在 worker 入口及其普通函数调用中是该 worker。对应的 C++ API 是 `VM::current_thread()`。`new thread` 不合法。Ready Thread 的第一次 `threadObject.run(arguments...)` 把所有显式实参转交入口函数；执行到 `yield` 时，本次 `run` 得到 yield 的零个、一个或多个值，Thread 保留完整调用栈并进入 `Suspended`。对 Suspended Thread 执行无参 `run()` 会继续运行，最终入口函数 `return` 的值由最后一次 `run` 得到，状态进入 `Dead`。嵌套 `run` 返回后，`thread.current()` 会重新指向调用方。Dead 或正在 Running 的 Thread 不能再次运行。
 
@@ -602,6 +604,8 @@ fun outer(start) {
 ### 12.2 Value 与短字符串布局
 
 `Value` 固定为 16 字节：前 15 字节是 `char payload[15]`，最后 1 字节是 `ValueType`。整数、浮点和对象指针通过固定大小的 `memcpy` 在 payload 开头读写，短字符串则直接使用整个 payload。这个布局只使用标准 C++，不依赖 `#pragma pack` 或显式对齐，也不会执行未对齐的整数、浮点和指针访问。编译器通常会把这些固定 8 字节的 `memcpy` 优化成适合目标平台的读写指令。
+
+`ValueType` 的低两位同时编码数字类别：`Int` 为 `01`，`Float` 为 `11`，其余类型均为 `00`。因此 `(left_type & right_type & 01) != 0` 当且仅当两个值都是数字；额外的 `01` 掩码不能省略，因为非数字类型的高位也可能相同。在已经确认两个值都是数字后，只有 `Int | Int` 不等于 `11`，可以直接进入 64 位整数运算；其余组合统一转换到浮点路径。
 
 不能在保持纯标准布局的同时直接使用 `union { char bytes[15]; uint64_t data; }`：union 必须满足 `uint64_t` 的对齐要求，其 15 字节大小会向上补齐为 16 字节，再加独立的类型字段后，整个 `Value` 通常会成为 24 字节。
 

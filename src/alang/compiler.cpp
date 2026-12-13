@@ -505,9 +505,9 @@ int Compiler::compile_unary(const UnaryExpr& expression, int destination) {
     const int operand = compile_expr(*expression.operand);
     const int result = destination >= 0 ? destination : operand < result_base ? allocate_register() : operand;
     if (expression.op == "+")
-        emit(iPos(result, operand));
+        emit(iPositive(result, operand));
     else if (expression.op == "-")
-        emit(iNeg(result, operand));
+        emit(iNegative(result, operand));
     else if (expression.op == "~")
         emit(iBitNot(result, operand));
     else if (expression.op == "!")

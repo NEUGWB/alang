@@ -51,8 +51,8 @@ enum class Op : uint8_t {
     Shl,              // iABC  A,B,C  : local[A] = local[B] << local[C]
     Shr,              // iABC  A,B,C  : local[A] = local[B] >> local[C]
     Concat,           // iABC  A,B,C  : local[A] = local[B] .. local[C]
-    Pos,              // iABC  A,B    : local[A] = +local[B]
-    Neg,              // iABC  A,B    : local[A] = -local[B]
+    Positive,         // iABC  A,B    : local[A] = +local[B]
+    Negative,         // iABC  A,B    : local[A] = -local[B]
     BitNot,           // iABC  A,B    : local[A] = ~local[B]
     Not,              // iABC  A,B    : local[A] = !local[B]
     GetMember,        // iABC  A,B,C  : local[A] = local[B].member_sites[C]
@@ -140,8 +140,8 @@ inline Instruction iBitXor(int dst, int lhs, int rhs) { return makeABC(Op::BitXo
 inline Instruction iShl(int dst, int lhs, int rhs) { return makeABC(Op::Shl, dst, lhs, rhs); }
 inline Instruction iShr(int dst, int lhs, int rhs) { return makeABC(Op::Shr, dst, lhs, rhs); }
 inline Instruction iConcat(int dst, int lhs, int rhs) { return makeABC(Op::Concat, dst, lhs, rhs); }
-inline Instruction iPos(int dst, int src) { return makeABC(Op::Pos, dst, src, 0); }
-inline Instruction iNeg(int dst, int src) { return makeABC(Op::Neg, dst, src, 0); }
+inline Instruction iPositive(int dst, int src) { return makeABC(Op::Positive, dst, src, 0); }
+inline Instruction iNegative(int dst, int src) { return makeABC(Op::Negative, dst, src, 0); }
 inline Instruction iBitNot(int dst, int src) { return makeABC(Op::BitNot, dst, src, 0); }
 inline Instruction iNot(int dst, int src) { return makeABC(Op::Not, dst, src, 0); }
 inline Instruction iGetMember(int dst, int receiver, int site) { return makeABC(Op::GetMember, dst, receiver, site); }
@@ -207,7 +207,7 @@ Value bit_eval(Op op, const Value& lhs, const Value& rhs, const char*& out_error
 
 Value unary_eval(Op op, const Value& operand, const char*& out_error);
 
-Value cmp_eval(char op, const Value& lhs, const Value& rhs, const char*& out_error);
+Value cmp_eval(Op op, const Value& lhs, const Value& rhs, const char*& out_error);
 
 struct UpvalueDescriptor {
     bool from_local; // true: 父函数 local；false: 父函数 upvalue
@@ -387,6 +387,10 @@ public:
     // Called only by a running CFunction. The callable and its arguments must form the top stack range.
     // On success that range is replaced by every actual return value.
     bool call_from_c_function(int function_slot, int nargs, int& result_count);
+
+    // Evaluate a comparison using Object binary metamethods when present, then
+    // fall back to the built-in numeric, string, and identity comparison rules.
+    bool compare(Op op, const Value& lhs, const Value& rhs, Value& result);
 
     // Run a fresh thread to completion. On success its return values are
     // appended to the caller thread's stack and result_count reports how many.

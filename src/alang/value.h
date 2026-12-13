@@ -29,18 +29,42 @@ using CFunction = int (*)(VM& vm);
 // 类型枚举：脚本语言的所有基本类型
 // ============================================================================
 enum class ValueType : uint8_t {
-    Null,        // null
-    Bool,        // 布尔
-    Int,         // 整数（64 位有符号）
-    Float,       // 浮点（64 位 double）
-    Function,    // 字节码函数闭包（堆对象指针）
-    CFunction,   // C/C++ 宿主函数（共用 ClosureObject）
-    ShortString, // 最多 14 字节的内联字符串
-    String,      // 字符串（堆对象指针）
-    Bytes,       // 字节数组（堆对象指针）
-    Class,       // 类实例（可赋值的类值，堆对象指针）
-    Object,      // new Class 生成的对象实例（堆对象指针）
+    Null = 0 << 2,        // null
+    Int = 0b01,           // 整数（64 位有符号）
+    Float = 0b11,         // 浮点（64 位 double）
+    Bool = 1 << 2,        // 布尔
+    Function = 2 << 2,    // 字节码函数闭包（堆对象指针）
+    CFunction = 3 << 2,   // C/C++ 宿主函数（共用 ClosureObject）
+    ShortString = 4 << 2, // 最多 14 字节的内联字符串
+    String = 5 << 2,      // 字符串（堆对象指针）
+    Bytes = 6 << 2,       // 字节数组（堆对象指针）
+    Class = 7 << 2,       // 类实例（可赋值的类值，堆对象指针）
+    Object = 8 << 2,      // new Class 生成的对象实例（堆对象指针）
 };
+
+inline constexpr uint8_t VALUE_TYPE_NUMBER_BIT = 0b00000001;
+inline constexpr uint8_t VALUE_TYPE_FLOAT_BIT = 0b00000010;
+
+constexpr uint8_t value_type_bits(ValueType type) noexcept { return static_cast<uint8_t>(type); }
+
+constexpr bool is_number_type(ValueType type) noexcept {
+    return (value_type_bits(type) & VALUE_TYPE_NUMBER_BIT) != 0;
+}
+
+constexpr bool both_number_types(ValueType left, ValueType right) noexcept {
+    return (value_type_bits(left) & value_type_bits(right) & VALUE_TYPE_NUMBER_BIT) != 0;
+}
+
+static_assert(is_number_type(ValueType::Int));
+static_assert(is_number_type(ValueType::Float));
+static_assert((value_type_bits(ValueType::Int) & VALUE_TYPE_FLOAT_BIT) == 0);
+static_assert((value_type_bits(ValueType::Float) & VALUE_TYPE_FLOAT_BIT) != 0);
+static_assert(((value_type_bits(ValueType::Null) | value_type_bits(ValueType::Bool) |
+                value_type_bits(ValueType::Function) | value_type_bits(ValueType::CFunction) |
+                value_type_bits(ValueType::ShortString) | value_type_bits(ValueType::String) |
+                value_type_bits(ValueType::Bytes) | value_type_bits(ValueType::Class) |
+                value_type_bits(ValueType::Object)) &
+               (VALUE_TYPE_NUMBER_BIT | VALUE_TYPE_FLOAT_BIT)) == 0);
 
 // ============================================================================
 // 堆对象基类：由每个 VM 自己的追踪式 GC 管理
@@ -295,6 +319,9 @@ struct StringValueHash {
 using ValueFields = std::unordered_map<StringValue, Value, StringValueHash>;
 
 inline constexpr char CALL_METAMETHOD_NAME[] = "__call";
+inline constexpr char EQUAL_METAMETHOD_NAME[] = "__eq";
+inline constexpr char LESS_METAMETHOD_NAME[] = "__lt";
+inline constexpr char LESS_EQUAL_METAMETHOD_NAME[] = "__le";
 
 inline Value* find_value_field(ValueFields& fields, const StringValue& name) {
     const auto found = fields.find(name);

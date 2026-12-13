@@ -126,22 +126,22 @@ static void test_int64_arithmetic_and_comparison_precision() {
     assert(sum.is_int());
     assert(sum.as_int() == exactly_representable + 1);
 
-    assert(!cmp_eval('=', lower, upper, error).as_bool());
+    assert(!cmp_eval(Op::Eq, lower, upper, error).as_bool());
     assert(error == nullptr);
-    assert(cmp_eval('<', lower, upper, error).as_bool());
+    assert(cmp_eval(Op::Lt, lower, upper, error).as_bool());
     assert(error == nullptr);
 
     const Value rounded_float(static_cast<double>(exactly_representable));
-    assert(!cmp_eval('=', upper, rounded_float, error).as_bool());
+    assert(!cmp_eval(Op::Eq, upper, rounded_float, error).as_bool());
     assert(error == nullptr);
-    assert(cmp_eval('>', upper, rounded_float, error).as_bool());
+    assert(cmp_eval(Op::Gt, upper, rounded_float, error).as_bool());
     assert(error == nullptr);
 
     const Value max_int(std::numeric_limits<std::int64_t>::max());
     const Value rounded_above_max(static_cast<double>(std::numeric_limits<std::int64_t>::max()));
-    assert(!cmp_eval('=', max_int, rounded_above_max, error).as_bool());
+    assert(!cmp_eval(Op::Eq, max_int, rounded_above_max, error).as_bool());
     assert(error == nullptr);
-    assert(cmp_eval('<', max_int, rounded_above_max, error).as_bool());
+    assert(cmp_eval(Op::Lt, max_int, rounded_above_max, error).as_bool());
     assert(error == nullptr);
 }
 

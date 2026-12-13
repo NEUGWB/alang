@@ -32,6 +32,15 @@ private:
 
 std::string host_string(const StringValue& value) { return std::string(value.view()); }
 
+const Value* find_object_metamethod(const Value& value, std::string_view name) {
+    if (!value.is_instance()) {
+        return nullptr;
+    }
+    const ObjectInstance* instance = value.as_instance();
+    const Value* field = instance->find_field(name);
+    return field != nullptr ? field : instance->class_value->find_field(name);
+}
+
 } // namespace
 
 std::string version_string() {
@@ -165,14 +174,13 @@ Value bool_eval(const Value& value, const char*& out_error) {
 
 Value arith_eval(Op op, const Value& lhs, const Value& rhs, const char*& out_error) {
     out_error = nullptr;
-    const bool lf = lhs.is_float();
-    const bool rf = rhs.is_float();
-    if (!(lhs.is_int() || lf) || !(rhs.is_int() || rf)) {
+    if (!both_number_types(lhs.type, rhs.type)) {
         out_error = "arithmetic operand must be int or float";
         return Value::null();
     }
 
-    if (!lf && !rf) {
+    const uint8_t operand_types = value_type_bits(lhs.type) | value_type_bits(rhs.type);
+    if (operand_types != value_type_bits(ValueType::Float)) {
         const std::int64_t left = lhs.as_int();
         const std::int64_t right = rhs.as_int();
         switch (op) {
@@ -211,6 +219,8 @@ Value arith_eval(Op op, const Value& lhs, const Value& rhs, const char*& out_err
         }
     }
 
+    const bool lf = lhs.is_float();
+    const bool rf = rhs.is_float();
     const double left = lf ? lhs.as_float() : static_cast<double>(lhs.as_int());
     const double right = rf ? rhs.as_float() : static_cast<double>(rhs.as_int());
     switch (op) {
@@ -272,14 +282,14 @@ Value bit_eval(Op op, const Value& lhs, const Value& rhs, const char*& out_error
 Value unary_eval(Op op, const Value& operand, const char*& out_error) {
     out_error = nullptr;
     switch (op) {
-        case Op::Pos:
+        case Op::Positive:
             if (operand.is_int())
                 return Value(operand.as_int());
             if (operand.is_float())
                 return Value(operand.as_float());
             out_error = "unary + operand must be int or float";
             break;
-        case Op::Neg:
+        case Op::Negative:
             if (operand.is_int()) {
                 if (operand.as_int() == std::numeric_limits<std::int64_t>::min()) {
                     out_error = "integer negation overflow";
@@ -367,10 +377,10 @@ NumericOrder compare_numeric(const Value& lhs, const Value& rhs) noexcept {
     return left < right ? NumericOrder::Less : left > right ? NumericOrder::Greater : NumericOrder::Equal;
 }
 
-Value cmp_eval(char op, const Value& lhs, const Value& rhs, const char*& out_error) {
+Value cmp_eval(Op op, const Value& lhs, const Value& rhs, const char*& out_error) {
     out_error = nullptr;
-    const bool numeric = (lhs.is_int() || lhs.is_float()) && (rhs.is_int() || rhs.is_float());
-    if (op == '=' || op == '!') {
+    const bool numeric = both_number_types(lhs.type, rhs.type);
+    if (op == Op::Eq || op == Op::Ne) {
         bool equal = false;
         if (numeric) {
             equal = compare_numeric(lhs, rhs) == NumericOrder::Equal;
@@ -401,23 +411,23 @@ Value cmp_eval(char op, const Value& lhs, const Value& rhs, const char*& out_err
                     break; // 已由上面的统一字符串分支处理
             }
         }
-        return Value(op == '=' ? equal : !equal);
+        return Value(op == Op::Eq ? equal : !equal);
     }
 
     bool result = false;
     if (numeric) {
         const NumericOrder order = compare_numeric(lhs, rhs);
         switch (op) {
-            case '<':
+            case Op::Lt:
                 result = order == NumericOrder::Less;
                 break;
-            case 'm':
+            case Op::Le:
                 result = order == NumericOrder::Less || order == NumericOrder::Equal;
                 break;
-            case '>':
+            case Op::Gt:
                 result = order == NumericOrder::Greater;
                 break;
-            case 'g':
+            case Op::Ge:
                 result = order == NumericOrder::Greater || order == NumericOrder::Equal;
                 break;
             default:
@@ -428,16 +438,16 @@ Value cmp_eval(char op, const Value& lhs, const Value& rhs, const char*& out_err
         const std::string_view left = lhs.as_string_view();
         const std::string_view right = rhs.as_string_view();
         switch (op) {
-            case '<':
+            case Op::Lt:
                 result = left < right;
                 break;
-            case 'm':
+            case Op::Le:
                 result = left <= right;
                 break;
-            case '>':
+            case Op::Gt:
                 result = left > right;
                 break;
-            case 'g':
+            case Op::Ge:
                 result = left >= right;
                 break;
             default:
@@ -489,10 +499,10 @@ const char* op_name(Op op) {
             return "Shr";
         case Op::Concat:
             return "Concat";
-        case Op::Pos:
-            return "Pos";
-        case Op::Neg:
-            return "Neg";
+        case Op::Positive:
+            return "Positive";
+        case Op::Negative:
+            return "Negative";
         case Op::BitNot:
             return "BitNot";
         case Op::Not:
@@ -620,8 +630,8 @@ void dump_function(const FunctionPrototype& prototype, std::size_t function, std
             case Op::Ge:
                 std::fprintf(output, "r%d, r%d, r%d", a, b, c);
                 break;
-            case Op::Pos:
-            case Op::Neg:
+            case Op::Positive:
+            case Op::Negative:
             case Op::BitNot:
             case Op::Not:
                 std::fprintf(output, "r%d, r%d", a, b);
@@ -1253,6 +1263,123 @@ bool VM::call_from_c_function(int function_slot, int nargs, int& result_count) {
     return true;
 }
 
+bool VM::compare(Op op, const Value& lhs, const Value& rhs, Value& result) {
+    Thread& thread = *active_thread;
+    ErrorSink error(thread);
+    const int caller_ip = thread.ip;
+
+    const auto compare_builtin = [&]() {
+        const char* comparison_error = nullptr;
+        result = cmp_eval(op, lhs, rhs, comparison_error);
+        if (comparison_error != nullptr) {
+            error = "ip=" + std::to_string(caller_ip) + ": " + comparison_error;
+            return false;
+        }
+        return true;
+    };
+
+    if (!lhs.is_instance() && !rhs.is_instance()) {
+        return compare_builtin();
+    }
+
+    const char* metamethod_name = nullptr;
+    bool swap_operands = false;
+    bool negate_result = false;
+    switch (op) {
+        case Op::Eq:
+            metamethod_name = EQUAL_METAMETHOD_NAME;
+            break;
+        case Op::Ne:
+            metamethod_name = EQUAL_METAMETHOD_NAME;
+            negate_result = true;
+            break;
+        case Op::Lt:
+            metamethod_name = LESS_METAMETHOD_NAME;
+            break;
+        case Op::Le:
+            metamethod_name = LESS_EQUAL_METAMETHOD_NAME;
+            break;
+        case Op::Gt:
+            metamethod_name = LESS_METAMETHOD_NAME;
+            swap_operands = true;
+            break;
+        case Op::Ge:
+            metamethod_name = LESS_EQUAL_METAMETHOD_NAME;
+            swap_operands = true;
+            break;
+        default:
+            error = "ip=" + std::to_string(caller_ip) + ": unknown comparison operator";
+            return false;
+    }
+
+    const Value meta_left = swap_operands ? rhs : lhs;
+    const Value meta_right = swap_operands ? lhs : rhs;
+    const Value* metamethod = find_object_metamethod(meta_left, metamethod_name);
+    if (metamethod == nullptr) {
+        metamethod = find_object_metamethod(meta_right, metamethod_name);
+    }
+
+    if (metamethod != nullptr) {
+        const Value callable = *metamethod;
+        if (!callable.is_function()) {
+            error = "ip=" + std::to_string(caller_ip) + ": '" + metamethod_name + "' field must be function";
+            return false;
+        }
+
+        Stack& stack = thread.stack;
+        const int call_slot = stack.size();
+        stack.slots.reserve(stack.slots.size() + 3);
+        stack.push(callable);
+        stack.push(meta_left);
+        stack.push(meta_right);
+        const std::size_t call_depth = thread.call_stack.size();
+        const int relative_function = call_slot - stack.fp;
+        if (!begin_value_call(thread, relative_function + 1, relative_function, callable, 2, metamethod_name)) {
+            stack.truncate(call_slot);
+            thread.ip = caller_ip;
+            return false;
+        }
+        if (thread.call_stack.size() > call_depth) {
+            run_until(call_depth);
+        }
+        if (error.empty() && thread.state == ThreadState::Suspended) {
+            error = "ip=" + std::to_string(caller_ip) + ": comparison metamethod cannot yield";
+            thread.set_state(ThreadState::Running);
+        }
+        if (!error.empty()) {
+            unwind_calls(call_depth);
+            stack.truncate(call_slot);
+            thread.ip = caller_ip;
+            return false;
+        }
+        if (thread.call_stack.size() != call_depth) {
+            error = "ip=" + std::to_string(caller_ip) + ": comparison metamethod ended without returning";
+            unwind_calls(call_depth);
+            stack.truncate(call_slot);
+            thread.ip = caller_ip;
+            return false;
+        }
+
+        const int result_count = stack.size() - call_slot;
+        const Value metamethod_result = result_count == 0 ? Value::null() : stack.at(call_slot);
+        stack.truncate(call_slot);
+        thread.ip = caller_ip;
+
+        const char* conversion_error = nullptr;
+        result = bool_eval(metamethod_result, conversion_error);
+        if (conversion_error != nullptr) {
+            error = "ip=" + std::to_string(caller_ip) + ": comparison metamethod result " + conversion_error;
+            return false;
+        }
+        if (negate_result) {
+            result = Value(!result.as_bool());
+        }
+        return true;
+    }
+
+    return compare_builtin();
+}
+
 bool VM::run(Thread* thread, int& result_count) {
     result_count = 0;
     if (thread == nullptr || thread->owner != this || thread == active_thread ||
@@ -1489,8 +1616,8 @@ void VM::run_until(std::size_t call_depth) {
                 break;
             }
 
-            case Op::Pos:
-            case Op::Neg:
+            case Op::Positive:
+            case Op::Negative:
             case Op::BitNot:
             case Op::Not: {
                 const int a = GET_A(ins);
@@ -1747,21 +1874,13 @@ void VM::run_until(std::size_t call_depth) {
             case Op::Le:
             case Op::Gt:
             case Op::Ge: {
-                int a = GET_A(ins);
-                int b = GET_B(ins);
-                int c = GET_C(ins);
-                char op = (GET_OP(ins) == Op::Eq)   ? '='
-                          : (GET_OP(ins) == Op::Ne) ? '!'
-                          : (GET_OP(ins) == Op::Lt) ? '<'
-                          : (GET_OP(ins) == Op::Le) ? 'm'
-                          : (GET_OP(ins) == Op::Gt) ? '>'
-                                                    : 'g';
-                const char* err = nullptr;
-                Value result = cmp_eval(op, stack.local(b), stack.local(c), err);
-                if (err) {
-                    char buf[128];
-                    std::snprintf(buf, sizeof(buf), "ip=%d: %s", ip, err);
-                    error = buf;
+                const int a = GET_A(ins);
+                const int b = GET_B(ins);
+                const int c = GET_C(ins);
+                const Value left = stack.local(b);
+                const Value right = stack.local(c);
+                Value result;
+                if (!compare(GET_OP(ins), left, right, result)) {
                     return;
                 }
                 stack.set_local(a, result);

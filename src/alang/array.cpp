@@ -1,5 +1,6 @@
 #include "alang/array.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <limits>
@@ -25,6 +26,8 @@ void ArrayObject::trace(GarbageCollector& collector) {
 }
 
 namespace {
+
+struct ArraySortError {};
 
 void array_runtime_error(VM& vm, const std::string& message) {
     Thread& thread = *vm.current_thread();
@@ -166,6 +169,32 @@ int builtin_array_clear(VM& vm) {
     return 0;
 }
 
+int builtin_array_sort(VM& vm) {
+    ArrayObject* array = array_receiver(vm, "sort");
+    if (array == nullptr)
+        return 0;
+
+    Value sorted_value = Value::from_instance(vm.allocate<ArrayObject>(array->class_value));
+    auto sorted_root = vm.gc.root(sorted_value);
+    ArrayObject* sorted = dynamic_cast<ArrayObject*>(sorted_value.as_instance());
+    assert(sorted != nullptr);
+    sorted->elements = array->elements;
+    try {
+        std::stable_sort(sorted->elements.begin(), sorted->elements.end(),
+            [&vm](const Value& left, const Value& right) {
+                Value result;
+                if (!vm.compare(Op::Lt, left, right, result)) {
+                    throw ArraySortError{};
+                }
+                return result.as_bool();
+            });
+    } catch (const ArraySortError&) {
+        return 0;
+    }
+    array->elements.swap(sorted->elements);
+    return 0;
+}
+
 } // namespace
 
 void register_array(VM& vm) {
@@ -181,6 +210,7 @@ void register_array(VM& vm) {
     add_native_class_member(vm, class_value, "size", builtin_array_size, 1, true);
     add_native_class_member(vm, class_value, "resize", builtin_array_resize, 2, true);
     add_native_class_member(vm, class_value, "clear", builtin_array_clear, 1, true);
+    add_native_class_member(vm, class_value, "sort", builtin_array_sort, 1, true);
     vm.define_global(ARRAY_GLOBAL_NAME, array_class);
 }
 } // namespace alang
