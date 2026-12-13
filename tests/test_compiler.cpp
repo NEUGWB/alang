@@ -807,6 +807,23 @@ static void test_class_inheritance() {
                               }));
 }
 
+static void test_call_metamethod() {
+    VM vm;
+    vm.define_global("native_callable", vm.make_c_function(native_method_echo, 2));
+    StdoutCapture output;
+    assert(dofile(vm, "compiler/call_metamethod.al"));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{
+                                  "base:value",
+                                  "object:override",
+                                  "var:a",
+                                  "b",
+                                  "var:c",
+                                  "d",
+                                  "native",
+                              }));
+}
+
 static void assert_function_runtime_error(std::string_view filename, const std::string& expected_error) {
     VM vm;
     assert(!dofile(vm, filename));
@@ -1252,6 +1269,7 @@ int main() {
     test_string_members();
     test_class_and_object_runtime();
     test_class_inheritance();
+    test_call_metamethod();
     test_multiple_compile_chunks();
     test_chunk_varargs();
     test_builtin_loaders();
@@ -1268,6 +1286,8 @@ int main() {
     assert_bool_runtime_error("compiler/runtime_errors/bool_if_int.al");
     assert_bool_runtime_error("compiler/runtime_errors/bool_while_int.al");
     assert_function_runtime_error("compiler/runtime_errors/call_non_function.al", "call target must be function");
+    assert_function_runtime_error(
+        "compiler/runtime_errors/call_metamethod_non_function.al", "'__call' field must be function");
     assert_function_runtime_error("compiler/runtime_errors/missing_string_member.al", "string has no member 'missing'");
     assert_function_runtime_error("compiler/runtime_errors/missing_int_member.al", "int has no member 'size'");
     assert_function_runtime_error("compiler/runtime_errors/read_method.al",

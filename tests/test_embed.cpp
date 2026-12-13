@@ -88,6 +88,14 @@ int main() {
     assert(inherited && inherited.values.size() == 1);
     expect_int(inherited.values[0], 42);
 
+    Handle callable_class = runtime.create_class("CppCallable");
+    assert(runtime.set_member(callable_class, "__call", host_method));
+    Handle callable = runtime.new_instance(callable_class);
+    assert(runtime.set_member(callable, "start", runtime.integer(40)));
+    CallResult called_object = runtime.call(callable, {runtime.integer(2)});
+    assert(called_object && called_object.values.size() == 1);
+    expect_int(called_object.values[0], 42);
+
     Handle native = runtime.c_function(native_double, 1);
     CallResult doubled = runtime.call(native, {runtime.integer(21)});
     assert(doubled && doubled.values.size() == 1);

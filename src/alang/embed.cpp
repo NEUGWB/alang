@@ -120,8 +120,8 @@ CallResult Runtime::failure(std::string_view message) {
 }
 
 CallResult Runtime::call(const Handle& function, const std::vector<Handle>& arguments) {
-    if (!owns(function) || !function.value().is_function()) {
-        return failure("call target must be a function owned by this runtime");
+    if (!owns(function)) {
+        return failure("call target is not owned by this runtime");
     }
     for (const Handle& argument : arguments) {
         if (!owns(argument)) {

@@ -1007,15 +1007,38 @@ bool VM::begin_closure_call(Thread& thread, int base, int return_slot, ClosureOb
 bool VM::begin_value_call(Thread& thread, int base, int return_slot, const Value& callee, int nargs, const char* kind) {
     ErrorSink error(thread);
     int& ip = thread.ip;
-    if (!callee.is_function()) {
-        char buf[128];
-        std::snprintf(buf, sizeof(buf), "ip=%d: call target must be function", ip);
-        error = buf;
-        return false;
+    if (callee.is_function()) {
+        return begin_closure_call(thread, base, return_slot, callee.as_closure(), nargs, kind);
     }
 
-    ClosureObject* closure = callee.as_closure();
-    return begin_closure_call(thread, base, return_slot, closure, nargs, kind);
+    if (callee.is_instance()) {
+        const Value receiver = callee;
+        ObjectInstance* instance = receiver.as_instance();
+        const Value* field = instance->find_field(CALL_METAMETHOD_NAME);
+        if (field == nullptr) {
+            field = instance->class_value->find_field(CALL_METAMETHOD_NAME);
+        }
+        if (field != nullptr) {
+            const Value call_target = *field;
+            if (!call_target.is_function()) {
+                error = "ip=" + std::to_string(ip) + ": '__call' field must be function";
+                return false;
+            }
+
+            Stack& stack = thread.stack;
+            for (int i = nargs; i > 0; --i) {
+                stack.set_local(base + i, stack.local(base + i - 1));
+            }
+            stack.set_local(base, receiver);
+            return begin_closure_call(
+                thread, base, return_slot, call_target.as_closure(), nargs + 1, CALL_METAMETHOD_NAME);
+        }
+    }
+
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), "ip=%d: call target must be function", ip);
+    error = buf;
+    return false;
 }
 
 void VM::move_stack_values(Thread& thread, int source, int destination, int count) {
@@ -1146,10 +1169,6 @@ bool VM::call(int function_slot, int nargs) {
     }
     if (function_slot < 0 || function_slot >= stack.size() || nargs < 0 || nargs > stack.size() - function_slot - 1) {
         error = "invalid host call stack range";
-        return false;
-    }
-    if (!stack.at(function_slot).is_function()) {
-        error = "host call target must be function";
         return false;
     }
     const int consumed_end = function_slot + nargs + 1;

@@ -294,6 +294,8 @@ struct StringValueHash {
 
 using ValueFields = std::unordered_map<StringValue, Value, StringValueHash>;
 
+inline constexpr char CALL_METAMETHOD_NAME[] = "__call";
+
 inline Value* find_value_field(ValueFields& fields, const StringValue& name) {
     const auto found = fields.find(name);
     return found == fields.end() ? nullptr : &found->second;

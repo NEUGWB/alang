@@ -461,6 +461,10 @@ Class 值可以按名称读取 method Closure。`Base.method` 得到普通 Funct
 
 调用对象函数字段前，VM 会先沿完整继承链检查是否存在同名 Class method。若存在，该字段就是对象级 method override，优先于 Class 链并在调用时注入 Object；否则它是普通 callback，只接收括号内的显式参数。这使 `object.method = replacement` 可以只覆盖一个 Object 的继承方法，同时保留 `object.callback = callback` 的普通函数语义。覆盖方法的闭包需要把 receiver 声明为自己的第一个形参，例如 `fun replacement(self, value) { ... }`。非函数对象字段即使与继承方法同名也会遮蔽它，并在调用时报告“成员不可调用”。
 
+Object 可以通过名为 `__call` 的字段变成可调用值。执行 `object(arguments)` 时，VM 先查对象自身的 `fields["__call"]`，再按“当前 Class → base”顺序查找 Class fields；不查询 Class methods。命中的值必须是 Function 或 CFunction，VM 自动形成 `[object, argument1, ...]` 参数序列，因此 `__call` 的第一个固定形参是 receiver，变参版本的第一个 `...` 值也是 receiver。对象自己的同名字段会遮蔽 Class field，即使它不是函数也不会继续向父类回退，而是报告运行时错误。该协议沿用普通调用的固定参数补齐、变参展开和多返回值规则，也适用于 C++ embedding API 发起的调用。
+
+当前元方法名称与普通成员名称一样使用 `StringValue`，并直接通过现有 `std::unordered_map` 查找；第一版不维护额外的整数槽或元方法缓存。将已知名称转换为整数枚举、再用按枚举排序的稀疏数组进行二分查找，只作为低优先级性能优化保留，不属于元方法语义的一部分。
+
 语言不计划增加独立的构造函数语法。`new ClassVariable` 后没有参数和括号，也不会自动调用名为 `init` 的方法；需要初始化时，用户显式执行 `object.init(arguments)`。未来如果确实需要让 `new` 自动执行初始化逻辑，应把它设计成普通元方法分派，因此构造行为只是元方法协议的一种应用，不成为另一套特殊规则。Class method 使用与普通函数相同的 `ClosureObject`，因此可以捕获类定义外围的局部变量；对象自身的持久状态通常保存在 receiver 的动态字段中。同类方法之间通过 `self.otherMethod()` 调用。方法内部显式定义的普通嵌套函数也可以按普通闭包规则捕获 receiver 参数、其他参数和方法局部变量。
 
 变量声明必须提供初始值。解析器只建立 AST；重复声明和未声明变量由编译阶段检查，赋值类型检查尚未实现。
@@ -543,6 +547,8 @@ Thread 状态以 Class field `thread.ready`、`thread.running`、`thread.suspend
 
 函数表达式的函数体编译到独立的 `FunctionPrototype::code`，外层函数只生成 `MakeClosure`，不再需要用跳转越过内嵌函数体。所有 `Jump`、`JumpIfFalse` 和 `JumpIfTrue` 目标都是当前函数内的指令下标，不是整个 chunk 或 VM 的绝对地址，因此 18 位 `Bx` 限制只约束单个函数。命名语法糖和显式匿名函数变量初始化共用这条编译路径。调用表达式先预留连续实参／结果区，再按源码顺序求值 callee 和实参；receiver 与普通实参尽量直接生成到保留区，各自额外产生的临时槽随后即可复用。若实参可能调用函数或进行成员访问，local callee 会在求值实参前快照；全部实参均无副作用时则直接读取原 local，省略该 `Move`。`CallValue` 使用连续区创建新调用帧，实际参数成为新帧的 `local[0..argument_count)`。VM 根据 closure 的 `arity` 把缺少的命名参数槽显式填成 `null`，但不截断多余实参。`ReturnValue` 和 `ReturnVararg` 直接把当前栈帧中的连续结果按重叠方向搬到调用者的返回槽，不为任意数量的返回值创建临时 `std::vector<Value>`。调用后的 `AdjustResults` 按当前上下文所需数量截断多余结果或用 `null` 补齐不足结果；调用结果已经位于表达式 checkpoint 的起始位置，不再需要额外压缩复制。
 
+`CallValue` 和 `CallValueVararg` 遇到 Object 时还会执行 `__call` 分派。找到元方法后，VM 在原实参区前插入 receiver，再复用普通 Closure/CFunction 调用路径；因此字节码不需要独立的元方法调用指令，返回值数量调整也仍由原调用点的 `AdjustResults` 完成。
+
 变参字节码 closure 在进入函数时把变参部分复制到 VM 的独立 `varargs` 数组，不与 local 槽重叠。这一点很重要：变参函数和 chunk 没有命名形参，第一个普通 local 很快就可能覆盖原始 `local[0]`。`GetVararg` 按下标取单个值，越界得到 `null`；`CallValueVararg` 和 `CallMemberVararg` 把当前 `varargs` 追加到固定实参之后；`ReturnVararg` 在固定返回值之后追加全部变参。每个 `FrameInfo` 保存调用者的 `varargs` 和 `argument_count`，因此嵌套普通调用、CFunction 调用或 method 调用都不会丢失外层 `...`。
 
 `YieldValue` 与 `YieldVararg` 使用和返回指令相同的连续寄存器/变参数组布局，但不会调用返回帧处理。VM 只记录 yield 值在 worker 栈中的位置和数量，并在切回调用方时直接复制；不为任意数量的 yield 值创建临时 `std::vector<Value>`。暂停期间 worker 的值栈、调用帧、当前函数/IP、变参数组和 open upvalue 都保持不变，因此 yield 可以发生在任意深度的递归函数中。恢复时直接继续解释现有帧，不重新调用入口 closure。
@@ -605,7 +611,9 @@ fun outer(start) {
 
 成员名和实参数量记录在当前函数的 member site 表中。内置类型的每种 `ValueType` 对应一份 `MemberDefinition`，其中分别保存 `fields` 和 `methods` 两个数组。字段访问生成 `GetMember`，成员调用生成 `CallMember`；执行时先查字段数组，再查方法数组。该机制不依赖接收者必须是堆对象，因此 `Int`、`Bool` 等基本类型以后也可以直接提供成员定义。
 
-用户定义 Object 使用同样的字段优先规则，但成员数据来自运行时对象：`ValueFields`（即 `std::unordered_map<std::string, Value>`）保存在 Object 上，`std::unordered_map<std::string, ClosureObject*>` methods 分别保存在继承链中的各个 Class 上。`SetMember` 会覆盖已有 Object field，或者按名称动态创建一个新 field。
+用户定义 Object 使用同样的字段优先规则，但成员数据来自运行时对象：`ValueFields`（即以 `StringValue` 为键、`Value` 为值的 `std::unordered_map`）保存在 Object 上，以 `StringValue` 为键、`ClosureObject*` 为值的 methods map 分别保存在继承链中的各个 Class 上。`SetMember` 会覆盖已有 Object field，或者按名称动态创建一个新 field。
+
+当前使用 STL 哈希表只是实现阶段的过渡方案。空表在 MSVC 下仍有显著的对象大小和默认构造分配成本；实测数据、自有开放寻址 hash map 的目标以及迁移约束记录在[实现路线图](roadmap.md#stl-空容器成本与自有-hash-map)中。
 
 Class 值也拥有一份独立的 `ValueFields`，所以类定义完成后可以用普通成员赋值动态添加静态成员，不增加专门语法：
 
