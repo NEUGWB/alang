@@ -267,6 +267,30 @@ while ( true ) {
     assert(outer.body[1]->type == StatementType::Continue);
 }
 
+static void test_for_statement() {
+    const std::unique_ptr<Statement> statement = Parser(R"(
+for first, second, third in make_iterator() {
+    if (first == second) {
+        continue
+    }
+    print(third)
+}
+)")
+                                                     .parse_statement();
+
+    assert(statement->type == StatementType::For);
+    const auto& loop = static_cast<const ForStatement&>(*statement);
+    assert((loop.names == std::vector<std::string>{"first", "second", "third"}));
+    assert(loop.iterator->type == ExprType::Call);
+    assert(loop.body.size() == 2);
+    assert(loop.body[0]->type == StatementType::If);
+    assert(loop.body[1]->type == StatementType::Expression);
+
+    const auto& conditional = static_cast<const IfStatement&>(*loop.body[0]);
+    assert(conditional.branches[0].body.size() == 1);
+    assert(conditional.branches[0].body[0]->type == StatementType::Continue);
+}
+
 static void test_function_definition_and_call() {
     const std::unique_ptr<Statement> definition = Parser(R"(
 fun add(left, right) {
@@ -621,6 +645,30 @@ static void test_errors() {
     }
     assert(missing_while_braces);
 
+    bool missing_for_variable = false;
+    try {
+        (void)Parser("for in iterator {}").parse_statement();
+    } catch (const ParseError&) {
+        missing_for_variable = true;
+    }
+    assert(missing_for_variable);
+
+    bool missing_for_in = false;
+    try {
+        (void)Parser("for value iterator {}").parse_statement();
+    } catch (const ParseError&) {
+        missing_for_in = true;
+    }
+    assert(missing_for_in);
+
+    bool missing_for_block = false;
+    try {
+        (void)Parser("for value in iterator print(value)").parse_statement();
+    } catch (const ParseError&) {
+        missing_for_block = true;
+    }
+    assert(missing_for_block);
+
     bool missing_statement_separator = false;
     try {
         (void)Parser("var first = 1 var second = 2").parse_program();
@@ -673,6 +721,7 @@ int main() {
     test_block_statement();
     test_if_statement();
     test_while_statement();
+    test_for_statement();
     test_function_definition_and_call();
     test_variadic_functions();
     test_yield_statement();

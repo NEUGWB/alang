@@ -32,7 +32,7 @@ private:
 
 std::string host_string(const StringValue& value) { return std::string(value.view()); }
 
-const Value* find_object_metamethod(const Value& value, std::string_view name) {
+const Value* find_object_field(const Value& value, std::string_view name) {
     if (!value.is_instance()) {
         return nullptr;
     }
@@ -557,6 +557,12 @@ const char* op_name(Op op) {
             return "CallValue";
         case Op::CallValueVararg:
             return "CallValueVararg";
+        case Op::PrepareIterator:
+            return "PrepareIterator";
+        case Op::CallIterator:
+            return "CallIterator";
+        case Op::JumpIfNoResults:
+            return "JumpIfNoResults";
         case Op::AdjustResults:
             return "AdjustResults";
         case Op::Ret:
@@ -682,6 +688,15 @@ void dump_function(const FunctionPrototype& prototype, std::size_t function, std
             case Op::CallValue:
             case Op::CallValueVararg:
                 std::fprintf(output, "base=r%d, function=r%d, nargs=%d", a, b, c);
+                break;
+            case Op::PrepareIterator:
+                std::fprintf(output, "iterator=r%d, callable=r%d", a, b);
+                break;
+            case Op::CallIterator:
+                std::fprintf(output, "base=r%d, iterator=r%d, callable=r%d", a, b, c);
+                break;
+            case Op::JumpIfNoResults:
+                std::fprintf(output, "base=r%d, target=%d", a, bx);
                 break;
             case Op::AdjustResults:
                 std::fprintf(output, "base=r%d, count=%d", a, b);
@@ -829,8 +844,47 @@ Value VM::make_function(CompiledUnit* unit, std::size_t function, std::uint64_t 
     if (!prototype.upvalues.empty()) {
         throw std::invalid_argument("capturing function requires an enclosing closure");
     }
-    return Value::from_function(
-        allocate_extra<ClosureObject>(0, unit, function, entry, prototype.arity, prototype.variadic, 0));
+    return Value::from_function(allocate_extra<ClosureObject>(0, unit, function, entry, prototype.arity,
+        prototype.variadic, 0));
+}
+
+Value VM::make_c_function(CFunction function, std::size_t arity, const Value* captures, std::size_t capture_count) {
+    if (function == nullptr) {
+        throw std::invalid_argument("C function must not be null");
+    }
+    if (capture_count != 0 && captures == nullptr) {
+        throw std::invalid_argument("C function captures must not be null");
+    }
+
+    std::vector<Value> rooted_captures;
+    if (capture_count != 0) {
+        rooted_captures.assign(captures, captures + capture_count);
+    }
+    std::size_t rooted_count = 0;
+    try {
+        for (; rooted_count < rooted_captures.size(); ++rooted_count) {
+            add_host_root(&rooted_captures[rooted_count]);
+        }
+
+        ClosureObject* closure =
+            allocate_extra<ClosureObject>(ClosureObject::extra_size(capture_count), function, arity, capture_count);
+        auto closure_root = gc.root(closure);
+        for (std::size_t i = 0; i < capture_count; ++i) {
+            closure->set_upvalue(i, allocate<UpvalueObject>(rooted_captures[i]));
+        }
+
+        while (rooted_count != 0) {
+            --rooted_count;
+            remove_host_root(&rooted_captures[rooted_count]);
+        }
+        return Value::from_function(closure);
+    } catch (...) {
+        while (rooted_count != 0) {
+            --rooted_count;
+            remove_host_root(&rooted_captures[rooted_count]);
+        }
+        throw;
+    }
 }
 
 UpvalueObject* VM::capture_upvalue(std::size_t stack_index) {
@@ -1040,8 +1094,8 @@ bool VM::begin_value_call(Thread& thread, int base, int return_slot, const Value
                 stack.set_local(base + i, stack.local(base + i - 1));
             }
             stack.set_local(base, receiver);
-            return begin_closure_call(
-                thread, base, return_slot, call_target.as_closure(), nargs + 1, CALL_METAMETHOD_NAME);
+            return begin_closure_call(thread, base, return_slot, call_target.as_closure(), nargs + 1,
+                CALL_METAMETHOD_NAME);
         }
     }
 
@@ -1283,8 +1337,8 @@ bool VM::invoke_metamethod(const Value& callable, const char* metamethod_name, s
     }
     const std::size_t call_depth = thread.call_stack.size();
     const int relative_function = call_slot - stack.fp;
-    if (!begin_value_call(
-            thread, relative_function + 1, relative_function, callable, argument_count, metamethod_name)) {
+    if (!begin_value_call(thread, relative_function + 1, relative_function, callable, argument_count,
+            metamethod_name)) {
         stack.truncate(call_slot);
         thread.ip = caller_ip;
         return false;
@@ -1293,8 +1347,7 @@ bool VM::invoke_metamethod(const Value& callable, const char* metamethod_name, s
         run_until(call_depth);
     }
     if (error.empty() && thread.state == ThreadState::Suspended) {
-        error = "ip=" + std::to_string(caller_ip) + ": " + std::string(operation_kind) +
-                " metamethod cannot yield";
+        error = "ip=" + std::to_string(caller_ip) + ": " + std::string(operation_kind) + " metamethod cannot yield";
         thread.set_state(ThreadState::Running);
     }
     if (!error.empty()) {
@@ -1319,11 +1372,11 @@ bool VM::invoke_metamethod(const Value& callable, const char* metamethod_name, s
     return true;
 }
 
-bool VM::invoke_binary_metamethod(const char* metamethod_name, std::string_view operation_kind,
-    const Value& lhs, const Value& rhs, Value& result, bool& found) {
-    const Value* metamethod = find_object_metamethod(lhs, metamethod_name);
+bool VM::invoke_binary_metamethod(const char* metamethod_name, std::string_view operation_kind, const Value& lhs,
+    const Value& rhs, Value& result, bool& found) {
+    const Value* metamethod = find_object_field(lhs, metamethod_name);
     if (metamethod == nullptr) {
-        metamethod = find_object_metamethod(rhs, metamethod_name);
+        metamethod = find_object_field(rhs, metamethod_name);
     }
     if (metamethod == nullptr) {
         found = false;
@@ -1336,9 +1389,9 @@ bool VM::invoke_binary_metamethod(const char* metamethod_name, std::string_view 
     return invoke_metamethod(callable, metamethod_name, operation_kind, arguments, 2, result);
 }
 
-bool VM::invoke_unary_metamethod(const char* metamethod_name, std::string_view operation_kind,
-    const Value& operand, Value& result, bool& found) {
-    const Value* metamethod = find_object_metamethod(operand, metamethod_name);
+bool VM::invoke_unary_metamethod(const char* metamethod_name, std::string_view operation_kind, const Value& operand,
+    Value& result, bool& found) {
+    const Value* metamethod = find_object_field(operand, metamethod_name);
     if (metamethod == nullptr) {
         found = false;
         return true;
@@ -1583,8 +1636,7 @@ bool VM::compare(Op op, const Value& lhs, const Value& rhs, Value& result) {
     const Value meta_right = swap_operands ? lhs : rhs;
     Value metamethod_result;
     bool found = false;
-    if (!invoke_binary_metamethod(
-            metamethod_name, "comparison", meta_left, meta_right, metamethod_result, found)) {
+    if (!invoke_binary_metamethod(metamethod_name, "comparison", meta_left, meta_right, metamethod_result, found)) {
         return false;
     }
     if (found) {
@@ -2325,6 +2377,81 @@ void VM::run_until(std::size_t call_depth) {
                 if (!begin_value_call(thread, base, base, callee, nargs))
                     return;
                 refresh_active_function();
+                break;
+            }
+
+            case Op::PrepareIterator: {
+                const int iterator_register = GET_A(ins);
+                const int callable_register = GET_B(ins);
+                Value iterator = stack.local(iterator_register);
+                Value callable;
+                bool used_factory = false;
+
+                if (iterator.is_instance()) {
+                    const Value* iter_field = find_object_field(iterator, ITER_METAMETHOD_NAME);
+                    if (iter_field != nullptr) {
+                        const Value factory = *iter_field;
+                        const Value iterable = iterator;
+                        if (!invoke_metamethod(factory, ITER_METAMETHOD_NAME, "iterator factory", &iterable, 1,
+                                iterator)) {
+                            return;
+                        }
+                        stack.set_local(iterator_register, iterator);
+                        used_factory = true;
+                    }
+                }
+
+                if (iterator.is_function()) {
+                    callable = iterator;
+                } else if (iterator.is_instance()) {
+                    const Value* call_field = find_object_field(iterator, CALL_METAMETHOD_NAME);
+                    if (call_field == nullptr) {
+                        error = "ip=" + std::to_string(ip) + ": iterator object has no '__call' field";
+                        return;
+                    }
+                    if (!call_field->is_function()) {
+                        error = "ip=" + std::to_string(ip) + ": iterator '__call' field must be function";
+                        return;
+                    }
+                    callable = *call_field;
+                } else {
+                    error = "ip=" + std::to_string(ip) +
+                            (used_factory ? ": iterator '__iter' must return function or callable object"
+                                          : ": iterator must be function or callable object");
+                    return;
+                }
+
+                stack.set_local(callable_register, callable);
+                ++ip;
+                break;
+            }
+
+            case Op::CallIterator: {
+                const int base = GET_A(ins);
+                const Value iterator = stack.local(GET_B(ins));
+                const Value callable = stack.local(GET_C(ins));
+                bool called = false;
+                if (iterator.is_function()) {
+                    called = begin_closure_call(thread, base, base, callable.as_closure(), 0, "iterator");
+                } else {
+                    stack.set_local(base, iterator);
+                    called = begin_closure_call(thread, base, base, callable.as_closure(), 1, CALL_METAMETHOD_NAME);
+                }
+                if (!called) {
+                    return;
+                }
+                refresh_active_function();
+                break;
+            }
+
+            case Op::JumpIfNoResults: {
+                const int result_start = stack.fp + GET_A(ins);
+                const int actual = stack.size() - result_start;
+                if (actual < 0) {
+                    error = "ip=" + std::to_string(ip) + ": invalid call result base";
+                    return;
+                }
+                ip = actual == 0 ? GET_Bx(ins) : ip + 1;
                 break;
             }
 

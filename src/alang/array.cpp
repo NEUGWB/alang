@@ -169,6 +169,72 @@ int builtin_array_clear(VM& vm) {
     return 0;
 }
 
+int builtin_array_tostring(VM& vm) {
+    ArrayObject* array = array_receiver(vm, "tostring");
+    if (array == nullptr) {
+        return 0;
+    }
+
+    std::string result = "[";
+    for (std::size_t index = 0; index < array->elements.size(); ++index) {
+        if (index != 0) {
+            result += ", ";
+        }
+        result += print_text(array->elements[index]);
+    }
+    result += "]";
+
+    vm.current_thread()->stack.set_local(0, vm.make_string(result));
+    return 1;
+}
+
+int builtin_array_iterator_next(VM& vm) {
+    Thread& thread = *vm.current_thread();
+    ClosureObject* closure = thread.current_closure;
+    if (closure == nullptr || !closure->is_c_function() || closure->upvalue_count != 2) {
+        array_runtime_error(vm, "array iterator state is invalid");
+        return 0;
+    }
+
+    const Value& array_value = vm.read_upvalue(*closure->upvalues[0]);
+    const Value& index_value = vm.read_upvalue(*closure->upvalues[1]);
+    if (!array_value.is_instance() || !index_value.is_int() || index_value.as_int() < 0) {
+        array_runtime_error(vm, "array iterator state is invalid");
+        return 0;
+    }
+
+    ArrayObject* array = dynamic_cast<ArrayObject*>(array_value.as_instance());
+    if (array == nullptr) {
+        array_runtime_error(vm, "array iterator state is invalid");
+        return 0;
+    }
+
+    const std::uint64_t index = static_cast<std::uint64_t>(index_value.as_int());
+    if (index >= array->elements.size()) {
+        return 0;
+    }
+
+    const Value result = array->elements[static_cast<std::size_t>(index)];
+    vm.write_upvalue(*closure->upvalues[1], Value(static_cast<std::int64_t>(index + 1)));
+    thread.stack.set_local(0, result);
+    return 1;
+}
+
+int builtin_array_iter(VM& vm) {
+    ArrayObject* array = array_receiver(vm, ITER_METAMETHOD_NAME);
+    if (array == nullptr) {
+        return 0;
+    }
+
+    const Value captures[] = {
+        Value::from_instance(array),
+        Value(static_cast<std::int64_t>(0)),
+    };
+    const Value iterator = vm.make_c_function(builtin_array_iterator_next, 0, captures, 2);
+    vm.current_thread()->stack.set_local(0, iterator);
+    return 1;
+}
+
 int builtin_array_sort(VM& vm) {
     ArrayObject* array = array_receiver(vm, "sort");
     if (array == nullptr)
@@ -210,7 +276,9 @@ void register_array(VM& vm) {
     add_native_class_member(vm, class_value, "size", builtin_array_size, 1, true);
     add_native_class_member(vm, class_value, "resize", builtin_array_resize, 2, true);
     add_native_class_member(vm, class_value, "clear", builtin_array_clear, 1, true);
+    add_native_class_member(vm, class_value, "tostring", builtin_array_tostring, 1, true);
     add_native_class_member(vm, class_value, "sort", builtin_array_sort, 1, true);
+    add_native_class_member(vm, class_value, ITER_METAMETHOD_NAME, builtin_array_iter, 1, false);
     vm.define_global(ARRAY_GLOBAL_NAME, array_class);
 }
 } // namespace alang

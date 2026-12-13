@@ -262,6 +262,25 @@ method 的运行时参数布局与字节码 method 相同：
 
 例如 `object.push(value)` 对应 `local(0) == object`、`local(1) == value`。Class 静态字段函数 `NativeClass.create(...)` 不接收 receiver，其布局与 global CFunction 相同。CFunction 没有脚本源码形参名，但 ABI 与 `fun push(self, value)` 完全一致。
 
+### 6.1 有状态 CFunction closure
+
+需要让多个 CFunction 实例共享同一入口但各自保存状态时，可以使用带 captures 的 `make_c_function` 重载。捕获值会复制进 GC 管理的 closed upvalue；调用期间通过 `current_closure` 访问：
+
+```cpp
+int next(alang::VM& vm) {
+    alang::ClosureObject* closure = vm.current_thread()->current_closure;
+    alang::Value state = vm.read_upvalue(*closure->upvalues[0]);
+    vm.current_thread()->stack.set_local(0, state);
+    vm.write_upvalue(*closure->upvalues[0], alang::Value(state.as_int() + 1));
+    return 1;
+}
+
+alang::Value captures[] = {alang::Value(std::int64_t{0})};
+alang::Value iterator = vm.make_c_function(next, 0, captures, 1);
+```
+
+closure 会追踪所有 upvalue，因此捕获的 Object、String、Array 等对象保持 GC 可达。Array 的原生 `__iter` 用两个捕获值分别保存 Array 与当前下标；每次调用 `__iter` 都得到独立状态。
+
 ## 7. 栈和 GC 安全
 
 编写扩展时还要遵守以下约束：

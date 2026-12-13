@@ -212,6 +212,8 @@ private:
 
     void compile_while(const WhileStatement& statement);
 
+    void compile_for(const ForStatement& statement);
+
     void compile_break();
 
     void compile_continue();

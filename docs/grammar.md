@@ -91,7 +91,7 @@ Identifier      = IdentifierStart, { IdentifierBody } ;
 
 ```text
 and break class const continue
-else elseif extends false fn for fun if
+else elseif extends false fn for fun if in
 let new not null or
 return true var while yield
 ```
@@ -318,7 +318,7 @@ StatementList  = Statement, { Separators, Statement } ;
 Separators     = Separator, { Separator } ;
 Separator      = Newline | ";" ;
 Statement      = VarDecl | Assign | MemberAssign | BlockStatement | IfStatement
-               | WhileStatement | BreakStatement | ContinueStatement
+               | WhileStatement | ForStatement | BreakStatement | ContinueStatement
                | FunctionDefinition | ClassDefinition | ReturnStatement | YieldStatement
                | ExpressionStatement ;
 VarDecl        = "var", IdentifierList, "=", ExpressionList ;
@@ -331,6 +331,7 @@ IfStatement    = "if", "(", Exp, ")", Block,
                  { "elseif", "(", Exp, ")", Block },
                  [ "else", Block ] ;
 WhileStatement = "while", "(", Exp, ")", Block ;
+ForStatement   = "for", IdentifierList, "in", Exp, Block ;
 BreakStatement = "break" ;
 ContinueStatement = "continue" ;
 FunctionDefinition = "fun", Identifier, "(", [ ParameterList | "..." ], ")", Block ;
@@ -431,11 +432,15 @@ std::unique_ptr<Statement> statement = Parser(source).parse_statement();
 StatementList program = Parser(source).parse_program();
 ```
 
-`parse_statement()` 解析一条完整语句；`parse_program()` 接受换行或 `;` 分隔的多条语句。多个分隔符可以连续出现，因此允许空行、前后换行以及混合使用换行和分号。裸换行会结束当前语句，表达式不能直接跨越语句换行。解析器先根据 `{`、`var`、`class`、`if`、`while`、`break`、`continue`、`fun`、`return`、`yield` 或 `Id` 分派规则，再在需要表达式的位置调用优先级解析器。`=` 不属于表达式二元运算符，因此当前不能写链式赋值或把赋值放入普通表达式。`print` 只是预定义 global CFunction，语法上是普通标识符；`print(value)` 由 `ExpressionStatement` 和 `CallExpr` 表示。
+`parse_statement()` 解析一条完整语句；`parse_program()` 接受换行或 `;` 分隔的多条语句。多个分隔符可以连续出现，因此允许空行、前后换行以及混合使用换行和分号。裸换行会结束当前语句，表达式不能直接跨越语句换行。解析器先根据 `{`、`var`、`class`、`if`、`while`、`for`、`break`、`continue`、`fun`、`return`、`yield` 或 `Id` 分派规则，再在需要表达式的位置调用优先级解析器。`=` 不属于表达式二元运算符，因此当前不能写链式赋值或把赋值放入普通表达式。`print` 只是预定义 global CFunction，语法上是普通标识符；`print(value)` 由 `ExpressionStatement` 和 `CallExpr` 表示。
 
 `if`、每个 `elseif` 的条件都必须使用小括号，分支体必须使用大括号，二者都不能省略。`elseif` 是一个完整关键字，不写成 `else if`，可以连续出现零次或多次；`else` 最多出现一次且必须位于最后。块内语句同样使用换行或 `;` 分隔，允许空块、空行和末尾分隔符。`elseif` / `else` 可以紧跟前一个 `}`，也可以另起一行。最长合法前缀词法规则会自动拆分相邻的独立标点，因此 `fun f(){}`、`value.sub(0)` 等写法不需要额外空格。
 
-`while` 的条件必须使用小括号，循环体必须使用大括号，两者都不能省略。条件在每轮开始前求值；结果为假时结束循环。`continue` 跳过本轮剩余语句并重新求值条件，`break` 直接跳到循环之后。二者可以出现在嵌套的 `if` 中，并始终作用于最近一层 `while`；在循环外使用会产生编译错误。
+`while` 的条件必须使用小括号，循环体必须使用大括号，两者都不能省略。条件在每轮开始前求值；结果为假时结束循环。`continue` 跳过本轮剩余语句并重新求值条件，`break` 直接跳到循环之后。二者可以出现在嵌套的 `if` 中，并始终作用于最近一层 `while` 或 `for`；在循环外使用会产生编译错误。
+
+`for first[, second, ...] in iteratorExpression { statements }` 先把 `iteratorExpression` 求值一次，之后每轮无参调用得到的 iterator。iterator 返回零个值时结束循环；返回一个 `null` 是一个真实的迭代元素，不表示结束。非零返回值按位置写入循环变量：返回值过多时丢弃，过少时补 `null`；语言不赋予第一、第二个值“value”或“index”等固定含义，具体含义完全由 iterator 实现决定。`continue` 进入下一次 iterator 调用，`break` 结束最近一层循环。
+
+Function 和 CFunction 可直接作为 iterator。Object 若按“实例 field → 当前 Class field → base Class field”找到 `__iter`，VM 会在进入循环时调用一次 `__iter(object)`；它必须返回 Function、CFunction 或具有 `__call` 的 Object，返回值才是本次循环实际使用的 iterator。该结果不会再次递归查找 `__iter`。Object 没有 `__iter` 时仍可直接充当 iterator，此时自身必须具有 `__call`。`__iter` 和 `__call` 都沿继承链查找，且必须是 Function 或 CFunction；进入循环后会缓存最终 callable，后续每轮不再做字符串哈希查找。循环体中改写 `__iter` / `__call` 只影响以后新进入的 `for`，不改变当前循环。字节码函数使用裸 `return`、CFunction 返回结果数量 `0` 来结束迭代。
 
 变量声明和普通变量赋值都支持逗号分隔的名字和值，例如 `var a, b = 1, 2` 和 `a, b = b, a`。右侧表达式严格从左到右完整求值并保存，然后才从左到右写入目标，因此目标和右值变量重合不会提前覆盖。非最后一个右侧表达式各提供一个值；最后一个表达式若是函数或方法调用，则展开以填充尚未赋值的目标。左侧较少时仍会执行所有右侧表达式及其副作用，只丢弃多余结果；左侧较多时用 `null` 补齐。多变量声明在编译时等价于先把所有名字声明并初始化为 `null`，再执行一次多重赋值，因此同一条声明的名字在右侧均已可见。当前多重赋值目标只支持普通变量，成员赋值仍是单独的 `object.name = Exp`。
 
@@ -475,7 +480,7 @@ Object 的 `+`、`-`、`*`、`/`、`//`、`%` 运算分别支持 `__add`、`__su
 
 变量声明必须提供初始值。解析器只建立 AST；重复声明和未声明变量由编译阶段检查，赋值类型检查尚未实现。
 
-chunk 和每个函数各自具有根词法作用域；函数参数与函数体最外层声明处于同一作用域。独立的 `{ statements }` 块、每个 `if`、`elseif`、`else` 分支和 `while` 循环体都建立块级作用域：只禁止同一块内重复声明，内层声明可以遮蔽外层同名变量，离开块后恢复外层绑定。名字始终按最内层 local、逐层外部 local/upvalue、VM global 的顺序解析，块内声明在块外不可见。
+chunk 和每个函数各自具有根词法作用域；函数参数与函数体最外层声明处于同一作用域。独立的 `{ statements }` 块、每个 `if`、`elseif`、`else` 分支和 `while` 循环体都建立块级作用域。`for` 还为 iterator 快照和循环变量建立一层循环作用域，循环体再建立内层块作用域；循环变量在 iterator 表达式中不可见，也不会泄漏到循环之后。所有作用域只禁止同一块内重复声明，内层声明可以遮蔽外层同名变量，离开块后恢复外层绑定。名字始终按最内层 local、逐层外部 local/upvalue、VM global 的顺序解析，块内声明在块外不可见。
 
 ## 11. AST
 
@@ -500,6 +505,7 @@ Statement
 ├── BlockStatement      块内语句列表
 ├── IfStatement         一个或多个条件分支 + 可选 else 分支
 ├── WhileStatement      条件表达式 + 循环体语句列表
+├── ForStatement        循环变量名数组 + iterator 表达式 + 循环体
 ├── BreakStatement      结束最近一层循环
 ├── ContinueStatement   继续最近一层循环的下一轮
 ├── ClassDefinitionStatement 类名 + 可选父类名 + 方法数组
@@ -510,7 +516,7 @@ Statement
 
 `IfStatement` 的每个 `IfBranch` 保存条件表达式和 `StatementList`，`else` 使用不带条件的可选语句列表。分支体中的语句可以继续包含 `IfStatement`，因此支持嵌套条件语句。
 
-`WhileStatement` 保存条件表达式和一个 `StatementList`。`BreakStatement` 与 `ContinueStatement` 不保存额外数据；它们所属的循环由编译器遍历 AST 时维护的循环上下文栈决定。
+`WhileStatement` 保存条件表达式和一个 `StatementList`。`ForStatement` 保存可变数量的循环变量名、一个 iterator 表达式和循环体，不在 AST 中区分 value/index 角色。`BreakStatement` 与 `ContinueStatement` 不保存额外数据；它们所属的循环由编译器遍历 AST 时维护的循环上下文栈决定。
 
 `MemberExpr` 保存任意接收表达式和成员名；`CallExpr` 的被调用者本身也是 `Expr`，因此普通调用和成员方法调用共用同一种后缀语法。`NewExpr` 只保存一个类值变量名。`VarargsExpr` 不保存名称，其可用性由编译器按当前函数上下文检查：显式固定参数函数中不可使用，显式变参函数和顶层 chunk 中可以使用。`FunctionExpr` 保存形参名称、变参标记和函数体，命名函数语法糖使用普通 `VarDeclStatement` 保存名称；`ClassDefinitionStatement` 保存可选父类名和 `ClassMethod` 数组，每个 method 也有独立的变参标记。重复参数、重复方法等语义错误由编译器检查。
 
@@ -537,7 +543,7 @@ VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任�
 
 裸 `VM` 默认提供 `dostring(source, ...)` 与 `dofile(filename, ...)` 两个 global CFunction。两者都把第一个 string 实参用于加载，将其余实参原样传给新 chunk 的 `...`，并把 chunk 的全部实际返回值交还调用点；普通多值规则随后按上下文截断多余结果或用 `null` 补齐不足结果。`dofile` 按宿主进程当前工作目录解析相对路径，不缓存已加载文件。动态源码与当前 VM 只共享 globals，每次加载拥有独立的 `CompiledUnit` 和 chunk local；执行完毕后若没有返回的 closure、Class method 或其他可达值间接引用该单元，下一次 GC 会自动回收整份代码和元数据。解析、编译、文件读取或嵌套运行错误会终止当前执行并标明由 `dostring` 或 `dofile` 产生。
 
-`src/alang/array.h` 提供可选的原生 Class `array`。裸 `VM` 不认识数组；宿主应在编译使用数组的脚本前显式执行 `register_array(vm)`，由扩展自行向 globals 注册类型，不修改 VM 实现。数组由 `array.create(values...)` 创建，初始元素按实参顺序保存，零参数时仍创建空数组；实例提供 `push(value)`、`set(index, value)`、`get(index)`、`size()`、`resize(size)`、`clear()` 和 `sort()`。下标从 `0` 开始，`get`/`set` 要求下标是范围内的非负 `Int`。`set` 只替换已有元素，追加使用 `push`。`resize` 缩小时释放被移除的值，扩大时用 `null` 填充新位置。`sort` 使用语言的 `<` 比较规则原地升序排列，因此 Object 元素可以通过 `__lt` 定义顺序；底层使用 `std::stable_sort`，在 `<` 关系下等价的元素保持原有先后顺序。数组可保存任意 `Value`，变量复制数组时共享同一实例。`array.create` 是 Class 静态 CFunction 字段，不接收 receiver；其余操作是实例 method，VM 会把 Array Object 放入参数 0。原生实例沿用普通 Object 的成员分派，但由宿主派生的 `ArrayObject` 保存实际数据；`new array` 会在运行时报错，避免生成不带原生存储的普通 `ObjectInstance`。
+`src/alang/array.h` 提供可选的原生 Class `array`。裸 `VM` 不认识数组；宿主应在编译使用数组的脚本前显式执行 `register_array(vm)`，由扩展自行向 globals 注册类型，不修改 VM 实现。数组由 `array.create(values...)` 创建，初始元素按实参顺序保存，零参数时仍创建空数组；实例提供 `push(value)`、`set(index, value)`、`get(index)`、`size()`、`resize(size)`、`clear()`、`tostring()` 和 `sort()`。`tostring()` 返回 `[value1, value2]` 形式的浅层字符串，各元素使用与 `print` 相同的表示；嵌套 Array 暂不递归展开，后续可改为统一的字符串转换元方法。下标从 `0` 开始，`get`/`set` 要求下标是范围内的非负 `Int`。`set` 只替换已有元素，追加使用 `push`。`resize` 缩小时释放被移除的值，扩大时用 `null` 填充新位置。`sort` 使用语言的 `<` 比较规则原地升序排列，因此 Object 元素可以通过 `__lt` 定义顺序；底层使用 `std::stable_sort`，在 `<` 关系下等价的元素保持原有先后顺序。数组可保存任意 `Value`，变量复制数组时共享同一实例。Array 原生实现 `__iter`，所以可以直接写 `for value in arrayValue { ... }`；每次进入循环都会创建独立的 CFunction iterator closure，其 closed upvalue 保存目标 Array 和从 0 开始的当前下标，因此嵌套遍历互不干扰，数组中的真实 `null` 也会正常产出。`array.create` 是 Class 静态 CFunction 字段，不接收 receiver；其余操作是实例 method，VM 会把 Array Object 放入参数 0。原生实例沿用普通 Object 的成员分派，但由宿主派生的 `ArrayObject` 保存实际数据；`new array` 会在运行时报错，避免生成不带原生存储的普通 `ObjectInstance`。
 
 内置 Class `thread` 使用相同的原生 Object 扩展方式，但由 VM 自动注册。`thread.create(function)` 接收字节码 closure 或 CFunction，并返回持有该入口函数的 Thread Object；`thread.current()` 返回正在执行调用的 Thread Object，在顶层代码中是 main thread，在 worker 入口及其普通函数调用中是该 worker。对应的 C++ API 是 `VM::current_thread()`。`new thread` 不合法。Ready Thread 的第一次 `threadObject.run(arguments...)` 把所有显式实参转交入口函数；执行到 `yield` 时，本次 `run` 得到 yield 的零个、一个或多个值，Thread 保留完整调用栈并进入 `Suspended`。对 Suspended Thread 执行无参 `run()` 会继续运行，最终入口函数 `return` 的值由最后一次 `run` 得到，状态进入 `Dead`。嵌套 `run` 返回后，`thread.current()` 会重新指向调用方。Dead 或正在 Running 的 Thread 不能再次运行。
 
@@ -550,6 +556,8 @@ Thread 状态以 Class field `thread.ready`、`thread.running`、`thread.suspend
 `if` 和 `elseif` 的条件直接由 `JumpIfFalse` 判断并跳到下一个分支；跳转指令内部按统一真值规则检查源 `Value`，不修改源寄存器。某个分支执行完成后以无条件 `Jump` 跳到整个条件语句末尾。因此最多执行一个分支，未选中的分支不会求值。条件使用与逻辑运算相同的严格布尔转换规则。
 
 `while` 在条件代码之前记录循环起点，条件由 `JumpIfFalse` 直接判断并跳到循环末尾。循环体正常执行完成或遇到 `continue` 时，以 `Jump` 回到条件起点；`break` 生成待回填的 `Jump`，循环体编译完成后统一回填到循环末尾。编译器使用循环上下文栈保存这些目标，因此嵌套循环中的 `break` 和 `continue` 只影响最内层循环。
+
+`for` 先把 iterator 表达式编译到隐藏 local。`PrepareIterator` 若找到 `__iter`，会把原对象作为 receiver 同步调用 factory，并用其第一个返回值替换该 local；随后解析并把最终 callable 快照保存到另一个隐藏 local，因此 iterator 和 callable 都由普通 VM 栈及 GC 根自然保活。`CallIterator` 每轮直接调用缓存 callable：Function/CFunction 接收零个参数，Object 的 `__call` 接收 iterator 作为唯一 receiver 参数。返回后，专用的 `JumpIfNoResults` 在任何补齐发生前通过调用结果区的实际长度判断是否为零返回值；零值直接结束循环，非零值才由现有 `AdjustResults` 按循环变量数量截断或补 `null`。普通函数调用及其返回值调整路径不经过这条判断，仍保持原有语义。结束、`break` 和 `continue` 都沿用词法 scope 的按需 `CloseUpvalues`。
 
 函数表达式的函数体编译到独立的 `FunctionPrototype::code`，外层函数只生成 `MakeClosure`，不再需要用跳转越过内嵌函数体。所有 `Jump`、`JumpIfFalse` 和 `JumpIfTrue` 目标都是当前函数内的指令下标，不是整个 chunk 或 VM 的绝对地址，因此 18 位 `Bx` 限制只约束单个函数。命名语法糖和显式匿名函数变量初始化共用这条编译路径。调用表达式先预留连续实参／结果区，再按源码顺序求值 callee 和实参；receiver 与普通实参尽量直接生成到保留区，各自额外产生的临时槽随后即可复用。若实参可能调用函数或进行成员访问，local callee 会在求值实参前快照；全部实参均无副作用时则直接读取原 local，省略该 `Move`。`CallValue` 使用连续区创建新调用帧，实际参数成为新帧的 `local[0..argument_count)`。VM 根据 closure 的 `arity` 把缺少的命名参数槽显式填成 `null`，但不截断多余实参。`ReturnValue` 和 `ReturnVararg` 直接把当前栈帧中的连续结果按重叠方向搬到调用者的返回槽，不为任意数量的返回值创建临时 `std::vector<Value>`。调用后的 `AdjustResults` 按当前上下文所需数量截断多余结果或用 `null` 补齐不足结果；调用结果已经位于表达式 checkpoint 的起始位置，不再需要额外压缩复制。
 
@@ -567,7 +575,7 @@ Thread 状态以 Class field `thread.ready`、`thread.running`、`thread.suspend
 
 如果同名 Object field 是 Function，VM 会先沿 Class 继承链查询是否存在同名 method。存在时字段闭包作为 method override 从调用基址建帧并接收 receiver；不存在时作为普通 callback 从 `base+1` 建帧，只接收源码中写出的显式参数。调用帧会单独记录返回槽，所以两者的返回值都写回调用基址，且都不需要搬移参数。两条路径都采用相同的宽松实参绑定规则。
 
-`Function` 与 `CFunction` 是不同的 `ValueType`，但都是可调用值，payload 开头都保存 `ClosureObject*`。`ClosureObject` 使用 `Kind` 标记实现类型；字节码 closure 保存 `CompiledUnit*`、函数原型索引和函数内入口，CFunction 保存 `int (*)(VM&)` C/C++ 函数指针。命名形参数量 `arity`、变参标记、GC 追踪和可调用性检查由两类函数共享。字节码 closure 还使用 `UpvalueObject*` 数组，CFunction 当前不捕获 upvalue。函数复制和赋值共享同一个 closure，函数相等比较采用 closure 对象身份。需要同步执行脚本 closure 的 CFunction 可以使用 `VM::call_from_c_function`；VM 会运行到该嵌套调用返回，再恢复原生调用帧、编译单元与函数索引，因而 `dostring`、`dofile` 以及它们的递归嵌套不会继续误执行外层帧。
+`Function` 与 `CFunction` 是不同的 `ValueType`，但都是可调用值，payload 开头都保存 `ClosureObject*`。`ClosureObject` 使用 `Kind` 标记实现类型；字节码 closure 保存 `CompiledUnit*`、函数原型索引和函数内入口，CFunction 保存 `int (*)(VM&)` C/C++ 函数指针。命名形参数量 `arity`、变参标记、GC 追踪、upvalue 数组和可调用性检查由两类函数共享。普通 `make_c_function(function, arity)` 不捕获值；带 captures 的重载会把每个捕获值保存到 GC 管理的 closed `UpvalueObject`，CFunction 可通过当前 closure 的 upvalue 读写持久状态，Array iterator 使用的就是这条路径。函数复制和赋值共享同一个 closure，函数相等比较采用 closure 对象身份。需要同步执行脚本 closure 的 CFunction 可以使用 `VM::call_from_c_function`；VM 会运行到该嵌套调用返回，再恢复原生调用帧、编译单元与函数索引，因而 `dostring`、`dofile` 以及它们的递归嵌套不会继续误执行外层帧。
 
 CFunction 同步执行并遵守与字节码函数一致的帧布局：命名参数位于当前帧 `local[0..arity)`，缺少的槽为 `null`；`vm.current_thread()->argument_count` 保存本次调用的实际参数数量，多出的实参继续位于后续 local，因此原生扩展可以读取全部实参，包括由 `...` 展开的参数。宿主函数把结果写入 `local[0..result_count)`，其 C++ 返回值表示结果数量。VM 随后把结果写回调用基址，调用点之后仍统一使用 `AdjustResults` 处理结果数量不匹配。CFunction 因此可以返回零个、一个或多个值，且普通调用、成员字段 callback、method override 和 `VM::call` 都走同一套分派。CFunction method 的 `argument_count` 和 `arity` 都包含位于参数 0 的 receiver，静态字段函数则不包含。嵌套调用返回时会恢复调用者的 `argument_count`。固定参数、变参、多返回值和 Class 注册的完整扩展示例见 [`cfunction-extension.md`](cfunction-extension.md)。
 

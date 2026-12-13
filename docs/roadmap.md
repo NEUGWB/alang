@@ -56,9 +56,9 @@
 
    在 source span 和 stack trace 稳定后，引入统一 Error Value、`throw` 和 `try/catch/finally`。必须规定异常穿过普通调用、CFunction、open upvalue、Thread 边界和模块初始化时的行为；`finally`、upvalue 关闭、Thread dead/error 状态与宿主 C++ 异常安全需要共用一套展开规则。除零等现有运行时错误最终也应转换为同一错误模型，而不是继续散落为字符串。
 
-6. **Map、迭代协议与 `for`**（中等难度）
+6. **Map 与内置类型迭代器**（中等难度）
 
-   在 P0 的通用下标协议之上实现原生 Map，并定义所有可迭代对象共享的迭代器或 `next` 协议；随后增加 `for`，让 Array、String、Map 和用户对象走同一编译及运行时路径。第一阶段使用 `array.create(...)` 和 `map.create(...)` 即可，Map 字面量不作为这项能力的前置条件。
+   语言级 `for ... in ...`、`__iter` factory、callable iterator / 零返回值结束协议，以及 Array 原生 iterator 已完成。剩余工作是在 P0 的通用下标协议之上实现原生 Map，并为 String 和 Map 提供相同协议的内置 iterator。第一阶段使用 `array.create(...)` 和 `map.create(...)` 即可，Map 字面量不作为这项能力的前置条件。
 
 7. **完整协程交互协议**（中等难度）
 

@@ -50,6 +50,9 @@ std::unique_ptr<Statement> Parser::parse_statement_body() {
     if (is_key("while")) {
         return parse_while_statement();
     }
+    if (is_key("for")) {
+        return parse_for_statement();
+    }
     if (is_key("fun")) {
         return parse_function_definition();
     }
@@ -266,6 +269,22 @@ std::unique_ptr<Statement> Parser::parse_while_statement() {
     expect_op(")");
     consume_newlines();
     return std::make_unique<WhileStatement>(std::move(condition), parse_block());
+}
+
+std::unique_ptr<Statement> Parser::parse_for_statement() {
+    tokens.next(); // for
+    std::vector<std::string> names;
+    names.push_back(expect_type(TokenType::Id, "iteration variable").text);
+    while (take_op(",")) {
+        names.push_back(expect_type(TokenType::Id, "iteration variable").text);
+    }
+    if (!is_key("in")) {
+        expected("'in'");
+    }
+    tokens.next();
+    std::unique_ptr<Expr> iterator = parse_subexpr(0);
+    consume_newlines();
+    return std::make_unique<ForStatement>(std::move(names), std::move(iterator), parse_block());
 }
 
 std::vector<std::string> Parser::parse_parameter_list(bool& variadic) {

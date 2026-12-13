@@ -88,7 +88,7 @@ static void test_keyword_operators() {
     }};
     expect_all("and or not true value", expected);
 
-    constexpr std::array<ExpectedToken, 8> statement_keywords = {{
+    constexpr std::array<ExpectedToken, 10> statement_keywords = {{
         {TokenType::Id, "print", 1, 1},
         {TokenType::Id, "value", 1, 7},
         {TokenType::Key, "if", 1, 13},
@@ -97,8 +97,10 @@ static void test_keyword_operators() {
         {TokenType::Key, "fun", 1, 28},
         {TokenType::Key, "extends", 1, 32},
         {TokenType::Key, "yield", 1, 40},
+        {TokenType::Key, "for", 1, 46},
+        {TokenType::Key, "in", 1, 50},
     }};
-    expect_all("print value if elseif else fun extends yield", statement_keywords);
+    expect_all("print value if elseif else fun extends yield for in", statement_keywords);
 }
 
 static void test_numbers() {

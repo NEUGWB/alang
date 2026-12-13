@@ -111,7 +111,7 @@
                 },
                 {
                     "name": "keyword.control.alang",
-                    "match": "\\b(?:break|continue|else|elseif|for|if|return|while|yield)\\b"
+                    "match": "\\b(?:break|continue|else|elseif|for|if|in|return|while|yield)\\b"
                 },
                 {
                     "name": "keyword.other.alang",

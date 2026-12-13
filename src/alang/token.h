@@ -22,6 +22,7 @@ inline constexpr std::string_view KEYWORDS[] = {
     "for",
     "fun",
     "if",
+    "in",
     "let",
     "new",
     "not",

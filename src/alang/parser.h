@@ -139,6 +139,7 @@ enum class StatementType {
     Block,
     If,
     While,
+    For,
     Break,
     Continue,
     ClassDefinition,
@@ -212,6 +213,16 @@ struct WhileStatement final : Statement {
         : Statement(StatementType::While), condition(std::move(condition)), body(std::move(body)) {}
 
     std::unique_ptr<Expr> condition;
+    StatementList body;
+};
+
+struct ForStatement final : Statement {
+    ForStatement(std::vector<std::string> names, std::unique_ptr<Expr> iterator, StatementList body)
+        : Statement(StatementType::For), names(std::move(names)), iterator(std::move(iterator)), body(std::move(body)) {
+    }
+
+    std::vector<std::string> names;
+    std::unique_ptr<Expr> iterator;
     StatementList body;
 };
 
@@ -338,6 +349,8 @@ private:
     std::unique_ptr<Statement> parse_if_statement();
 
     std::unique_ptr<Statement> parse_while_statement();
+
+    std::unique_ptr<Statement> parse_for_statement();
 
     std::vector<std::string> parse_parameter_list(bool& variadic);
 

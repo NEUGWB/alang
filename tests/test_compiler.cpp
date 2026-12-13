@@ -30,6 +30,18 @@ static int native_method_echo(VM& vm) {
     return 1;
 }
 
+static int native_iterator_value = 0;
+
+static int native_iterator(VM& vm) {
+    ++native_iterator_value;
+    if (native_iterator_value > 2) {
+        return 0;
+    }
+    vm.current_thread()->stack.set_local(0,
+        native_iterator_value == 1 ? Value::null() : Value(static_cast<std::int64_t>(native_iterator_value)));
+    return 1;
+}
+
 static void test_compile_and_run_program() {
     VM vm;
     StdoutCapture output;
@@ -485,6 +497,51 @@ static void test_nested_while() {
     const std::vector<std::string> expected = {
         "3",
         "23",
+    };
+    assert(output.lines() == expected);
+}
+
+static void test_for_iterators() {
+    VM vm;
+    register_array(vm);
+    native_iterator_value = 0;
+    vm.define_global("native_iterator", vm.make_c_function(native_iterator));
+    StdoutCapture output;
+    assert(dofile(vm, "compiler/for_iterators.al"));
+
+    assert(vm.current_thread()->error.empty());
+    const std::vector<std::string> expected = {
+        "1",
+        "10",
+        "2",
+        "20",
+        "3",
+        "30",
+        "1",
+        "2",
+        "null",
+        "9",
+        "1",
+        "10",
+        "100",
+        "null",
+        "8",
+        "1",
+        "10",
+        "2",
+        "20",
+        "3",
+        "30",
+        "4",
+        "5",
+        "6",
+        "1",
+        "array-first",
+        "null",
+        "array-last",
+        "4",
+        "null",
+        "2",
     };
     assert(output.lines() == expected);
 }
@@ -1034,13 +1091,16 @@ static void test_builtin_array() {
     assert(array_class->is_class());
     assert(!array_class->as_class()->newable);
     assert(array_class->as_class()->find_field("create") != nullptr);
+    assert(array_class->as_class()->find_field(ITER_METAMETHOD_NAME) != nullptr);
     assert(array_class->as_class()->find_method("resize") != nullptr);
+    assert(array_class->as_class()->find_method("tostring") != nullptr);
     assert(array_class->as_class()->find_method("sort") != nullptr);
 
     assert(dofile(vm, "compiler/builtin_array.al"));
     assert(vm.current_thread()->error.empty());
     assert((output.lines() == std::vector<std::string>{
                                   "object of array",
+                                  "[]",
                                   "0",
                                   "5",
                                   "null",
@@ -1053,6 +1113,7 @@ static void test_builtin_array() {
                                   "0",
                                   "explicit native",
                                   "explicit native",
+                                  "[1, text, null]",
                               }));
 }
 
@@ -1132,6 +1193,22 @@ static void test_recursive_thread_yield() {
                                   "bca",
                                   "cab",
                                   "cba",
+                              }));
+}
+
+static void test_thread_array_permutations() {
+    VM vm;
+    register_array(vm);
+    StdoutCapture output;
+    assert(dofile(vm, "compiler/thread_array_permutations.al"));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{
+                                  "[1, 2, 3]",
+                                  "[1, 3, 2]",
+                                  "[2, 1, 3]",
+                                  "[2, 3, 1]",
+                                  "[3, 2, 1]",
+                                  "[3, 1, 2]",
                               }));
 }
 
@@ -1311,6 +1388,8 @@ static void test_compile_errors() {
         "method 'method' must declare a receiver parameter");
     assert_compile_error("compiler/compile_errors/if_block_local.al", "undefined variable 'hidden'");
     assert_compile_error("compiler/compile_errors/while_block_local.al", "undefined variable 'hidden'");
+    assert_compile_error("compiler/compile_errors/for_block_local.al", "undefined variable 'hidden'");
+    assert_compile_error("compiler/compile_errors/duplicate_for_variable.al", "variable 'item' is already declared");
     assert_compile_error("compiler/compile_errors/standalone_block_local.al", "undefined variable 'hidden'");
 }
 
@@ -1327,6 +1406,7 @@ int main() {
     test_target_registers_and_constant_reuse();
     test_while_break_and_continue();
     test_nested_while();
+    test_for_iterators();
     test_function_definition_and_call();
     test_flexible_function_arguments();
     test_variadic_functions_and_forwarding();
@@ -1354,24 +1434,35 @@ int main() {
     test_builtin_thread();
     test_thread_yield();
     test_recursive_thread_yield();
+    test_thread_array_permutations();
     test_yield_across_c_function_is_rejected();
     test_class_temporary_root_during_method_allocation();
     test_c_function_method_override();
     assert_bool_runtime_error("compiler/runtime_errors/bool_if_int.al");
     assert_bool_runtime_error("compiler/runtime_errors/bool_while_int.al");
     assert_function_runtime_error("compiler/runtime_errors/call_non_function.al", "call target must be function");
-    assert_function_runtime_error(
-        "compiler/runtime_errors/call_metamethod_non_function.al", "'__call' field must be function");
-    assert_function_runtime_error(
-        "compiler/runtime_errors/comparison_metamethod_non_function.al", "'__lt' field must be function");
-    assert_function_runtime_error(
-        "compiler/runtime_errors/arithmetic_metamethod_non_function.al", "'__add' field must be function");
-    assert_function_runtime_error(
-        "compiler/runtime_errors/arithmetic_metamethod_invalid_direction.al", "int has no member 'x'");
-    assert_function_runtime_error(
-        "compiler/runtime_errors/bitwise_metamethod_non_function.al", "'__band' field must be function");
-    assert_function_runtime_error(
-        "compiler/runtime_errors/unary_metamethod_non_function.al", "'__neg' field must be function");
+    assert_function_runtime_error("compiler/runtime_errors/for_non_callable.al",
+        "iterator must be function or callable object");
+    assert_function_runtime_error("compiler/runtime_errors/for_missing_call.al",
+        "iterator object has no '__call' field");
+    assert_function_runtime_error("compiler/runtime_errors/for_non_function_call.al",
+        "iterator '__call' field must be function");
+    assert_function_runtime_error("compiler/runtime_errors/for_non_function_iter.al",
+        "'__iter' field must be function");
+    assert_function_runtime_error("compiler/runtime_errors/for_invalid_iter_result.al",
+        "iterator '__iter' must return function or callable object");
+    assert_function_runtime_error("compiler/runtime_errors/call_metamethod_non_function.al",
+        "'__call' field must be function");
+    assert_function_runtime_error("compiler/runtime_errors/comparison_metamethod_non_function.al",
+        "'__lt' field must be function");
+    assert_function_runtime_error("compiler/runtime_errors/arithmetic_metamethod_non_function.al",
+        "'__add' field must be function");
+    assert_function_runtime_error("compiler/runtime_errors/arithmetic_metamethod_invalid_direction.al",
+        "int has no member 'x'");
+    assert_function_runtime_error("compiler/runtime_errors/bitwise_metamethod_non_function.al",
+        "'__band' field must be function");
+    assert_function_runtime_error("compiler/runtime_errors/unary_metamethod_non_function.al",
+        "'__neg' field must be function");
     assert_function_runtime_error("compiler/runtime_errors/missing_string_member.al", "string has no member 'missing'");
     assert_function_runtime_error("compiler/runtime_errors/missing_int_member.al", "int has no member 'size'");
     assert_function_runtime_error("compiler/runtime_errors/read_method.al",
@@ -1407,8 +1498,8 @@ int main() {
     assert_array_runtime_error("compiler/runtime_errors/array_resize_negative.al",
         "array.resize size must be non-negative");
     assert_array_runtime_error("compiler/runtime_errors/array_resize_invalid_size.al", "array.resize size must be int");
-    assert_array_runtime_error(
-        "compiler/runtime_errors/array_sort_incomparable.al", "comparison operands must both be numeric or string");
+    assert_array_runtime_error("compiler/runtime_errors/array_sort_incomparable.al",
+        "comparison operands must both be numeric or string");
     assert_function_runtime_error("compiler/runtime_errors/main_thread_yield.al",
         "yield is not allowed on the main thread");
     assert_function_runtime_error("compiler/runtime_errors/resume_thread_with_arguments.al",

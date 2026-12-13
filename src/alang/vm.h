@@ -80,6 +80,9 @@ enum class Op : uint8_t {
     CallValue,        // iABC  A,B,C  : 调用 local[B]，参数在 local[A..A+C)，结果返回 local[A]
     CallValueVararg,  // iABC A,B,C : 在 C 个固定参数后展开 ... 并调用 local[B]
     CallMemberVararg, // iABC A,B,C : 在成员调用的固定参数后展开 ...
+    PrepareIterator,  // iABC A,B   : cache iterator local[A]'s callable in B
+    CallIterator,     // iABC A,B,C : call cached local[C] for iterator local[B], return at local[A]
+    JumpIfNoResults,  // iABx A,Bx  : jump to Bx if the call returned at local[A] produced zero values
     AdjustResults,    // iABC A,B   : 将 local[A] 开始的上次调用结果调整为 B 个
     Ret,              // iABC  A      : 从当前调用返回，A=返回值个数（取自 local[0..A-1]）
     ReturnValue,      // iABC  A,B    : 返回 local[A..A+B)，写回调用位置
@@ -179,6 +182,13 @@ inline Instruction iCallValueVararg(int base, int function, int fixed_count) {
 inline Instruction iCallMemberVararg(int base, int receiver, int site) {
     return makeABC(Op::CallMemberVararg, base, receiver, site);
 }
+inline Instruction iPrepareIterator(int iterator, int callable) {
+    return makeABC(Op::PrepareIterator, iterator, callable, 0);
+}
+inline Instruction iCallIterator(int base, int iterator, int callable) {
+    return makeABC(Op::CallIterator, base, iterator, callable);
+}
+inline Instruction iJumpIfNoResults(int base, int target) { return makeABx(Op::JumpIfNoResults, base, target); }
 inline Instruction iAdjustResults(int base, int count) { return makeABC(Op::AdjustResults, base, count, 0); }
 inline Instruction iRet(int nret) { return makeABC(Op::Ret, nret, 0, 0); }
 inline Instruction iReturnValues(int src, int count) { return makeABC(Op::ReturnValue, src, count, 0); }
@@ -282,11 +292,11 @@ private:
     bool invoke_metamethod(const Value& callable, const char* metamethod_name, std::string_view operation_kind,
         const Value* arguments, int argument_count, Value& result);
 
-    bool invoke_binary_metamethod(const char* metamethod_name, std::string_view operation_kind,
-        const Value& lhs, const Value& rhs, Value& result, bool& found);
+    bool invoke_binary_metamethod(const char* metamethod_name, std::string_view operation_kind, const Value& lhs,
+        const Value& rhs, Value& result, bool& found);
 
-    bool invoke_unary_metamethod(const char* metamethod_name, std::string_view operation_kind,
-        const Value& operand, Value& result, bool& found);
+    bool invoke_unary_metamethod(const char* metamethod_name, std::string_view operation_kind, const Value& operand,
+        Value& result, bool& found);
 
 public:
     MemberResolver resolve_members = member_definition;
@@ -307,8 +317,8 @@ public:
     }
 
     template <typename T, typename... Args>
-    typename std::enable_if<std::is_base_of<Object, T>::value, T*>::type allocate_extra(
-        std::size_t extra_size, Args&&... args) {
+    typename std::enable_if<std::is_base_of<Object, T>::value, T*>::type allocate_extra(std::size_t extra_size,
+        Args&&... args) {
         return gc.allocate_extra<T>(extra_size, std::forward<Args>(args)...);
     }
 
@@ -325,6 +335,10 @@ public:
     Value make_c_function(CFunction function, std::size_t arity = 0) {
         return Value::from_function(allocate_extra<ClosureObject>(0, function, arity));
     }
+
+    // Create a CFunction closure with closed captures. The captures are copied
+    // into GC-managed UpvalueObjects and are available through current_closure.
+    Value make_c_function(CFunction function, std::size_t arity, const Value* captures, std::size_t capture_count);
 
     const Value* find_global_value(const StringValue& name) const { return find_value_field(globals, name); }
 

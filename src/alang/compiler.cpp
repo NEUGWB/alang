@@ -90,6 +90,9 @@ void Compiler::compile_statement(const Statement& statement) {
         case StatementType::While:
             compile_while(static_cast<const WhileStatement&>(statement));
             break;
+        case StatementType::For:
+            compile_for(static_cast<const ForStatement&>(statement));
+            break;
         case StatementType::Break:
             compile_break();
             break;
@@ -853,9 +856,67 @@ void Compiler::compile_while(const WhileStatement& statement) {
     active_context->loops.pop_back();
 }
 
+void Compiler::compile_for(const ForStatement& statement) {
+    begin_scope();
+    bool loop_active = false;
+    try {
+        LocalScope& scope = active_context->scopes.back();
+        for (std::size_t i = 0; i < statement.names.size(); ++i) {
+            const std::string& name = statement.names[i];
+            if (scope.locals.find(name) != scope.locals.end() ||
+                std::find(statement.names.begin(), statement.names.begin() + static_cast<std::ptrdiff_t>(i), name) !=
+                    statement.names.begin() + static_cast<std::ptrdiff_t>(i)) {
+                throw CompileError("variable '" + name + "' is already declared");
+            }
+        }
+
+        const int iterator = allocate_local_register();
+        compile_expr_into(*statement.iterator, iterator);
+        release_temporaries();
+        const int callable = allocate_local_register();
+        emit(iPrepareIterator(iterator, callable));
+
+        const int variable_base = active_context->local_register_top;
+        for (const std::string& name : statement.names) {
+            const int variable = allocate_local_register();
+            scope.locals.emplace(name, variable);
+        }
+
+        const std::size_t call_start = active_code().size();
+        emit(iCallIterator(variable_base, iterator, callable));
+        const std::size_t exit_jump = emit(iJumpIfNoResults(variable_base, 0));
+        emit(iAdjustResults(variable_base, static_cast<int>(statement.names.size())));
+        release_temporaries();
+
+        active_context->loops.push_back({call_start, active_context->scopes.size(), {}});
+        loop_active = true;
+        compile_scoped_statements(statement.body);
+        const std::size_t continue_jump = emit(iJump(0));
+        patch_jump(continue_jump, call_start);
+
+        const std::size_t cleanup = active_code().size();
+        patch_jump(exit_jump, Op::JumpIfNoResults, variable_base, cleanup);
+        for (const std::size_t jump : active_context->loops.back().break_jumps) {
+            patch_jump(jump, cleanup);
+        }
+        active_context->loops.pop_back();
+        loop_active = false;
+        end_scope();
+    } catch (...) {
+        if (loop_active) {
+            active_context->loops.pop_back();
+        }
+        const int register_base = active_context->scopes.back().register_base;
+        active_context->scopes.pop_back();
+        active_context->local_register_top = register_base;
+        active_context->next_register = register_base;
+        throw;
+    }
+}
+
 void Compiler::compile_break() {
     if (active_context->loops.empty()) {
-        throw CompileError("'break' can only be used inside a while loop");
+        throw CompileError("'break' can only be used inside a loop");
     }
     const LoopContext& loop = active_context->loops.back();
     emit_close_for_scope_exit(loop.retained_scope_count);
@@ -864,7 +925,7 @@ void Compiler::compile_break() {
 
 void Compiler::compile_continue() {
     if (active_context->loops.empty()) {
-        throw CompileError("'continue' can only be used inside a while loop");
+        throw CompileError("'continue' can only be used inside a loop");
     }
     const LoopContext& loop = active_context->loops.back();
     emit_close_for_scope_exit(loop.retained_scope_count);

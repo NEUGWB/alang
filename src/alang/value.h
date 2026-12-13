@@ -47,9 +47,7 @@ inline constexpr uint8_t VALUE_TYPE_FLOAT_BIT = 0b00000010;
 
 constexpr uint8_t value_type_bits(ValueType type) noexcept { return static_cast<uint8_t>(type); }
 
-constexpr bool is_number_type(ValueType type) noexcept {
-    return (value_type_bits(type) & VALUE_TYPE_NUMBER_BIT) != 0;
-}
+constexpr bool is_number_type(ValueType type) noexcept { return (value_type_bits(type) & VALUE_TYPE_NUMBER_BIT) != 0; }
 
 constexpr bool both_number_types(ValueType left, ValueType right) noexcept {
     return (value_type_bits(left) & value_type_bits(right) & VALUE_TYPE_NUMBER_BIT) != 0;
@@ -60,11 +58,11 @@ static_assert(is_number_type(ValueType::Float));
 static_assert((value_type_bits(ValueType::Int) & VALUE_TYPE_FLOAT_BIT) == 0);
 static_assert((value_type_bits(ValueType::Float) & VALUE_TYPE_FLOAT_BIT) != 0);
 static_assert(((value_type_bits(ValueType::Null) | value_type_bits(ValueType::Bool) |
-                value_type_bits(ValueType::Function) | value_type_bits(ValueType::CFunction) |
-                value_type_bits(ValueType::ShortString) | value_type_bits(ValueType::String) |
-                value_type_bits(ValueType::Bytes) | value_type_bits(ValueType::Class) |
-                value_type_bits(ValueType::Object)) &
-               (VALUE_TYPE_NUMBER_BIT | VALUE_TYPE_FLOAT_BIT)) == 0);
+                   value_type_bits(ValueType::Function) | value_type_bits(ValueType::CFunction) |
+                   value_type_bits(ValueType::ShortString) | value_type_bits(ValueType::String) |
+                   value_type_bits(ValueType::Bytes) | value_type_bits(ValueType::Class) |
+                   value_type_bits(ValueType::Object)) &
+                  (VALUE_TYPE_NUMBER_BIT | VALUE_TYPE_FLOAT_BIT)) == 0);
 
 // ============================================================================
 // 堆对象基类：由每个 VM 自己的追踪式 GC 管理
@@ -98,9 +96,7 @@ struct StringObject final : Object {
         data[length] = '\0';
     }
 
-    static void* operator new(std::size_t size, std::size_t extra_size) {
-        return ::operator new(size + extra_size);
-    }
+    static void* operator new(std::size_t size, std::size_t extra_size) { return ::operator new(size + extra_size); }
 
     static void operator delete(void* pointer) noexcept { ::operator delete(pointer); }
 
@@ -284,9 +280,7 @@ public:
 
     const Value& as_value() const noexcept { return value; }
     std::string_view view() const noexcept { return value.as_string_view(); }
-    const char* c_str() const noexcept {
-        return value.is_short_string() ? value.payload : value.as_string()->data;
-    }
+    const char* c_str() const noexcept { return value.is_short_string() ? value.payload : value.as_string()->data; }
     bool empty() const noexcept { return view().empty(); }
     std::size_t size() const noexcept { return view().size(); }
     std::size_t find(std::string_view text) const noexcept { return view().find(text); }
@@ -319,6 +313,7 @@ struct StringValueHash {
 using ValueFields = std::unordered_map<StringValue, Value, StringValueHash>;
 
 inline constexpr char CALL_METAMETHOD_NAME[] = "__call";
+inline constexpr char ITER_METAMETHOD_NAME[] = "__iter";
 inline constexpr char ADD_METAMETHOD_NAME[] = "__add";
 inline constexpr char SUBTRACT_METAMETHOD_NAME[] = "__sub";
 inline constexpr char MULTIPLY_METAMETHOD_NAME[] = "__mul";
@@ -518,6 +513,8 @@ struct UpvalueObject final : Object {
         assert(thread != nullptr);
     }
 
+    explicit UpvalueObject(const Value& value) noexcept : state(State::Closed), closed(value) {}
+
     ~UpvalueObject() override;
 
     void trace(GarbageCollector& collector) override;
@@ -547,8 +544,8 @@ struct ClosureObject final : Object {
     std::size_t upvalue_count;
     UpvalueObject* upvalues[1];
 
-    ClosureObject(CompiledUnit* unit, std::size_t function, std::uint64_t entry, std::size_t arity,
-        bool variadic, std::size_t upvalue_count)
+    ClosureObject(CompiledUnit* unit, std::size_t function, std::uint64_t entry, std::size_t arity, bool variadic,
+        std::size_t upvalue_count)
         : kind(Kind::Bytecode), unit(unit), function(function), entry(entry), arity(arity), variadic(variadic),
           upvalue_count(upvalue_count), upvalues{} {
         assert(unit != nullptr);
@@ -567,10 +564,13 @@ struct ClosureObject final : Object {
         }
     }
 
-    ClosureObject(alang::CFunction function, std::size_t arity)
+    ClosureObject(alang::CFunction function, std::size_t arity, std::size_t upvalue_count = 0)
         : kind(Kind::CFunction), unit(nullptr), function(0), c_function(function), arity(arity), variadic(true),
-          upvalue_count(0), upvalues{} {
+          upvalue_count(upvalue_count), upvalues{} {
         assert(c_function != nullptr);
+        for (std::size_t i = 0; i < upvalue_count; ++i) {
+            upvalues[i] = nullptr;
+        }
     }
 
     static std::size_t extra_size(std::size_t count) {
@@ -583,9 +583,7 @@ struct ClosureObject final : Object {
         return (count - 1) * sizeof(UpvalueObject*);
     }
 
-    static void* operator new(std::size_t size, std::size_t extra_size) {
-        return ::operator new(size + extra_size);
-    }
+    static void* operator new(std::size_t size, std::size_t extra_size) { return ::operator new(size + extra_size); }
 
     static void operator delete(void* pointer) noexcept { ::operator delete(pointer); }
 
