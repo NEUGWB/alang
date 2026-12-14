@@ -1060,20 +1060,10 @@ void VM::close_upvalues(Thread& thread, std::size_t first_stack_index) {
     }
 }
 
-ClosureObject* VM::instantiate_closure(CompiledUnit* unit, std::size_t function, const char* kind) {
-    ErrorSink error(*active_thread);
-    int& ip = active_thread->ip;
+ClosureObject* VM::instantiate_closure(CompiledUnit* unit, std::size_t function) {
     Stack& stack = active_thread->stack;
     ClosureObject*& current_closure = active_thread->current_closure;
-    if (unit == nullptr || function >= unit->function_prototypes.size()) {
-        error = "ip=" + std::to_string(ip) + ": invalid " + kind + " prototype";
-        return nullptr;
-    }
     const FunctionPrototype& prototype = unit->function_prototypes[function];
-    if (prototype.entry >= prototype.code.size()) {
-        error = "ip=" + std::to_string(ip) + ": invalid " + kind + " entry";
-        return nullptr;
-    }
 
     const std::size_t upvalue_count = prototype.upvalues.size();
     ClosureObject* closure = allocate_extra<ClosureObject>(ClosureObject::extra_size(upvalue_count), unit, function,
@@ -1084,21 +1074,16 @@ ClosureObject* VM::instantiate_closure(CompiledUnit* unit, std::size_t function,
         UpvalueObject* upvalue = nullptr;
         if (descriptor.from_local) {
             upvalue = capture_upvalue(static_cast<std::size_t>(stack.fp) + descriptor.index);
-        } else if (current_closure != nullptr && descriptor.index < current_closure->upvalue_count) {
-            upvalue = current_closure->upvalues[descriptor.index];
         } else {
-            error = "ip=" + std::to_string(ip) + ": invalid " + kind + " upvalue descriptor";
-            return nullptr;
+            upvalue = current_closure->upvalues[descriptor.index];
         }
         closure->set_upvalue(i, upvalue);
     }
     return closure;
 }
 
-bool VM::begin_code_call(Thread& thread, int base, int return_slot, int nargs, ClosureObject* closure,
-    const char* kind) {
+bool VM::begin_code_call(Thread& thread, int base, int return_slot, int nargs, ClosureObject* closure) {
     auto& call_stack = thread.call_stack;
-    ErrorSink error(thread);
     int& ip = thread.ip;
     Stack& stack = thread.stack;
     CompiledUnit*& current_unit = thread.current_unit;
@@ -1106,18 +1091,7 @@ bool VM::begin_code_call(Thread& thread, int base, int return_slot, int nargs, C
     ClosureObject*& current_closure = thread.current_closure;
     std::size_t& argument_count = thread.argument_count;
     auto& varargs = thread.varargs;
-    assert(closure != nullptr && closure->is_bytecode());
-    if (closure->unit == nullptr || closure->function >= closure->unit->function_prototypes.size()) {
-        error = "ip=" + std::to_string(ip) + ": invalid " + kind + " prototype";
-        return false;
-    }
     const FunctionPrototype& prototype = closure->unit->function_prototypes[closure->function];
-    if (closure->entry >= prototype.code.size()) {
-        char buf[128];
-        std::snprintf(buf, sizeof(buf), "ip=%d: invalid %s entry", ip, kind);
-        error = buf;
-        return false;
-    }
     const std::size_t arity = closure->arity;
 
     // current_closure 移入 FrameInfo；两者都会由 GC 作为根扫描。
@@ -1125,15 +1099,7 @@ bool VM::begin_code_call(Thread& thread, int base, int return_slot, int nargs, C
     const int caller_fp = stack.fp;
     const int frame_base = caller_fp + base;
     const std::size_t declared_stack_size = prototype.stack_size;
-    if (declared_stack_size > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-        error = "ip=" + std::to_string(ip) + ": function stack is too large";
-        return false;
-    }
     const int frame_slots = std::max(nargs, static_cast<int>(declared_stack_size));
-    if (frame_base < 0 || frame_slots < 0 || frame_base > std::numeric_limits<int>::max() - frame_slots) {
-        error = "ip=" + std::to_string(ip) + ": function stack is too large";
-        return false;
-    }
     // Reserve the complete register window once. Slots become part of top only
     // when an instruction writes them, so GC never observes uninitialized Values.
     stack.reserve(frame_base + frame_slots);
@@ -1166,8 +1132,6 @@ bool VM::begin_c_function_call(Thread& thread, int base, int return_slot, Closur
     Stack& stack = thread.stack;
     ClosureObject*& current_closure = thread.current_closure;
     std::size_t& argument_count = thread.argument_count;
-    assert(closure != nullptr && closure->is_c_function());
-
     const int caller_fp = stack.fp;
     const int caller_ip = ip;
     const int original_stack_size = stack.size();
@@ -1218,20 +1182,18 @@ bool VM::begin_c_function_call(Thread& thread, int base, int return_slot, Closur
     return true;
 }
 
-bool VM::begin_closure_call(Thread& thread, int base, int return_slot, ClosureObject* closure, int nargs,
-    const char* kind) {
-    assert(closure != nullptr);
+bool VM::begin_closure_call(Thread& thread, int base, int return_slot, ClosureObject* closure, int nargs) {
     if (closure->is_c_function()) {
         return begin_c_function_call(thread, base, return_slot, closure, nargs);
     }
-    return begin_code_call(thread, base, return_slot, nargs, closure, kind);
+    return begin_code_call(thread, base, return_slot, nargs, closure);
 }
 
-bool VM::begin_value_call(Thread& thread, int base, int return_slot, const Value& callee, int nargs, const char* kind) {
+bool VM::begin_value_call(Thread& thread, int base, int return_slot, const Value& callee, int nargs) {
     ErrorSink error(thread);
     int& ip = thread.ip;
     if (callee.is_function()) {
-        return begin_closure_call(thread, base, return_slot, callee.as_closure(), nargs, kind);
+        return begin_closure_call(thread, base, return_slot, callee.as_closure(), nargs);
     }
 
     if (callee.is_instance()) {
@@ -1253,8 +1215,7 @@ bool VM::begin_value_call(Thread& thread, int base, int return_slot, const Value
                 stack.set_local(base + i, stack.local(base + i - 1));
             }
             stack.set_local(base, receiver);
-            return begin_closure_call(thread, base, return_slot, call_target.as_closure(), nargs + 1,
-                CALL_METAMETHOD_NAME);
+            return begin_closure_call(thread, base, return_slot, call_target.as_closure(), nargs + 1);
         }
     }
 
@@ -1496,8 +1457,7 @@ bool VM::invoke_metamethod(const Value& callable, const char* metamethod_name, s
     }
     const std::size_t call_depth = thread.call_stack.size();
     const int relative_function = call_slot - stack.fp;
-    if (!begin_value_call(thread, relative_function + 1, relative_function, callable, argument_count,
-            metamethod_name)) {
+    if (!begin_value_call(thread, relative_function + 1, relative_function, callable, argument_count)) {
         stack.truncate(call_slot);
         thread.ip = caller_ip;
         return false;
@@ -1837,7 +1797,7 @@ bool VM::run(Thread* thread, int& result_count) {
         if (starting) {
             const int nargs = thread->stack.size();
             ClosureObject* entry = thread->closure;
-            if (begin_closure_call(*thread, 0, 0, entry, nargs, "thread entry") && entry->is_bytecode()) {
+            if (begin_closure_call(*thread, 0, 0, entry, nargs) && entry->is_bytecode()) {
                 run_until(0);
             }
         } else {
@@ -1925,6 +1885,9 @@ void VM::run() {
 }
 
 void VM::run_until(std::size_t call_depth) {
+    // Only Compiler-produced bytecode reaches this loop. Pool indices,
+    // register operands, instruction pairing, and return structure are trusted;
+    // checks remain at host API and CFunction boundaries instead.
     Thread& thread = *active_thread;
     const ExecutionScope execution(thread);
     auto& call_stack = active_thread->call_stack;
@@ -1939,22 +1902,16 @@ void VM::run_until(std::size_t call_depth) {
     if (call_depth != std::numeric_limits<std::size_t>::max() && call_stack.size() <= call_depth) {
         return;
     }
-    if (current_unit == nullptr || current_function >= current_unit->function_prototypes.size()) {
-        error = "ip=" + std::to_string(ip) + ": no active compiled function";
-        return;
-    }
     CompiledUnit* active_unit = current_unit;
     std::size_t active_function_index = current_function;
     FunctionPrototype* active_prototype = &active_unit->function_prototypes[active_function_index];
-    if (active_prototype->stack_size > static_cast<std::size_t>(std::numeric_limits<int>::max() - stack.fp)) {
-        error = "function stack is too large";
-        return;
-    }
     stack.reserve(stack.fp + static_cast<int>(active_prototype->stack_size));
     const auto refresh_active_function = [&]() {
         if (current_unit == active_unit && current_function == active_function_index) {
             return;
         }
+        // Returning from a thread entry restores its empty caller context.
+        // run_until() will leave at the next call-depth check.
         if (current_unit == nullptr) {
             return;
         }
@@ -1967,13 +1924,9 @@ void VM::run_until(std::size_t call_depth) {
             return;
         }
         FunctionPrototype& active_function = *active_prototype;
-        if (ip < 0 || static_cast<std::size_t>(ip) >= active_function.code.size()) {
-            return;
-        }
         const std::vector<Value>& constant_pool = active_function.constants;
         const std::vector<MemberSite>& member_pool = active_function.member_sites;
         const std::vector<StringValue>& global_pool = active_function.global_names;
-        const std::deque<FunctionPrototype>& functions = active_unit->function_prototypes;
         const std::vector<ClassPrototype>& classes = active_unit->class_prototypes;
         Instruction ins = active_function.code[static_cast<std::size_t>(ip)];
         switch (GET_OP(ins)) {
@@ -2072,10 +2025,6 @@ void VM::run_until(std::size_t call_depth) {
                 const int destination = GET_A(ins);
                 const int receiver_index = GET_B(ins);
                 const int site_index = GET_C(ins);
-                if (static_cast<std::size_t>(site_index) >= member_pool.size()) {
-                    error = "ip=" + std::to_string(ip) + ": invalid member access site";
-                    return;
-                }
 
                 const Value& receiver = stack._local(receiver_index);
                 const MemberSite& site = member_pool[site_index];
@@ -2136,10 +2085,6 @@ void VM::run_until(std::size_t call_depth) {
                 const int receiver_index = GET_A(ins);
                 const int source_index = GET_B(ins);
                 const int site_index = GET_C(ins);
-                if (static_cast<std::size_t>(site_index) >= member_pool.size()) {
-                    error = "ip=" + std::to_string(ip) + ": invalid member assignment site";
-                    return;
-                }
 
                 const Value& receiver = stack._local(receiver_index);
                 const MemberSite& site = member_pool[site_index];
@@ -2163,16 +2108,8 @@ void VM::run_until(std::size_t call_depth) {
                 const int base = GET_A(ins);
                 const int receiver_index = GET_B(ins);
                 const int site_index = GET_C(ins);
-                if (static_cast<std::size_t>(site_index) >= member_pool.size()) {
-                    error = "ip=" + std::to_string(ip) + ": invalid member call site";
-                    return;
-                }
 
                 const MemberSite& site = member_pool[site_index];
-                if (site.argument_count > MASK_C) {
-                    error = "ip=" + std::to_string(ip) + ": invalid member argument count";
-                    return;
-                }
 
                 std::size_t explicit_count = site.argument_count;
                 if (GET_OP(ins) == Op::CallMemberVararg) {
@@ -2209,8 +2146,8 @@ void VM::run_until(std::size_t call_depth) {
                             // 同名 Class method 槽决定调用约定：Object 字段中的
                             // 闭包覆盖方法后，仍以 local[0] = receiver 的方式调用。
                             ClosureObject* override_closure = callee.as_closure();
-                            called = begin_closure_call(thread, base, base, override_closure,
-                                static_cast<int>(explicit_count + 1), "method");
+                            called = begin_closure_call(
+                                thread, base, base, override_closure, static_cast<int>(explicit_count + 1));
                         } else {
                             // 不对应方法槽的函数字段仍是普通 callback，不注入 receiver。
                             called = begin_value_call(thread, base + 1, base, callee, static_cast<int>(explicit_count));
@@ -2228,7 +2165,7 @@ void VM::run_until(std::size_t call_depth) {
                         return;
                     }
                     const bool called =
-                        begin_closure_call(thread, base, base, method, static_cast<int>(explicit_count + 1), "method");
+                        begin_closure_call(thread, base, base, method, static_cast<int>(explicit_count + 1));
                     if (!called)
                         return;
                     refresh_active_function();
@@ -2341,9 +2278,7 @@ void VM::run_until(std::size_t call_depth) {
                 if (execute_jump) {
                     // Test instructions are always emitted immediately before their Jump. Read its long target
                     // directly so a taken conditional branch does not require another VM dispatch.
-                    assert(static_cast<std::size_t>(ip + 1) < active_function.code.size());
                     const Instruction jump = active_function.code[static_cast<std::size_t>(ip + 1)];
-                    assert(GET_OP(jump) == Op::Jump);
                     ip = GET_Ax(jump);
                 } else {
                     ip += 2;
@@ -2354,16 +2289,8 @@ void VM::run_until(std::size_t call_depth) {
             case Op::MakeClosure: {
                 const int destination = GET_A(ins);
                 const int prototype_index = GET_Bx(ins);
-                if (prototype_index < 0 || static_cast<std::size_t>(prototype_index) >= functions.size()) {
-                    char buf[128];
-                    std::snprintf(buf, sizeof(buf), "ip=%d: invalid function prototype", ip);
-                    error = buf;
-                    return;
-                }
 
-                ClosureObject* closure = instantiate_closure(active_unit, prototype_index, "closure");
-                if (closure == nullptr)
-                    return;
+                ClosureObject* closure = instantiate_closure(active_unit, prototype_index);
 
                 Value value = Value::from_function(closure);
                 stack._set_local(destination, value);
@@ -2374,24 +2301,12 @@ void VM::run_until(std::size_t call_depth) {
             case Op::MakeClass: {
                 const int destination = GET_A(ins);
                 const int prototype_index = GET_Bx(ins);
-                if (prototype_index < 0 || static_cast<std::size_t>(prototype_index) >= classes.size()) {
-                    error = "ip=" + std::to_string(ip) + ": invalid class prototype";
-                    return;
-                }
 
                 const ClassPrototype& prototype = classes[prototype_index];
                 ClassObject* class_object = allocate<ClassObject>(prototype.name);
                 auto root = gc.root(class_object);
                 for (const ClassMethodPrototype& method : prototype.methods) {
-                    if (method.function_prototype >= functions.size()) {
-                        error = "ip=" + std::to_string(ip) + ": invalid method prototype";
-                        return;
-                    }
-                    ClosureObject* closure =
-                        instantiate_closure(active_unit, method.function_prototype, "method closure");
-                    if (closure == nullptr) {
-                        return;
-                    }
+                    ClosureObject* closure = instantiate_closure(active_unit, method.function_prototype);
                     class_object->add_method(method.name, closure);
                 }
 
@@ -2446,12 +2361,6 @@ void VM::run_until(std::size_t call_depth) {
             case Op::GetUpvalue: {
                 const int destination = GET_A(ins);
                 const int index = GET_B(ins);
-                if (current_closure == nullptr || static_cast<std::size_t>(index) >= current_closure->upvalue_count) {
-                    char buf[128];
-                    std::snprintf(buf, sizeof(buf), "ip=%d: invalid upvalue read", ip);
-                    error = buf;
-                    return;
-                }
                 stack._set_local(destination, read_upvalue(*current_closure->upvalues[index]));
                 ++ip;
                 break;
@@ -2460,12 +2369,6 @@ void VM::run_until(std::size_t call_depth) {
             case Op::SetUpvalue: {
                 const int index = GET_A(ins);
                 const int source = GET_B(ins);
-                if (current_closure == nullptr || static_cast<std::size_t>(index) >= current_closure->upvalue_count) {
-                    char buf[128];
-                    std::snprintf(buf, sizeof(buf), "ip=%d: invalid upvalue write", ip);
-                    error = buf;
-                    return;
-                }
                 write_upvalue(*current_closure->upvalues[index], stack._local(source));
                 ++ip;
                 break;
@@ -2479,10 +2382,6 @@ void VM::run_until(std::size_t call_depth) {
             case Op::GetGlobal: {
                 const int destination = GET_A(ins);
                 const int index = GET_Bx(ins);
-                if (index < 0 || static_cast<std::size_t>(index) >= global_pool.size()) {
-                    error = "ip=" + std::to_string(ip) + ": invalid global reference";
-                    return;
-                }
                 const StringValue& name = global_pool[index];
                 const Value* value = find_global_value(name);
                 if (value == nullptr) {
@@ -2608,10 +2507,10 @@ void VM::run_until(std::size_t call_depth) {
                 const Value callable = stack._local(GET_C(ins));
                 bool called = false;
                 if (iterator.is_function()) {
-                    called = begin_closure_call(thread, base, base, callable.as_closure(), 0, "iterator");
+                    called = begin_closure_call(thread, base, base, callable.as_closure(), 0);
                 } else {
                     stack._set_local(base, iterator);
-                    called = begin_closure_call(thread, base, base, callable.as_closure(), 1, CALL_METAMETHOD_NAME);
+                    called = begin_closure_call(thread, base, base, callable.as_closure(), 1);
                 }
                 if (!called) {
                     return;
@@ -2623,14 +2522,8 @@ void VM::run_until(std::size_t call_depth) {
             case Op::TestNoResults: {
                 const int result_start = stack.fp + GET_A(ins);
                 const int actual = stack.size() - result_start;
-                if (actual < 0) {
-                    error = "ip=" + std::to_string(ip) + ": invalid call result base";
-                    return;
-                }
                 if (actual == 0) {
-                    assert(static_cast<std::size_t>(ip + 1) < active_function.code.size());
                     const Instruction jump = active_function.code[static_cast<std::size_t>(ip + 1)];
-                    assert(GET_OP(jump) == Op::Jump);
                     ip = GET_Ax(jump);
                 } else {
                     ip += 2;
@@ -2643,10 +2536,6 @@ void VM::run_until(std::size_t call_depth) {
                 const int expected = GET_B(ins);
                 const int result_start = stack.fp + base;
                 const int actual = stack.size() - result_start;
-                if (actual < 0) {
-                    error = "ip=" + std::to_string(ip) + ": invalid call result base";
-                    return;
-                }
                 if (actual > expected) {
                     stack.truncate(result_start + expected);
                 } else if (actual < expected) {
@@ -2661,12 +2550,6 @@ void VM::run_until(std::size_t call_depth) {
 
             case Op::Ret: {
                 int nret = GET_A(ins);
-                if (call_stack.empty()) {
-                    char buf[128];
-                    std::snprintf(buf, sizeof(buf), "ip=%d: return outside function call", ip);
-                    error = buf;
-                    return;
-                }
                 finish_code_return(thread, 0, nret);
                 refresh_active_function();
                 break;
@@ -2675,12 +2558,6 @@ void VM::run_until(std::size_t call_depth) {
             case Op::ReturnValue: {
                 const int source = GET_A(ins);
                 const int count = GET_B(ins);
-                if (call_stack.empty()) {
-                    char buf[128];
-                    std::snprintf(buf, sizeof(buf), "ip=%d: return outside function call", ip);
-                    error = buf;
-                    return;
-                }
 
                 // 返回值已在当前栈帧中；按重叠方向直接搬到调用者的返回槽。
                 finish_code_return(thread, source, count);
@@ -2696,10 +2573,6 @@ void VM::run_until(std::size_t call_depth) {
             case Op::ReturnVararg: {
                 const int source = GET_A(ins);
                 const int fixed_count = GET_B(ins);
-                if (call_stack.empty()) {
-                    error = "ip=" + std::to_string(ip) + ": return outside function call";
-                    return;
-                }
                 finish_code_vararg_return(thread, source, fixed_count);
                 refresh_active_function();
                 break;

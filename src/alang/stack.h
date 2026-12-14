@@ -2,7 +2,6 @@
 
 #include "alang/value.h"
 
-#include <cassert>
 #include <iterator>
 
 namespace alang {
@@ -35,17 +34,8 @@ public:
     Value& at(int index);
     const Value& at(int index) const;
 
-    // Internal unchecked reads. The compiler/VM must guarantee that the slot
-    // is below top. Debug builds retain assertions for that contract.
-    Value& _local(int index) noexcept;
-    const Value& _local(int index) const noexcept;
-    Value& _at(int index) noexcept;
-    const Value& _at(int index) const noexcept;
-
     void set_local(int index, const Value& value);
     void set_at(int index, const Value& value);
-    void _set_local(int index, const Value& value) noexcept;
-    void _set_at(int index, const Value& value) noexcept;
     void push(const Value& value);
 
     int size() const noexcept { return top; }
@@ -72,6 +62,8 @@ public:
     const_reverse_iterator rend() const noexcept { return const_reverse_iterator(begin()); }
 
 private:
+    friend struct VM;
+
     Value* slots{nullptr};
     int top{0};
     int constructed{0};
@@ -80,35 +72,32 @@ private:
     int absolute_local_index(int index) const;
     void store(int index, const Value& value) noexcept;
     void write_unchecked(int index, const Value& value) noexcept;
+
+    // Compiler-produced bytecode is trusted, so VM register accesses are
+    // intentionally unchecked. Extensions use the checked public interface.
+    Value& _local(int index) noexcept;
+    const Value& _local(int index) const noexcept;
+    Value& _at(int index) noexcept;
+    const Value& _at(int index) const noexcept;
+    void _set_local(int index, const Value& value) noexcept;
+    void _set_at(int index, const Value& value) noexcept;
 };
 
 inline Value& Stack::_local(int index) noexcept {
-    assert(index >= 0);
     return _at(fp + index);
 }
 
 inline const Value& Stack::_local(int index) const noexcept {
-    assert(index >= 0);
     return _at(fp + index);
 }
 
-inline Value& Stack::_at(int index) noexcept {
-    assert(index >= 0 && index < top);
-    return slots[index];
-}
+inline Value& Stack::_at(int index) noexcept { return slots[index]; }
 
-inline const Value& Stack::_at(int index) const noexcept {
-    assert(index >= 0 && index < top);
-    return slots[index];
-}
+inline const Value& Stack::_at(int index) const noexcept { return slots[index]; }
 
-inline void Stack::_set_local(int index, const Value& value) noexcept {
-    assert(index >= 0);
-    _set_at(fp + index, value);
-}
+inline void Stack::_set_local(int index, const Value& value) noexcept { _set_at(fp + index, value); }
 
 inline void Stack::_set_at(int index, const Value& value) noexcept {
-    assert(index >= 0 && index < allocated);
     write_unchecked(index, value);
 }
 

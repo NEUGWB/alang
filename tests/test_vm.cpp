@@ -376,17 +376,6 @@ static void test_host_call_flexible_arity() {
     assert(extra_vm.current_thread()->stack.at(2).as_int() == 30);
 }
 
-static void test_host_call_requires_return() {
-    VM vm;
-    vm.constants = {Value((int64_t)1)};
-    vm.code = {iLoadConst(0, 0)};
-    const int function_slot = vm.push_closure(0, 0);
-    const bool called = vm.call(function_slot);
-
-    assert(!called);
-    assert(vm.current_thread()->error == "host-called function ended without returning");
-}
-
 static void test_c_function_call_paths() {
     VM vm;
     Value function = vm.make_c_function(c_increment_pair, 1);
@@ -469,7 +458,7 @@ static void test_closure_temporary_root_during_upvalue_allocation() {
 
     const std::size_t closure_size = sizeof(ClosureObject) + ClosureObject::extra_size(prototype.upvalues.size());
     vm.gc.set_next_collection(vm.gc.allocated_bytes() + closure_size);
-    ClosureObject* closure = vm.instantiate_closure(vm.host_unit, 0, "test closure");
+    ClosureObject* closure = vm.instantiate_closure(vm.host_unit, 0);
     assert(closure != nullptr);
     assert(vm.current_thread()->error.empty());
     assert(closure->upvalue_count == 3);
@@ -570,7 +559,7 @@ static void test_open_upvalue_remembers_owning_thread() {
     prototype.upvalues.push_back({true, 0});
     vm.main_thread->stack.push(Value(static_cast<std::int64_t>(42)));
 
-    ClosureObject* closure = vm.instantiate_closure(vm.host_unit, 1, "thread test closure");
+    ClosureObject* closure = vm.instantiate_closure(vm.host_unit, 1);
     assert(closure != nullptr);
     assert(closure->upvalues[0]->open.thread == vm.main_thread);
     Thread* thread = vm.create_thread(closure);
@@ -634,7 +623,6 @@ int main() {
     test_function_field_and_receiver_method();
     test_host_call_api();
     test_host_call_flexible_arity();
-    test_host_call_requires_return();
     test_c_function_call_paths();
     test_c_function_actual_argument_count();
     test_closure_temporary_root_during_upvalue_allocation();

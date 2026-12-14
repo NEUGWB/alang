@@ -109,7 +109,6 @@ void Stack::store(int index, const Value& value) noexcept {
         slots[index] = value;
         return;
     }
-    assert(index == constructed);
     ::new (static_cast<void*>(slots + index)) Value(value);
     ++constructed;
 }

@@ -404,18 +404,15 @@ public:
 
     void close_upvalues(Thread& thread, std::size_t first_stack_index);
 
-    ClosureObject* instantiate_closure(CompiledUnit* unit, std::size_t function, const char* kind);
+    ClosureObject* instantiate_closure(CompiledUnit* unit, std::size_t function);
 
-    bool begin_code_call(Thread& thread, int base, int return_slot, int nargs, ClosureObject* closure,
-        const char* kind);
+    bool begin_code_call(Thread& thread, int base, int return_slot, int nargs, ClosureObject* closure);
 
     bool begin_c_function_call(Thread& thread, int base, int return_slot, ClosureObject* closure, int nargs);
 
-    bool begin_closure_call(Thread& thread, int base, int return_slot, ClosureObject* closure, int nargs,
-        const char* kind);
+    bool begin_closure_call(Thread& thread, int base, int return_slot, ClosureObject* closure, int nargs);
 
-    bool begin_value_call(Thread& thread, int base, int return_slot, const Value& callee, int nargs,
-        const char* kind = "function");
+    bool begin_value_call(Thread& thread, int base, int return_slot, const Value& callee, int nargs);
 
     void move_stack_values(Thread& thread, int source, int destination, int count);
 
