@@ -2,8 +2,6 @@
 
 #include "alang/compiler.h"
 
-#include <fstream>
-#include <iterator>
 #include <string>
 #include <string_view>
 
@@ -25,67 +23,71 @@ bool source_argument(VM& vm, std::string_view function, std::string& result) {
     return true;
 }
 
-int execute_source(VM& vm, std::string_view function, std::string_view source) {
-    Thread& thread = *vm.current_thread();
-    const int argument_count = static_cast<int>(thread.argument_count > 0 ? thread.argument_count - 1 : 0);
-
-    int chunk = 0;
-    try {
-        Compiler compiler(vm);
-        chunk = compiler.compile(Parser(source).parse_program());
-    } catch (const ParseError& error) {
-        loader_error(vm, function, std::string("parse error: ") + error.what());
-        return 0;
-    } catch (const CompileError& error) {
-        loader_error(vm, function, std::string("compile error: ") + error.what());
-        return 0;
-    }
-
-    for (int i = 0; i < argument_count; ++i) {
-        const Value argument = thread.stack.local(i + 1);
-        thread.stack.push(argument);
-    }
-
-    int result_count = 0;
-    if (!vm.call_from_c_function(chunk, argument_count, result_count)) {
-        return 0;
-    }
-
-    for (int i = 0; i < result_count; ++i) {
-        thread.stack.set_local(i, thread.stack.at(chunk + i));
-    }
-    thread.stack.truncate(thread.stack.fp + result_count);
-    return result_count;
-}
-
-int builtin_dostring(VM& vm) {
-    std::string source;
-    if (!source_argument(vm, DOSTRING_GLOBAL_NAME, source)) {
-        return 0;
-    }
-    return execute_source(vm, DOSTRING_GLOBAL_NAME, source);
-}
-
-int builtin_dofile(VM& vm) {
+int builtin_loadfile(VM& vm) {
     std::string filename;
-    if (!source_argument(vm, DOFILE_GLOBAL_NAME, filename)) {
+    if (!source_argument(vm, LOADFILE_GLOBAL_NAME, filename)) {
         return 0;
     }
 
-    std::ifstream input(filename, std::ios::binary);
-    if (!input) {
-        loader_error(vm, DOFILE_GLOBAL_NAME, "cannot open file '" + filename + "'");
-        return 0;
+    try {
+        Thread& thread = *vm.current_thread();
+        const int chunk = vm.loadfile(filename);
+        thread.stack.set_local(0, thread.stack.at(chunk));
+        return 1;
+    } catch (const ParseError& error) {
+        loader_error(vm, LOADFILE_GLOBAL_NAME, std::string("parse error: ") + error.what());
+    } catch (const CompileError& error) {
+        loader_error(vm, LOADFILE_GLOBAL_NAME, std::string("compile error: ") + error.what());
+    } catch (const std::runtime_error& error) {
+        loader_error(vm, LOADFILE_GLOBAL_NAME, error.what());
     }
-    const std::string source{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
-    return execute_source(vm, DOFILE_GLOBAL_NAME, source);
+    return 0;
 }
 
 } // namespace
 
 void register_loaders(VM& vm) {
-    vm.define_global(DOSTRING_GLOBAL_NAME, vm.make_c_function(builtin_dostring, 1));
-    vm.define_global(DOFILE_GLOBAL_NAME, vm.make_c_function(builtin_dofile, 1));
+    vm.define_global(LOADFILE_GLOBAL_NAME, vm.make_c_function(builtin_loadfile, 1));
 }
+
+namespace aux {
+
+bool dostring(VM& vm, std::string_view source) {
+    Thread& thread = *vm.current_thread();
+    const int stack_size = thread.stack.size();
+    try {
+        const int chunk = vm.loadstring(source);
+        if (vm.call(chunk)) {
+            return true;
+        }
+    } catch (const ParseError& error) {
+        thread.set_error(std::string("parse error: ") + error.what());
+    } catch (const CompileError& error) {
+        thread.set_error(std::string("compile error: ") + error.what());
+    }
+    thread.stack.truncate(stack_size);
+    return false;
+}
+
+bool dofile(VM& vm, std::string_view filename) {
+    Thread& thread = *vm.current_thread();
+    const int stack_size = thread.stack.size();
+    try {
+        const int chunk = vm.loadfile(filename);
+        if (vm.call(chunk)) {
+            return true;
+        }
+    } catch (const ParseError& error) {
+        thread.set_error(std::string("parse error: ") + error.what());
+    } catch (const CompileError& error) {
+        thread.set_error(std::string("compile error: ") + error.what());
+    } catch (const std::runtime_error& error) {
+        thread.set_error(error.what());
+    }
+    thread.stack.truncate(stack_size);
+    return false;
+}
+
+} // namespace aux
 
 } // namespace alang

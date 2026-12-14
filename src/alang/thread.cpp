@@ -34,7 +34,7 @@ void Thread::set_state(ThreadState value) {
     set_field(StringValue::from_short(THREAD_STATE_FIELD_NAME), Value(static_cast<std::int64_t>(value)));
 }
 
-void Thread::set_error(std::string_view message) { error = owner->make_string_value(message); }
+void Thread::set_error(std::string_view message) { error = owner->make_string_value(owner->format_runtime_error(*this, message)); }
 
 namespace {
 

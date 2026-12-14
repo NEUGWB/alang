@@ -7,6 +7,16 @@ namespace alang {
 
 namespace {
 
+class SourceLineGuard {
+public:
+    SourceLineGuard(std::size_t& current, std::size_t line) : current(current), previous(current) { current = line; }
+    ~SourceLineGuard() { current = previous; }
+
+private:
+    std::size_t& current;
+    std::size_t previous;
+};
+
 std::string constant_key(const Value& value) {
     std::string key;
     if (value.is_string()) {
@@ -47,16 +57,16 @@ bool may_change_variables(const Expr& expression) {
 
 } // namespace
 
-int Compiler::compile(const StatementList& statements) {
-    return compile_chunk([&] { compile_statements(statements); });
+int Compiler::compile(const StatementList& statements, std::string_view source_name) {
+    return compile_chunk(source_name, [&] { compile_statements(statements); });
 }
 
-int Compiler::compile(const Statement& statement) {
-    return compile_chunk([&] { compile_statement(statement); });
+int Compiler::compile(const Statement& statement, std::string_view source_name) {
+    return compile_chunk(source_name, [&] { compile_statement(statement); });
 }
 
-int Compiler::compile(const Expr& expression) {
-    return compile_chunk([&] {
+int Compiler::compile(const Expr& expression, std::string_view source_name) {
+    return compile_chunk(source_name, [&] {
         const int result = compile_expr(expression);
         emit_return(iReturnValue(result));
     });
@@ -71,6 +81,8 @@ const FunctionPrototype& Compiler::active_prototype() const {
 std::vector<Instruction>& Compiler::active_code() { return active_prototype().code; }
 
 void Compiler::compile_statement(const Statement& statement) {
+    last_source_line = statement.line;
+    const SourceLineGuard source_line(current_line, statement.line);
     switch (statement.type) {
         case StatementType::VarDecl:
             compile_var_decl(static_cast<const VarDeclStatement&>(statement));
@@ -221,6 +233,7 @@ int Compiler::add_global_name(std::string_view name) {
 
 std::size_t Compiler::emit(Instruction instruction) {
     active_code().push_back(instruction);
+    active_prototype().lines.push_back(static_cast<std::uint32_t>(current_line));
     return active_code().size() - 1;
 }
 
@@ -423,6 +436,8 @@ void Compiler::compile_expr_into(const Expr& expression, int destination) {
 }
 
 int Compiler::compile_expr_raw(const Expr& expression, int destination) {
+    last_source_line = expression.line;
+    const SourceLineGuard source_line(current_line, expression.line);
     switch (expression.type) {
         case ExprType::Literal:
             return compile_literal(static_cast<const LiteralExpr&>(expression), destination);
@@ -1052,6 +1067,8 @@ int Compiler::compile_function_expression(const FunctionExpr& expression, int de
 }
 
 ClassMethodPrototype Compiler::compile_class_method(const ClassMethod& method) {
+    last_source_line = method.line;
+    const SourceLineGuard source_line(current_line, method.line);
     // A method is an ordinary closure.  Its receiver is the first explicit
     // parameter for fixed-arity methods.  Variadic methods receive the
     // receiver as the first value in `...`.

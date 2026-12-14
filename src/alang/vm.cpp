@@ -1,10 +1,13 @@
 #include "alang/vm.h"
 
+#include "alang/compiler.h"
 #include "alang/loader.h"
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 
@@ -607,7 +610,9 @@ void dump_function(const FunctionPrototype& prototype, std::size_t function, std
         const int b = GET_B(instruction);
         const int c = GET_C(instruction);
         const int bx = GET_Bx(instruction);
-        std::fprintf(output, "%04zu  %08X  %-13s ", pc, static_cast<unsigned>(instruction), op_name(op));
+        const unsigned line = pc < prototype.lines.size() ? prototype.lines[pc] : 0;
+        std::fprintf(output, "%04zu  %08X  line=%-5u %-13s ", pc, static_cast<unsigned>(instruction), line,
+            op_name(op));
 
         switch (op) {
             case Op::Move:
@@ -718,6 +723,7 @@ void dump_function(const FunctionPrototype& prototype, std::size_t function, std
 }
 
 void dump_bytecode(const CompiledUnit& unit, std::FILE* output) {
+    std::fprintf(output, "=== source %s ===\n", unit.source_name.empty() ? "<unknown>" : unit.source_name.c_str());
     std::fprintf(output, "=== function prototypes (%zu) ===\n", unit.function_prototypes.size());
     for (std::size_t i = 0; i < unit.function_prototypes.size(); ++i) {
         const FunctionPrototype& prototype = unit.function_prototypes[i];
@@ -767,6 +773,7 @@ void dump_bytecode(const VM& vm, std::FILE* output) {
 }
 
 void CompiledUnit::trace(GarbageCollector& collector) {
+    collector.mark(source_name);
     for (const FunctionPrototype& prototype : function_prototypes) {
         for (const Value& constant : prototype.constants) {
             collector.mark(constant);
@@ -809,6 +816,62 @@ void VM::define_global(std::string_view name, const Value& value) {
     auto value_root = gc.root(rooted_value);
     const StringValue global_name = make_string_value(name);
     set_value_field(globals, global_name, rooted_value);
+}
+
+int VM::loadstring(std::string_view source, std::string_view source_name) {
+    std::string generated_name;
+    if (source_name.empty()) {
+        generated_name = "<dostring:" + std::to_string(next_string_source++) + ">";
+        source_name = generated_name;
+    }
+    try {
+        StatementList statements = Parser(source).parse_program();
+        Compiler compiler(*this);
+        return compiler.compile(statements, source_name);
+    } catch (const ParseError& error) {
+        throw ParseError(source_name, error.line(), error.column(), error.message());
+    }
+}
+
+int VM::loadfile(std::string_view filename) {
+    std::ifstream input{std::string(filename), std::ios::binary};
+    if (!input) {
+        throw std::runtime_error("cannot open file '" + std::string(filename) + "'");
+    }
+    const std::string source{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    return loadstring(source, filename);
+}
+
+std::string VM::format_runtime_error(const Thread& thread, std::string_view message) const {
+    int instruction = thread.ip;
+    constexpr std::string_view ip_prefix = "ip=";
+    if (message.substr(0, ip_prefix.size()) == ip_prefix) {
+        std::size_t offset = ip_prefix.size();
+        int parsed = 0;
+        bool has_digit = false;
+        while (offset < message.size() && message[offset] >= '0' && message[offset] <= '9') {
+            has_digit = true;
+            parsed = parsed * 10 + (message[offset] - '0');
+            ++offset;
+        }
+        if (has_digit && offset + 2 <= message.size() && message.substr(offset, 2) == ": ") {
+            instruction = parsed;
+            message.remove_prefix(offset + 2);
+        }
+    }
+
+    if (thread.current_unit == nullptr || thread.current_function >= thread.current_unit->function_prototypes.size()) {
+        return std::string(message);
+    }
+    const FunctionPrototype& prototype = thread.current_unit->function_prototypes[thread.current_function];
+    const std::uint32_t line = instruction >= 0 && static_cast<std::size_t>(instruction) < prototype.lines.size()
+                                   ? prototype.lines[static_cast<std::size_t>(instruction)]
+                                   : 0;
+    const std::string_view source = thread.current_unit->source_name.view();
+    if (source.empty() || line == 0) {
+        return std::string(message);
+    }
+    return std::string(source) + ":" + std::to_string(line) + ": " + std::string(message);
 }
 
 void VM::add_host_root(const Value* value) {

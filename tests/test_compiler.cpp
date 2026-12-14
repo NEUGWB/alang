@@ -4,6 +4,7 @@
 #include "stdout_capture.h"
 #include "test_aux.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <filesystem>
@@ -1044,7 +1045,7 @@ static void test_vm_globals() {
     try {
         loadfile(compiler, "compiler/compile_errors/assign_global.al");
     } catch (const CompileError& error) {
-        assignment_failed = std::string(error.what()) == "cannot assign to global '__version__'";
+        assignment_failed = std::string(error.what()).find("cannot assign to global '__version__'") != std::string::npos;
     }
     assert(assignment_failed);
     const Value* unchanged_version = vm.find_global(VERSION_GLOBAL_NAME);
@@ -1212,20 +1213,26 @@ static void test_thread_array_permutations() {
                               }));
 }
 
-static void test_yield_across_c_function_is_rejected() {
+static void test_loaded_file_can_yield() {
     VM vm;
     Compiler compiler(vm);
-    const int chunk = loadfile(compiler, "compiler/yield_across_c_function.al");
-    assert(vm.call(chunk));
+    const int chunk = loadfile(compiler, "compiler/yield_loaded_file.al");
+    const std::filesystem::path target =
+        std::filesystem::path(__FILE__).parent_path() / "scripts" / "compiler" / "yield_target.al";
+    vm.current_thread()->stack.push(vm.make_string(target.string()));
+    assert(vm.call(chunk, 1));
     assert(vm.current_thread()->stack.at(chunk).is_function());
 
     Thread* worker = vm.create_thread(vm.current_thread()->stack.at(chunk));
     assert(worker != nullptr);
     int result_count = 0;
-    assert(!vm.run(worker, result_count));
+    assert(vm.run(worker, result_count));
+    assert(result_count == 1);
+    assert(worker->state == ThreadState::Suspended);
+    assert(vm.current_thread()->stack.at(vm.current_thread()->stack.size() - 1).as_int() == 1);
+    assert(vm.run(worker, result_count));
     assert(result_count == 0);
     assert(worker->state == ThreadState::Dead);
-    assert(worker->error.find("cannot yield across a C function call") != std::string::npos);
 }
 
 static void test_class_temporary_root_during_method_allocation() {
@@ -1272,6 +1279,8 @@ static void test_chunk_varargs() {
 
 static void test_builtin_loaders() {
     VM vm;
+    assert(vm.find_global("loadfile") != nullptr);
+    assert(vm.find_global("dofile") == nullptr);
     Compiler compiler(vm);
     const int chunk = loadfile(compiler, "compiler/builtin_loaders.al");
     const std::filesystem::path target =
@@ -1282,26 +1291,19 @@ static void test_builtin_loaders() {
 
     assert(vm.call(chunk, 3));
     assert(vm.current_thread()->error.empty());
-    assert(vm.current_thread()->stack.size() == 7);
-    assert(vm.current_thread()->stack.at(0).as_string_view() == target.string());
-    assert(vm.current_thread()->stack.at(1).as_string_view() == "first");
-    assert(vm.current_thread()->stack.at(2).as_string_view() == "second");
-    assert(vm.current_thread()->stack.at(3).is_null());
-    assert(vm.current_thread()->stack.at(4).as_string_view() == "first");
-    assert(vm.current_thread()->stack.at(5).as_string_view() == "second");
-    assert(vm.current_thread()->stack.at(6).is_null());
+    assert(vm.current_thread()->stack.size() == 3);
+    assert(vm.current_thread()->stack.at(0).as_string_view() == "first");
+    assert(vm.current_thread()->stack.at(1).as_string_view() == "second");
+    assert(vm.current_thread()->stack.at(2).is_null());
 }
 
 static void test_compiled_unit_lifetime_and_function_local_code() {
     VM vm;
-    const Value* dostring = vm.find_global(DOSTRING_GLOBAL_NAME);
-    assert(dostring != nullptr);
+    assert(vm.find_global("dostring") == nullptr);
     const std::size_t permanent_objects = vm.gc.object_count();
 
     for (int i = 0; i < 20; ++i) {
-        vm.current_thread()->stack.push(*dostring);
-        vm.current_thread()->stack.push(vm.make_string("return 1"));
-        assert(vm.call(0, 1));
+        assert(aux::dostring(vm, "return 1"));
         assert(vm.current_thread()->stack.size() == 1);
         assert(vm.current_thread()->stack.at(0).as_int() == 1);
         vm.current_thread()->stack.truncate(0);
@@ -1363,6 +1365,36 @@ return Retained
     assert(method->unit == class_unit);
 }
 
+static void test_source_locations_and_loadstring_names() {
+    VM vm;
+    const int first = vm.loadstring("return 1");
+    CompiledUnit& first_unit = compiled_unit(vm, first);
+    assert(first_unit.source_name == "<dostring:1>");
+    for (const FunctionPrototype& prototype : first_unit.function_prototypes) {
+        assert(prototype.lines.size() == prototype.code.size());
+    }
+    vm.current_thread()->stack.truncate(0);
+
+    const int second = vm.loadstring("var value = 1\nreturn value");
+    CompiledUnit& second_unit = compiled_unit(vm, second);
+    assert(second_unit.source_name == "<dostring:2>");
+    assert(std::find(second_unit.function_prototypes[0].lines.begin(), second_unit.function_prototypes[0].lines.end(),
+               std::uint32_t{2}) != second_unit.function_prototypes[0].lines.end());
+    assert(vm.call(second));
+    vm.current_thread()->stack.truncate(0);
+
+    const int failing = vm.loadstring("var value = 1\nreturn value / 0");
+    assert(!vm.call(failing));
+    assert(vm.current_thread()->error.find("<dostring:3>:2: division by zero") != std::string::npos);
+
+    vm.current_thread()->error = {};
+    vm.current_thread()->stack.truncate(0);
+    const std::filesystem::path file =
+        std::filesystem::path(__FILE__).parent_path() / "scripts" / "compiler" / "loader_target.al";
+    const int loaded_file = vm.loadfile(file.string());
+    assert(compiled_unit(vm, loaded_file).source_name == file.string());
+}
+
 static void assert_compile_error(std::string_view filename, std::string_view expected_error = {}) {
     bool failed = false;
     try {
@@ -1370,7 +1402,7 @@ static void assert_compile_error(std::string_view filename, std::string_view exp
         Compiler compiler(vm);
         loadfile(compiler, filename);
     } catch (const CompileError& exception) {
-        failed = expected_error.empty() || exception.what() == expected_error;
+        failed = expected_error.empty() || std::string(exception.what()).find(expected_error) != std::string::npos;
     }
     assert(failed);
 }
@@ -1428,6 +1460,7 @@ int main() {
     test_chunk_varargs();
     test_builtin_loaders();
     test_compiled_unit_lifetime_and_function_local_code();
+    test_source_locations_and_loadstring_names();
     test_vm_globals();
     test_builtin_print();
     test_builtin_array();
@@ -1435,7 +1468,7 @@ int main() {
     test_thread_yield();
     test_recursive_thread_yield();
     test_thread_array_permutations();
-    test_yield_across_c_function_is_rejected();
+    test_loaded_file_can_yield();
     test_class_temporary_root_during_method_allocation();
     test_c_function_method_override();
     assert_bool_runtime_error("compiler/runtime_errors/bool_if_int.al");
@@ -1482,8 +1515,6 @@ int main() {
     assert_function_runtime_error("compiler/runtime_errors/call_class_field.al", "member 'value' is not callable");
     assert_function_runtime_error("compiler/runtime_errors/class_field_not_instance_field.al",
         "object Item has no member 'value'");
-    assert_function_runtime_error("compiler/runtime_errors/dostring_runtime_error.al", "division by zero");
-    assert_function_runtime_error("compiler/runtime_errors/dostring_parse_error.al", "dostring: parse error:");
     assert_function_runtime_error("compiler/runtime_errors/missing_object_member.al", "has no member 'missing'");
     assert_function_runtime_error("compiler/runtime_errors/read_object_method.al",
         "member 'get' is a method and must be called");

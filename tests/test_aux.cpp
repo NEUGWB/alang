@@ -1,5 +1,7 @@
 #include "test_aux.h"
 
+#include "alang/loader.h"
+
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -24,15 +26,13 @@ std::string read_script(std::string_view filename) {
 }
 
 int loadfile(Compiler& compiler, std::string_view filename) {
+    const std::filesystem::path path = script_path(filename);
     const std::string source = read_script(filename);
-    return compiler.compile(Parser(source).parse_program());
+    return compiler.compile(Parser(source).parse_program(), path.string());
 }
 
-bool dofile(VM& vm, Compiler& compiler, std::string_view filename) { return vm.call(loadfile(compiler, filename)); }
-
 bool dofile(VM& vm, std::string_view filename) {
-    Compiler compiler(vm);
-    return dofile(vm, compiler, filename);
+    return aux::dofile(vm, script_path(filename).string());
 }
 
 } // namespace alang::test

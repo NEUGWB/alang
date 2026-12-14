@@ -1,3 +1,2 @@
 var first, second = ...
-var nested_first, nested_second = dostring('return ...', first, second)
-return nested_first, nested_second
+return first, second

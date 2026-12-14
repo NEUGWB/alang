@@ -102,8 +102,7 @@ Handle Runtime::compile(std::string_view source) {
     }
     const int stack_size = thread.stack.size();
     try {
-        Compiler compiler(state->vm);
-        const int slot = compiler.compile(Parser(source).parse_program());
+        const int slot = state->vm.loadstring(source);
         Handle result = make_handle(thread.stack.at(slot));
         thread.stack.truncate(stack_size);
         return result;

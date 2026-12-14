@@ -1,1 +1,0 @@
-dostring('var')

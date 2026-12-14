@@ -77,10 +77,12 @@ void test_compile_error(const std::filesystem::path& executable) {
 }
 
 void test_runtime_error(const std::filesystem::path& executable) {
-    const ProcessResult result = run_process(executable, {script_path("runtime_error.al").string()}, true);
+    const std::filesystem::path script = script_path("runtime_error.al");
+    const ProcessResult result = run_process(executable, {script.string()}, true);
     assert(result.exit_code != 0);
     assert(result.output.find("runtime error") != std::string::npos);
     assert(result.output.find("division by zero") != std::string::npos);
+    assert(result.output.find(script.string() + ":1:") != std::string::npos);
 }
 
 } // namespace

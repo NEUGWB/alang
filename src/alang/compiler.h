@@ -26,12 +26,12 @@ public:
 
     // 每次编译产生一个独立、无命名形参的变参 chunk closure，并将其压到 VM 栈顶。
     // 返回值是 closure 的绝对栈位置；Compiler 可以继续编译后续 chunk。
-    int compile(const StatementList& statements);
+    int compile(const StatementList& statements, std::string_view source_name = "<input>");
 
-    int compile(const Statement& statement);
+    int compile(const Statement& statement, std::string_view source_name = "<input>");
 
     // 单独编译表达式时，chunk 返回该表达式的值，便于宿主直接求值。
-    int compile(const Expr& expression);
+    int compile(const Expr& expression, std::string_view source_name = "<input>");
 
 private:
     void compile_statement(const Statement& statement);
@@ -90,13 +90,16 @@ private:
         int index;
     };
 
-    template <typename EmitBody> int compile_chunk(EmitBody emit_body) {
+    template <typename EmitBody> int compile_chunk(std::string_view source_name, EmitBody emit_body) {
         if (active_context != nullptr) {
             throw CompileError("compiler is already compiling a chunk");
         }
+        current_line = 1;
+        last_source_line = 1;
 
         CompiledUnit* compiled = vm.allocate<CompiledUnit>();
         auto compiled_root = vm.gc.root(compiled);
+        compiled->source_name = vm.make_string_value(source_name);
         active_unit = compiled;
         FunctionPrototype& prototype = compiled->function_prototypes.front();
         prototype.arity = 0;
@@ -111,6 +114,11 @@ private:
             active_context = nullptr;
             active_unit = nullptr;
             return vm.push_compiled_closure(compiled, 0);
+        } catch (const CompileError& error) {
+            active_context = nullptr;
+            active_unit = nullptr;
+            throw CompileError(std::string(source_name) + ":" + std::to_string(last_source_line) + ": " +
+                               error.what());
         } catch (...) {
             active_context = nullptr;
             active_unit = nullptr;
@@ -239,6 +247,8 @@ private:
     VM& vm;
     CompiledUnit* active_unit{nullptr};
     FunctionContext* active_context{nullptr};
+    std::size_t current_line{1};
+    std::size_t last_source_line{1};
 };
 
 } // namespace alang

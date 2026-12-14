@@ -73,6 +73,8 @@ struct Expr {
     Expr& operator=(const Expr&) = delete;
 
     ExprType type;
+    std::size_t line{1};
+    std::size_t column{1};
 };
 
 using LiteralValue = std::variant<std::nullptr_t, bool, std::int64_t, double, std::string>;
@@ -156,6 +158,8 @@ struct Statement {
     Statement& operator=(const Statement&) = delete;
 
     StatementType type;
+    std::size_t line{1};
+    std::size_t column{1};
 };
 
 struct VarDeclStatement final : Statement {
@@ -242,6 +246,8 @@ struct ClassMethod {
     std::vector<std::string> parameters;
     bool variadic;
     StatementList body;
+    std::size_t line{1};
+    std::size_t column{1};
 };
 
 struct ClassDefinitionStatement final : Statement {
@@ -297,6 +303,8 @@ public:
 
 private:
     std::unique_ptr<Statement> parse_statement_body();
+
+    std::unique_ptr<Statement> parse_statement_body_raw();
 
     void expect_end(std::string_view construct) const;
 

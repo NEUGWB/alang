@@ -49,17 +49,17 @@ Object field 中的函数沿用现有 callback 规则，不隐式接收 exports�
 
 专用 Module 模式会让同一份 AST 根据入口生成两套逻辑：普通 chunk 的顶层 `var` 是 local，Module 的顶层 `var` 是模块字段；嵌套函数也要在 local、upvalue、module binding 和 global 之间增加一层解析。Compiler、VM、调试信息和以后所有名字访问优化都必须长期判断当前编译的是 Module 还是 chunk。
 
-alang 已经用统一的 chunk Closure 支持顶层 local、upvalue、`...`、多返回值、Thread、`dofile`、`dostring` 和命令行入口。模块导入不值得为少写一个 exports 对象而复制这套执行模型。
+alang 已经用统一的 chunk Closure 支持顶层 local、upvalue、`...`、多返回值、Thread、脚本侧 `loadfile`、宿主侧 load/do API 和命令行入口。模块导入不值得为少写一个 exports 对象而复制这套执行模型。
 
 ### 保持所有文件入口的语义一致
 
-Python 从命令行主文件开始就在 Module 环境中运行，`__main__` 与普通 import 文件采用相同底层模型。alang 当前的命令行文件、`dofile` 和 `dostring` 都是普通 chunk。
+Python 从命令行主文件开始就在 Module 环境中运行，`__main__` 与普通 import 文件采用相同底层模型。alang 当前的命令行文件、`VM::loadfile` 和 `VM::loadstring` 产生的都是普通 chunk closure。
 
 如果仅让 `import` 使用 Module 编译模式，同一个文件会因加载入口不同而改变顶层变量的含义：
 
 ```text
 alang A.al    顶层 var 是 chunk local
-dofile(A.al)  顶层 var 是 chunk local
+loadfile('A.al') 返回的 closure 中，顶层 var 是 chunk local
 import(A.al)  顶层 var 是 module field
 ```
 

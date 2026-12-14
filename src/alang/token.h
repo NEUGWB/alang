@@ -143,18 +143,27 @@ struct Token {
 class ParseError : public std::runtime_error {
 public:
     ParseError(std::size_t line, std::size_t column, std::string message)
-        : std::runtime_error(make_message(line, column, message)), line_number(line), column_number(column) {}
+        : std::runtime_error(make_message({}, line, column, message)), line_number(line), column_number(column),
+          detail(std::move(message)) {}
+
+    ParseError(std::string_view source, std::size_t line, std::size_t column, std::string message)
+        : std::runtime_error(make_message(source, line, column, message)), line_number(line), column_number(column),
+          detail(std::move(message)) {}
 
     std::size_t line() const noexcept { return line_number; }
     std::size_t column() const noexcept { return column_number; }
+    const std::string& message() const noexcept { return detail; }
 
 private:
-    static std::string make_message(std::size_t line, std::size_t column, const std::string& message) {
-        return "line " + std::to_string(line) + ", column " + std::to_string(column) + ": " + message;
+    static std::string make_message(std::string_view source, std::size_t line, std::size_t column,
+        const std::string& message) {
+        const std::string prefix = source.empty() ? std::string{} : std::string(source) + ":";
+        return prefix + "line " + std::to_string(line) + ", column " + std::to_string(column) + ": " + message;
     }
 
     std::size_t line_number;
     std::size_t column_number;
+    std::string detail;
 };
 
 // 惰性 Token 流：内存中始终只保留当前 Token。

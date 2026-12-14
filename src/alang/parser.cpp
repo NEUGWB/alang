@@ -1,6 +1,15 @@
 #include "alang/parser.h"
 
 namespace alang {
+namespace {
+
+template <typename Node> std::unique_ptr<Node> at(std::unique_ptr<Node> node, const Token& token) {
+    node->line = token.line;
+    node->column = token.column;
+    return node;
+}
+
+} // namespace
 
 std::unique_ptr<Expr> Parser::parse_exp() {
     std::unique_ptr<Expr> expression = parse_subexpr(0);
@@ -35,6 +44,11 @@ StatementList Parser::parse_program() {
 }
 
 std::unique_ptr<Statement> Parser::parse_statement_body() {
+    const Token start = tokens.get();
+    return at(parse_statement_body_raw(), start);
+}
+
+std::unique_ptr<Statement> Parser::parse_statement_body_raw() {
     if (is_op("{")) {
         return parse_block_statement();
     }
@@ -309,11 +323,11 @@ std::vector<std::string> Parser::parse_parameter_list(bool& variadic) {
 }
 
 std::unique_ptr<Statement> Parser::parse_function_definition() {
-    tokens.next(); // fun
+    const Token start = tokens.consume(); // fun
     std::vector<std::string> names;
     names.push_back(expect_type(TokenType::Id, "function name").text);
     std::vector<std::unique_ptr<Expr>> values;
-    values.push_back(parse_function_after_keyword());
+    values.push_back(at(parse_function_after_keyword(), start));
     return std::make_unique<VarDeclStatement>(std::move(names), std::move(values));
 }
 
@@ -325,17 +339,20 @@ std::unique_ptr<Expr> Parser::parse_function_after_keyword() {
 }
 
 std::unique_ptr<Expr> Parser::parse_function_expression() {
-    tokens.next(); // fun
-    return parse_function_after_keyword();
+    const Token start = tokens.consume(); // fun
+    return at(parse_function_after_keyword(), start);
 }
 
 ClassMethod Parser::parse_class_method() {
-    tokens.next(); // fun
+    const Token start = tokens.consume(); // fun
     std::string name = expect_type(TokenType::Id, "method name").text;
     bool variadic = false;
     std::vector<std::string> parameters = parse_parameter_list(variadic);
     consume_newlines();
-    return ClassMethod(std::move(name), std::move(parameters), variadic, parse_block());
+    ClassMethod method(std::move(name), std::move(parameters), variadic, parse_block());
+    method.line = start.line;
+    method.column = start.column;
+    return method;
 }
 
 std::unique_ptr<Statement> Parser::parse_class_definition() {
@@ -406,8 +423,8 @@ std::unique_ptr<Expr> Parser::parse_subexpr(std::uint8_t limit) {
 
     // 对应 Lua 的 getunopr + subexpr(UNARY_PRIORITY)。
     if (is_unary_op()) {
-        std::string op = tokens.consume().text;
-        left = std::make_unique<UnaryExpr>(std::move(op), parse_subexpr(UNARY_PRIORITY));
+        const Token token = tokens.consume();
+        left = at(std::make_unique<UnaryExpr>(token.text, parse_subexpr(UNARY_PRIORITY)), token);
     } else {
         left = parse_priority_primary();
     }
@@ -415,9 +432,9 @@ std::unique_ptr<Expr> Parser::parse_subexpr(std::uint8_t limit) {
     // 当前运算符的左绑定强度必须严格高于调用者给出的下限。
     const BinaryPriority* priority = current_binary_priority();
     while (priority != nullptr && priority->left > limit) {
-        std::string op = tokens.consume().text;
+        const Token token = tokens.consume();
         std::unique_ptr<Expr> right = parse_subexpr(priority->right);
-        left = std::make_unique<BinaryExpr>(std::move(op), std::move(left), std::move(right));
+        left = at(std::make_unique<BinaryExpr>(token.text, std::move(left), std::move(right)), token);
         priority = current_binary_priority();
     }
 
@@ -431,12 +448,14 @@ std::unique_ptr<Expr> Parser::parse_priority_primary() {
         throw ParseError(token.line, token.column, "new does not take arguments or parentheses");
     }
     while (true) {
-        if (take_op(".")) {
+        if (is_op(".")) {
+            const Token start = tokens.consume();
             std::string name = expect_type(TokenType::Id, "member name").text;
-            expression = std::make_unique<MemberExpr>(std::move(expression), std::move(name));
+            expression = at(std::make_unique<MemberExpr>(std::move(expression), std::move(name)), start);
             continue;
         }
-        if (take_op("(")) {
+        if (is_op("(")) {
+            const Token start = tokens.consume();
             std::vector<std::unique_ptr<Expr>> arguments;
             if (!take_op(")")) {
                 while (true) {
@@ -447,7 +466,7 @@ std::unique_ptr<Expr> Parser::parse_priority_primary() {
                     expect_op(",");
                 }
             }
-            expression = std::make_unique<CallExpr>(std::move(expression), std::move(arguments));
+            expression = at(std::make_unique<CallExpr>(std::move(expression), std::move(arguments)), start);
             continue;
         }
         break;
@@ -464,17 +483,19 @@ std::unique_ptr<Expr> Parser::parse_primary_atom() {
         return expression;
     }
     if (is_key("new")) {
-        tokens.next();
-        return std::make_unique<NewExpr>(expect_type(TokenType::Id, "class variable").text);
+        const Token start = tokens.consume();
+        return at(std::make_unique<NewExpr>(expect_type(TokenType::Id, "class variable").text), start);
     }
     if (is_key("fun")) {
         return parse_function_expression();
     }
-    if (take_op("...")) {
-        return std::make_unique<VarargsExpr>();
+    if (is_op("...")) {
+        const Token start = tokens.consume();
+        return at(std::make_unique<VarargsExpr>(), start);
     }
     if (is_type(TokenType::Id)) {
-        return std::make_unique<IdentifierExpr>(tokens.consume().text);
+        const Token start = tokens.consume();
+        return at(std::make_unique<IdentifierExpr>(start.text), start);
     }
     return parse_literal();
 }
@@ -487,20 +508,20 @@ std::unique_ptr<Expr> Parser::parse_literal() {
     const Token token = tokens.consume();
     switch (token.type) {
         case TokenType::Int:
-            return std::make_unique<LiteralExpr>(parse_int(token));
+            return at(std::make_unique<LiteralExpr>(parse_int(token)), token);
         case TokenType::Float:
-            return std::make_unique<LiteralExpr>(parse_float(token));
+            return at(std::make_unique<LiteralExpr>(parse_float(token)), token);
         case TokenType::String:
-            return std::make_unique<LiteralExpr>(parse_string(token));
+            return at(std::make_unique<LiteralExpr>(parse_string(token)), token);
         case TokenType::Key:
             if (token.text == "null") {
-                return std::make_unique<LiteralExpr>(nullptr);
+                return at(std::make_unique<LiteralExpr>(nullptr), token);
             }
             if (token.text == "true") {
-                return std::make_unique<LiteralExpr>(true);
+                return at(std::make_unique<LiteralExpr>(true), token);
             }
             if (token.text == "false") {
-                return std::make_unique<LiteralExpr>(false);
+                return at(std::make_unique<LiteralExpr>(false), token);
             }
             break;
         case TokenType::Id:

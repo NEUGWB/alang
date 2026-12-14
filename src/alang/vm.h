@@ -235,6 +235,7 @@ struct FunctionPrototype {
     std::vector<UpvalueDescriptor> upvalues;
     bool variadic{false};
     std::vector<Instruction> code;
+    std::vector<std::uint32_t> lines;
     std::vector<Value> constants;
     std::vector<MemberSite> member_sites;
     std::vector<StringValue> global_names;
@@ -251,6 +252,8 @@ struct ClassPrototype {
 };
 
 struct CompiledUnit final : Object {
+    StringValue source_name;
+
     // Appending nested prototypes must not move prototype 0: VM's handwritten
     // bytecode compatibility fields reference its code and lookup tables.
     std::deque<FunctionPrototype> function_prototypes;
@@ -288,6 +291,7 @@ struct VM {
 private:
     Thread* active_thread{nullptr};
     std::vector<const Value*> host_roots;
+    std::size_t next_string_source{1};
 
     bool invoke_metamethod(const Value& callable, const char* metamethod_name, std::string_view operation_kind,
         const Value* arguments, int argument_count, Value& result);
@@ -345,6 +349,12 @@ public:
     const Value* find_global(std::string_view name) const { return find_value_field(globals, name); }
 
     void define_global(std::string_view name, const Value& value);
+
+    int loadstring(std::string_view source, std::string_view source_name = {});
+
+    int loadfile(std::string_view filename);
+
+    std::string format_runtime_error(const Thread& thread, std::string_view message) const;
 
     void add_host_root(const Value* value);
 

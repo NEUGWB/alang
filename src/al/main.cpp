@@ -1,28 +1,14 @@
 #include "alang/array.h"
 #include "alang/compiler.h"
 
-#include <fstream>
 #include <iostream>
-#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 
 namespace {
 
-std::string read_file(const char* filename) {
-    std::ifstream input(filename, std::ios::binary);
-    if (!input) {
-        throw std::runtime_error("cannot open file '" + std::string(filename) + "'");
-    }
-    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
-}
-
-int run_source(std::string_view source, int argument_count, char* arguments[], bool show_bytecode) {
-    alang::VM vm;
-    alang::register_array(vm);
-    alang::Compiler compiler(vm);
-    const int chunk = compiler.compile(alang::Parser(source).parse_program());
+int run_chunk(alang::VM& vm, int chunk, int argument_count, char* arguments[], bool show_bytecode) {
     if (show_bytecode) {
         alang::dump_bytecode(*vm.current_thread()->stack.at(chunk).as_closure()->unit);
         return 0;
@@ -35,6 +21,18 @@ int run_source(std::string_view source, int argument_count, char* arguments[], b
         return 1;
     }
     return 0;
+}
+
+int run_string(std::string_view source, int argument_count, char* arguments[], bool show_bytecode) {
+    alang::VM vm;
+    alang::register_array(vm);
+    return run_chunk(vm, vm.loadstring(source), argument_count, arguments, show_bytecode);
+}
+
+int run_file(std::string_view filename, int argument_count, char* arguments[], bool show_bytecode) {
+    alang::VM vm;
+    alang::register_array(vm);
+    return run_chunk(vm, vm.loadfile(filename), argument_count, arguments, show_bytecode);
 }
 
 void print_usage() {
@@ -61,10 +59,9 @@ int main(int argc, char* argv[]) {
                 print_usage();
                 return 2;
             }
-            return run_source(argv[source_index + 1], argc, argv, show_bytecode);
+            return run_string(argv[source_index + 1], argc, argv, show_bytecode);
         }
-        const std::string source = read_file(argv[source_index]);
-        return run_source(source, argc, argv, show_bytecode);
+        return run_file(argv[source_index], argc, argv, show_bytecode);
     } catch (const alang::ParseError& error) {
         std::cerr << "alang: parse error: " << error.what() << '\n';
     } catch (const alang::CompileError& error) {

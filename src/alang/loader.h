@@ -1,12 +1,21 @@
 #pragma once
 
+#include <string_view>
+
 namespace alang {
 
 struct VM;
 
-inline constexpr const char* DOSTRING_GLOBAL_NAME = "dostring";
-inline constexpr const char* DOFILE_GLOBAL_NAME = "dofile";
+inline constexpr const char* LOADFILE_GLOBAL_NAME = "loadfile";
 
 void register_loaders(VM& vm);
+
+namespace aux {
+
+bool dostring(VM& vm, std::string_view source);
+
+bool dofile(VM& vm, std::string_view filename);
+
+} // namespace aux
 
 } // namespace alang
