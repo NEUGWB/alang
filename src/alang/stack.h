@@ -1,76 +1,115 @@
 #pragma once
 
 #include "alang/value.h"
-#include <vector>
+
+#include <cassert>
+#include <iterator>
 
 namespace alang {
 
-// ============================================================================
-// 运行时栈
-// 单一栈同时承担两件事：
-//   1. 存放各调用帧的局部变量
-//   2. 存放调用帧的元信息（返回地址、旧帧指针）
-//
-// 帧布局（从栈底到栈顶）：
-//   [ ... 旧帧局部变量 ... | 返回地址 | 旧帧指针 | local0 | local1 | ... ]
-//                                                ^
-//                                                fp
-//
-// 约定：
-//   - 局部变量 n 位于 slots[fp + n]
-//   - 返回地址位于 slots[fp - 2]
-//   - 旧帧指针位于 slots[fp - 1]
-//   - 宿主空闲时 fp = 0；Compiler 生成的顶层 chunk 也通过普通调用帧执行
-//   - HALT 仅保留给手写字节码，chunk 使用 ReturnValue 返回宿主
-// ============================================================================
-struct Stack {
-    std::vector<Value> slots;
-    int fp = 0; // 帧指针：当前帧第一个局部变量在 slots 中的下标
+// A contiguous Value stack with separate logical size and allocation
+// capacity. Value is trivially copyable and destructible, so changing top does
+// not construct, clear, or destroy slots.
+class Stack {
+public:
+    using iterator = Value*;
+    using const_iterator = const Value*;
+    using reverse_iterator = std::reverse_iterator<iterator>;
+    using const_reverse_iterator = std::reverse_iterator<const_iterator>;
+
+    int fp{0};
 
     Stack() = default;
     Stack(const Stack&) = delete;
     Stack& operator=(const Stack&) = delete;
+    ~Stack();
 
-    ~Stack() = default;
+    // Ensure allocation for index without changing top or initializing it.
+    void ensure(int index);
+    void reserve(int required_capacity);
 
-    // 确保下标 idx 可达，不足部分补 null
-    void ensure(int idx) {
-        while ((int)slots.size() <= idx) {
-            slots.push_back(Value::null());
-        }
-    }
+    // Public reads never grow the stack. They are suitable for extension C
+    // functions, where reading outside the current frame is an error.
+    Value& local(int index);
+    const Value& local(int index) const;
+    Value& at(int index);
+    const Value& at(int index) const;
 
-    // 访问当前帧的第 n 个局部变量
-    Value& local(int n) {
-        int idx = fp + n;
-        ensure(idx);
-        return slots[idx];
-    }
+    // Internal unchecked reads. The compiler/VM must guarantee that the slot
+    // is below top. Debug builds retain assertions for that contract.
+    Value& _local(int index) noexcept;
+    const Value& _local(int index) const noexcept;
+    Value& _at(int index) noexcept;
+    const Value& _at(int index) const noexcept;
 
-    // 安全赋值：扩容前先复制输入，避免输入引用因 vector 扩容而失效。
-    void set_local(int n, const Value& v) {
-        // 扩容可能导致 v 所引用的 slots 元素失效，因此必须先复制。
-        Value copy = v;
-        local(n) = copy;
-    }
+    void set_local(int index, const Value& value);
+    void set_at(int index, const Value& value);
+    void _set_local(int index, const Value& value) noexcept;
+    void _set_at(int index, const Value& value) noexcept;
+    void push(const Value& value);
 
-    // 原始下标访问（用于读写帧头里的返回地址/旧帧指针）
-    Value& at(int idx) {
-        ensure(idx);
-        return slots[idx];
-    }
+    int size() const noexcept { return top; }
+    int capacity() const noexcept { return allocated; }
+    bool empty() const noexcept { return top == 0; }
 
-    void set_at(int idx, const Value& v) {
-        Value copy = v;
-        at(idx) = copy;
-    }
+    // Logical shrinking only moves top. Capacity is retained for later calls.
+    void truncate(int size);
+    void erase(int first, int last);
 
-    void push(const Value& v) { slots.push_back(v); }
+    // Called after GC when a stack is substantially over-allocated. Failure
+    // to obtain a smaller buffer simply leaves the current allocation intact.
+    void shrink_if_sparse() noexcept;
 
-    int size() const { return (int)slots.size(); }
+    iterator begin() noexcept { return slots; }
+    const_iterator begin() const noexcept { return slots; }
+    const_iterator cbegin() const noexcept { return slots; }
+    iterator end() noexcept { return top == 0 ? slots : slots + top; }
+    const_iterator end() const noexcept { return top == 0 ? slots : slots + top; }
+    const_iterator cend() const noexcept { return top == 0 ? slots : slots + top; }
+    reverse_iterator rbegin() noexcept { return reverse_iterator(end()); }
+    const_reverse_iterator rbegin() const noexcept { return const_reverse_iterator(end()); }
+    reverse_iterator rend() noexcept { return reverse_iterator(begin()); }
+    const_reverse_iterator rend() const noexcept { return const_reverse_iterator(begin()); }
 
-    // 截断到指定大小（RET 时弹出整个被调帧）
-    void truncate(int sz) { slots.resize(sz); }
+private:
+    Value* slots{nullptr};
+    int top{0};
+    int constructed{0};
+    int allocated{0};
+
+    int absolute_local_index(int index) const;
+    void store(int index, const Value& value) noexcept;
+    void write_unchecked(int index, const Value& value) noexcept;
 };
+
+inline Value& Stack::_local(int index) noexcept {
+    assert(index >= 0);
+    return _at(fp + index);
+}
+
+inline const Value& Stack::_local(int index) const noexcept {
+    assert(index >= 0);
+    return _at(fp + index);
+}
+
+inline Value& Stack::_at(int index) noexcept {
+    assert(index >= 0 && index < top);
+    return slots[index];
+}
+
+inline const Value& Stack::_at(int index) const noexcept {
+    assert(index >= 0 && index < top);
+    return slots[index];
+}
+
+inline void Stack::_set_local(int index, const Value& value) noexcept {
+    assert(index >= 0);
+    _set_at(fp + index, value);
+}
+
+inline void Stack::_set_at(int index, const Value& value) noexcept {
+    assert(index >= 0 && index < allocated);
+    write_unchecked(index, value);
+}
 
 } // namespace alang

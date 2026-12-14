@@ -75,6 +75,7 @@ private:
         bool variadic{false};
         int local_register_top{0};
         int next_register{0};
+        int max_register_top{0};
 
         FunctionContext(FunctionContext* parent, bool is_function, std::size_t function)
             : parent(parent), is_function(is_function), function(function) {
@@ -111,6 +112,7 @@ private:
             emit_body();
             emit_null_return();
             finalize_returns();
+            prototype.stack_size = static_cast<std::size_t>(root.max_register_top);
             active_context = nullptr;
             active_unit = nullptr;
             return vm.push_compiled_closure(compiled, 0);

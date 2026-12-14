@@ -54,6 +54,7 @@ struct Thread final : ObjectInstance {
     ClosureObject* current_closure{nullptr};
     std::size_t argument_count{0};
     std::vector<Value> varargs;
+    int execution_depth{0};
     int result_count{0};
     int yield_source{0};
     int yield_fixed_count{0};

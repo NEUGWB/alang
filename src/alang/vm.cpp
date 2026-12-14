@@ -34,6 +34,19 @@ private:
     Thread& thread;
 };
 
+class ExecutionScope {
+public:
+    explicit ExecutionScope(Thread& thread) : thread(thread) { ++thread.execution_depth; }
+
+    ~ExecutionScope() {
+        assert(thread.execution_depth > 0);
+        --thread.execution_depth;
+    }
+
+private:
+    Thread& thread;
+};
+
 std::string host_string(const StringValue& value) { return std::string(value.view()); }
 
 const Value* find_object_field(const Value& value, std::string_view name) {
@@ -782,9 +795,9 @@ void dump_bytecode(const CompiledUnit& unit, std::FILE* output) {
     for (std::size_t i = 0; i < unit.function_prototypes.size(); ++i) {
         const FunctionPrototype& prototype = unit.function_prototypes[i];
         const char* name = prototype.name.empty() ? (i == 0 ? "<chunk>" : "<anonymous>") : prototype.name.c_str();
-        std::fprintf(output, "P%-3zu name=%s entry=%llu arity=%zu variadic=%s upvalues=%zu code=%zu", i, name,
-            static_cast<unsigned long long>(prototype.entry), prototype.arity, prototype.variadic ? "true" : "false",
-            prototype.upvalues.size(), prototype.code.size());
+        std::fprintf(output, "P%-3zu name=%s entry=%llu arity=%zu stack=%zu variadic=%s upvalues=%zu code=%zu", i, name,
+            static_cast<unsigned long long>(prototype.entry), prototype.arity, prototype.stack_size,
+            prototype.variadic ? "true" : "false", prototype.upvalues.size(), prototype.code.size());
         for (const UpvalueDescriptor& upvalue : prototype.upvalues) {
             std::fprintf(output, " [%s:%u]", upvalue.from_local ? "local" : "upvalue",
                 static_cast<unsigned>(upvalue.index));
@@ -815,7 +828,7 @@ void dump_bytecode(const VM& vm, std::FILE* output) {
     }
 
     const CompiledUnit* unit = vm.host_unit;
-    for (auto it = vm.current_thread()->stack.slots.rbegin(); it != vm.current_thread()->stack.slots.rend(); ++it) {
+    for (auto it = vm.current_thread()->stack.rbegin(); it != vm.current_thread()->stack.rend(); ++it) {
         if (it->is_bytecode_function()) {
             unit = it->as_closure()->unit;
             break;
@@ -1111,6 +1124,19 @@ bool VM::begin_code_call(Thread& thread, int base, int return_slot, int nargs, C
     // 普通函数和 Class 方法共用 ClosureObject。
     const int caller_fp = stack.fp;
     const int frame_base = caller_fp + base;
+    const std::size_t declared_stack_size = prototype.stack_size;
+    if (declared_stack_size > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        error = "ip=" + std::to_string(ip) + ": function stack is too large";
+        return false;
+    }
+    const int frame_slots = std::max(nargs, static_cast<int>(declared_stack_size));
+    if (frame_base < 0 || frame_slots < 0 || frame_base > std::numeric_limits<int>::max() - frame_slots) {
+        error = "ip=" + std::to_string(ip) + ": function stack is too large";
+        return false;
+    }
+    // Reserve the complete register window once. Slots become part of top only
+    // when an instruction writes them, so GC never observes uninitialized Values.
+    stack.reserve(frame_base + frame_slots);
     std::vector<Value> next_varargs;
     if (closure != nullptr && closure->variadic) {
         const int first_vararg = std::min<int>(nargs, static_cast<int>(arity));
@@ -1374,7 +1400,7 @@ bool VM::call(int function_slot, int nargs) {
     // 被调帧必须位于当前宿主值之后。先复制参数，既不要求调用区间在
     // 栈顶，也不会让被调函数的局部变量覆盖其后的其他 chunk/value。
     try {
-        stack.slots.reserve(stack.slots.size() + static_cast<std::size_t>(nargs));
+        stack.reserve(stack.size() + nargs);
         for (int i = 0; i < nargs; ++i) {
             const Value argument = stack.at(function_slot + 1 + i);
             stack.push(argument);
@@ -1405,8 +1431,8 @@ bool VM::call(int function_slot, int nargs) {
 
     // 当前布局是 [function,args][其后的宿主值][results]。原地旋转后两段，
     // 再删除 function/args，得到 [results][其后的宿主值]，无需临时结果容器。
-    std::rotate(stack.slots.begin() + consumed_end, stack.slots.begin() + call_base, stack.slots.end());
-    stack.slots.erase(stack.slots.begin() + function_slot, stack.slots.begin() + consumed_end);
+    std::rotate(stack.begin() + consumed_end, stack.begin() + call_base, stack.end());
+    stack.erase(function_slot, consumed_end);
     return true;
 }
 
@@ -1463,7 +1489,7 @@ bool VM::invoke_metamethod(const Value& callable, const char* metamethod_name, s
 
     Stack& stack = thread.stack;
     const int call_slot = stack.size();
-    stack.slots.reserve(stack.slots.size() + static_cast<std::size_t>(argument_count) + 1);
+    stack.reserve(stack.size() + argument_count + 1);
     stack.push(callable);
     for (int index = 0; index < argument_count; ++index) {
         stack.push(arguments[index]);
@@ -1767,7 +1793,7 @@ bool VM::compare(Op op, const Value& lhs, const Value& rhs, Value& result) {
 
     const Value meta_left = swap_operands ? rhs : lhs;
     const Value meta_right = swap_operands ? lhs : rhs;
-    Value metamethod_result;
+    Value metamethod_result = Value::null();
     bool found = false;
     if (!invoke_binary_metamethod(metamethod_name, "comparison", meta_left, meta_right, metamethod_result, found)) {
         return false;
@@ -1859,7 +1885,7 @@ bool VM::run(Thread* thread, int& result_count) {
 
     try {
         if (succeeded) {
-            caller->stack.slots.reserve(caller->stack.slots.size() + static_cast<std::size_t>(result_count));
+            caller->stack.reserve(caller->stack.size() + result_count);
             if (thread->state == ThreadState::Suspended) {
                 for (int i = 0; i < thread->yield_fixed_count; ++i) {
                     caller->stack.push(thread->stack.at(thread->yield_source + i));
@@ -1870,7 +1896,7 @@ bool VM::run(Thread* thread, int& result_count) {
                     }
                 }
             } else {
-                for (const Value& result : thread->stack.slots) {
+                for (const Value& result : thread->stack) {
                     caller->stack.push(result);
                 }
             }
@@ -1900,6 +1926,7 @@ void VM::run() {
 
 void VM::run_until(std::size_t call_depth) {
     Thread& thread = *active_thread;
+    const ExecutionScope execution(thread);
     auto& call_stack = active_thread->call_stack;
     ErrorSink error(*active_thread);
     int& ip = active_thread->ip;
@@ -1919,6 +1946,11 @@ void VM::run_until(std::size_t call_depth) {
     CompiledUnit* active_unit = current_unit;
     std::size_t active_function_index = current_function;
     FunctionPrototype* active_prototype = &active_unit->function_prototypes[active_function_index];
+    if (active_prototype->stack_size > static_cast<std::size_t>(std::numeric_limits<int>::max() - stack.fp)) {
+        error = "function stack is too large";
+        return;
+    }
+    stack.reserve(stack.fp + static_cast<int>(active_prototype->stack_size));
     const auto refresh_active_function = [&]() {
         if (current_unit == active_unit && current_function == active_function_index) {
             return;
@@ -1948,7 +1980,7 @@ void VM::run_until(std::size_t call_depth) {
             case Op::Move: {
                 int a = GET_A(ins);
                 int b = GET_B(ins);
-                stack.set_local(a, stack.local(b));
+                stack._set_local(a, stack._local(b));
                 ++ip;
                 break;
             }
@@ -1956,7 +1988,7 @@ void VM::run_until(std::size_t call_depth) {
             case Op::LoadConst: {
                 int a = GET_A(ins);
                 int bx = GET_Bx(ins);
-                stack.set_local(a, constant_pool[bx]);
+                stack._set_local(a, constant_pool[bx]);
                 ++ip;
                 break;
             }
@@ -1970,13 +2002,13 @@ void VM::run_until(std::size_t call_depth) {
                 const int a = GET_A(ins);
                 const int b = GET_B(ins);
                 const int c = GET_C(ins);
-                const Value left = stack.local(b);
-                const Value right = stack.local(c);
-                Value result;
+                const Value left = stack._local(b);
+                const Value right = stack._local(c);
+                Value result = Value::null();
                 if (!arithmetic(GET_OP(ins), left, right, result)) {
                     return;
                 }
-                stack.set_local(a, result);
+                stack._set_local(a, result);
                 ++ip;
                 break;
             }
@@ -1989,21 +2021,21 @@ void VM::run_until(std::size_t call_depth) {
                 const int a = GET_A(ins);
                 const int b = GET_B(ins);
                 const int c = GET_C(ins);
-                const Value left = stack.local(b);
-                const Value right = stack.local(c);
-                Value result;
+                const Value left = stack._local(b);
+                const Value right = stack._local(c);
+                Value result = Value::null();
                 if (!bitwise(GET_OP(ins), left, right, result)) {
                     return;
                 }
-                stack.set_local(a, result);
+                stack._set_local(a, result);
                 ++ip;
                 break;
             }
 
             case Op::Concat: {
                 const int a = GET_A(ins);
-                const Value& left = stack.local(GET_B(ins));
-                const Value& right = stack.local(GET_C(ins));
+                const Value& left = stack._local(GET_B(ins));
+                const Value& right = stack._local(GET_C(ins));
                 if (!left.is_string() || !right.is_string()) {
                     char buf[128];
                     std::snprintf(buf, sizeof(buf), "ip=%d: concatenation operand must be string", ip);
@@ -2015,7 +2047,7 @@ void VM::run_until(std::size_t call_depth) {
                 joined.append(left.as_string_view());
                 joined.append(right.as_string_view());
                 Value result = make_string(joined);
-                stack.set_local(a, result);
+                stack._set_local(a, result);
                 ++ip;
                 break;
             }
@@ -2026,12 +2058,12 @@ void VM::run_until(std::size_t call_depth) {
             case Op::Not: {
                 const int a = GET_A(ins);
                 const int b = GET_B(ins);
-                const Value operand = stack.local(b);
-                Value result;
+                const Value operand = stack._local(b);
+                Value result = Value::null();
                 if (!unary(GET_OP(ins), operand, result)) {
                     return;
                 }
-                stack.set_local(a, result);
+                stack._set_local(a, result);
                 ++ip;
                 break;
             }
@@ -2045,13 +2077,13 @@ void VM::run_until(std::size_t call_depth) {
                     return;
                 }
 
-                const Value& receiver = stack.local(receiver_index);
+                const Value& receiver = stack._local(receiver_index);
                 const MemberSite& site = member_pool[site_index];
                 if (receiver.is_instance()) {
                     const ObjectInstance* instance = receiver.as_instance();
                     const Value* field = instance->find_field(site.name);
                     if (field != nullptr) {
-                        stack.set_local(destination, *field);
+                        stack._set_local(destination, *field);
                         ++ip;
                         break;
                     }
@@ -2066,9 +2098,9 @@ void VM::run_until(std::size_t call_depth) {
                 }
                 if (receiver.is_class()) {
                     const ClassObject* class_value = receiver.as_class();
-                    Value member;
+                    Value member = Value::null();
                     if (class_value->find_class_member(site.name, member)) {
-                        stack.set_local(destination, member);
+                        stack._set_local(destination, member);
                         ++ip;
                         break;
                     }
@@ -2095,7 +2127,7 @@ void VM::run_until(std::size_t call_depth) {
                     error = "ip=" + std::to_string(ip) + ": " + member_error;
                     return;
                 }
-                stack.set_local(destination, result);
+                stack._set_local(destination, result);
                 ++ip;
                 break;
             }
@@ -2109,15 +2141,15 @@ void VM::run_until(std::size_t call_depth) {
                     return;
                 }
 
-                const Value& receiver = stack.local(receiver_index);
+                const Value& receiver = stack._local(receiver_index);
                 const MemberSite& site = member_pool[site_index];
                 if (receiver.is_instance()) {
-                    receiver.as_instance()->set_field(site.name, stack.local(source_index));
+                    receiver.as_instance()->set_field(site.name, stack._local(source_index));
                     ++ip;
                     break;
                 }
                 if (receiver.is_class()) {
-                    receiver.as_class()->set_field(site.name, stack.local(source_index));
+                    receiver.as_class()->set_field(site.name, stack._local(source_index));
                     ++ip;
                     break;
                 }
@@ -2148,16 +2180,17 @@ void VM::run_until(std::size_t call_depth) {
                         error = "ip=" + std::to_string(ip) + ": too many expanded member arguments";
                         return;
                     }
+                    stack.reserve(stack.fp + base + 1 + static_cast<int>(explicit_count + varargs.size()));
                     for (std::size_t i = 0; i < varargs.size(); ++i) {
-                        stack.set_local(base + 1 + static_cast<int>(explicit_count + i), varargs[i]);
+                        stack._set_local(base + 1 + static_cast<int>(explicit_count + i), varargs[i]);
                     }
                     explicit_count += varargs.size();
                 }
 
                 // base 保存 receiver/返回值，显式参数位于 base+1 ... base+n。
                 // ensure 可能扩容，必须先于取 receiver 引用。
-                stack.local(base + static_cast<int>(explicit_count));
-                const Value& receiver = stack.local(receiver_index);
+                (void)stack._local(base + static_cast<int>(explicit_count));
+                const Value& receiver = stack._local(receiver_index);
                 if (receiver.is_instance()) {
                     ObjectInstance* instance = receiver.as_instance();
                     // 先沿 Class 继承链确定这个名字是否是 method。只有确实
@@ -2203,7 +2236,7 @@ void VM::run_until(std::size_t call_depth) {
                 }
                 if (receiver.is_class()) {
                     ClassObject* class_value = receiver.as_class();
-                    Value callee;
+                    Value callee = Value::null();
                     if (!class_value->find_class_member(site.name, callee)) {
                         error = "ip=" + std::to_string(ip) + ": class " + host_string(class_value->class_name) +
                                 " has no member '" + host_string(site.name) + "'";
@@ -2256,14 +2289,14 @@ void VM::run_until(std::size_t call_depth) {
                     return;
                 }
 
-                const Value* arguments = explicit_count == 0 ? nullptr : &stack.local(base + 1);
+                const Value* arguments = explicit_count == 0 ? nullptr : &stack._local(base + 1);
                 const char* member_error = nullptr;
                 Value result = method->function(*this, receiver, arguments, explicit_count, member_error);
                 if (member_error != nullptr) {
                     error = "ip=" + std::to_string(ip) + ": " + member_error;
                     return;
                 }
-                stack.set_local(base, result);
+                stack._set_local(base, result);
                 stack.truncate(stack.fp + base + 1);
                 ++ip;
                 break;
@@ -2278,13 +2311,13 @@ void VM::run_until(std::size_t call_depth) {
                 const int a = GET_A(ins);
                 const int b = GET_B(ins);
                 const int c = GET_C(ins);
-                const Value left = stack.local(b);
-                const Value right = stack.local(c);
-                Value result;
+                const Value left = stack._local(b);
+                const Value right = stack._local(c);
+                Value result = Value::null();
                 if (!compare(GET_OP(ins), left, right, result)) {
                     return;
                 }
-                stack.set_local(a, result);
+                stack._set_local(a, result);
                 ++ip;
                 break;
             }
@@ -2295,7 +2328,7 @@ void VM::run_until(std::size_t call_depth) {
 
             case Op::TestFalse:
             case Op::TestTrue: {
-                const Value& condition = stack.local(GET_A(ins));
+                const Value& condition = stack._local(GET_A(ins));
                 const char* err = nullptr;
                 const Value boolean = bool_eval(condition, err);
                 if (err != nullptr) {
@@ -2333,7 +2366,7 @@ void VM::run_until(std::size_t call_depth) {
                     return;
 
                 Value value = Value::from_function(closure);
-                stack.set_local(destination, value);
+                stack._set_local(destination, value);
                 ++ip;
                 break;
             }
@@ -2363,14 +2396,14 @@ void VM::run_until(std::size_t call_depth) {
                 }
 
                 Value value = Value::from_class(class_object);
-                stack.set_local(destination, value);
+                stack._set_local(destination, value);
                 ++ip;
                 break;
             }
 
             case Op::SetClassBase: {
-                const Value& class_value = stack.local(GET_A(ins));
-                const Value& base_value = stack.local(GET_B(ins));
+                const Value& class_value = stack._local(GET_A(ins));
+                const Value& base_value = stack._local(GET_B(ins));
                 if (!class_value.is_class()) {
                     error = "ip=" + std::to_string(ip) + ": inheritance target must be class";
                     return;
@@ -2393,7 +2426,7 @@ void VM::run_until(std::size_t call_depth) {
 
             case Op::NewObject: {
                 const int destination = GET_A(ins);
-                const Value& class_value = stack.local(GET_B(ins));
+                const Value& class_value = stack._local(GET_B(ins));
                 if (!class_value.is_class()) {
                     error =
                         "ip=" + std::to_string(ip) + ": new expects class value, got " + type_name(class_value.type);
@@ -2405,7 +2438,7 @@ void VM::run_until(std::size_t call_depth) {
                     return;
                 }
                 Value value = Value::from_instance(allocate<ObjectInstance>(class_value.as_class()));
-                stack.set_local(destination, value);
+                stack._set_local(destination, value);
                 ++ip;
                 break;
             }
@@ -2419,7 +2452,7 @@ void VM::run_until(std::size_t call_depth) {
                     error = buf;
                     return;
                 }
-                stack.set_local(destination, read_upvalue(*current_closure->upvalues[index]));
+                stack._set_local(destination, read_upvalue(*current_closure->upvalues[index]));
                 ++ip;
                 break;
             }
@@ -2433,7 +2466,7 @@ void VM::run_until(std::size_t call_depth) {
                     error = buf;
                     return;
                 }
-                write_upvalue(*current_closure->upvalues[index], stack.local(source));
+                write_upvalue(*current_closure->upvalues[index], stack._local(source));
                 ++ip;
                 break;
             }
@@ -2456,7 +2489,7 @@ void VM::run_until(std::size_t call_depth) {
                     error = "ip=" + std::to_string(ip) + ": undefined global '" + host_string(name) + "'";
                     return;
                 }
-                stack.set_local(destination, *value);
+                stack._set_local(destination, *value);
                 ++ip;
                 break;
             }
@@ -2467,7 +2500,7 @@ void VM::run_until(std::size_t call_depth) {
                 const Value value = static_cast<std::size_t>(index) < varargs.size()
                                         ? varargs[static_cast<std::size_t>(index)]
                                         : Value::null();
-                stack.set_local(destination, value);
+                stack._set_local(destination, value);
                 ++ip;
                 break;
             }
@@ -2492,7 +2525,7 @@ void VM::run_until(std::size_t call_depth) {
                 const int base = GET_A(ins);
                 const int function_register = GET_B(ins);
                 const int nargs = GET_C(ins);
-                const Value& callee = stack.local(function_register);
+                const Value& callee = stack._local(function_register);
                 if (!begin_value_call(thread, base, base, callee, nargs))
                     return;
                 if (current_unit != active_unit || current_function != active_function_index) {
@@ -2511,9 +2544,10 @@ void VM::run_until(std::size_t call_depth) {
                     error = "ip=" + std::to_string(ip) + ": too many expanded function arguments";
                     return;
                 }
-                const Value callee = stack.local(function_register);
+                const Value callee = stack._local(function_register);
+                stack.reserve(stack.fp + base + fixed_count + static_cast<int>(varargs.size()));
                 for (std::size_t i = 0; i < varargs.size(); ++i) {
-                    stack.set_local(base + fixed_count + static_cast<int>(i), varargs[i]);
+                    stack._set_local(base + fixed_count + static_cast<int>(i), varargs[i]);
                 }
                 const int nargs = fixed_count + static_cast<int>(varargs.size());
                 if (!begin_value_call(thread, base, base, callee, nargs))
@@ -2525,8 +2559,8 @@ void VM::run_until(std::size_t call_depth) {
             case Op::PrepareIterator: {
                 const int iterator_register = GET_A(ins);
                 const int callable_register = GET_B(ins);
-                Value iterator = stack.local(iterator_register);
-                Value callable;
+                Value iterator = stack._local(iterator_register);
+                Value callable = Value::null();
                 bool used_factory = false;
 
                 if (iterator.is_instance()) {
@@ -2538,7 +2572,7 @@ void VM::run_until(std::size_t call_depth) {
                                 iterator)) {
                             return;
                         }
-                        stack.set_local(iterator_register, iterator);
+                        stack._set_local(iterator_register, iterator);
                         used_factory = true;
                     }
                 }
@@ -2563,20 +2597,20 @@ void VM::run_until(std::size_t call_depth) {
                     return;
                 }
 
-                stack.set_local(callable_register, callable);
+                stack._set_local(callable_register, callable);
                 ++ip;
                 break;
             }
 
             case Op::CallIterator: {
                 const int base = GET_A(ins);
-                const Value iterator = stack.local(GET_B(ins));
-                const Value callable = stack.local(GET_C(ins));
+                const Value iterator = stack._local(GET_B(ins));
+                const Value callable = stack._local(GET_C(ins));
                 bool called = false;
                 if (iterator.is_function()) {
                     called = begin_closure_call(thread, base, base, callable.as_closure(), 0, "iterator");
                 } else {
-                    stack.set_local(base, iterator);
+                    stack._set_local(base, iterator);
                     called = begin_closure_call(thread, base, base, callable.as_closure(), 1, CALL_METAMETHOD_NAME);
                 }
                 if (!called) {
@@ -2616,7 +2650,10 @@ void VM::run_until(std::size_t call_depth) {
                 if (actual > expected) {
                     stack.truncate(result_start + expected);
                 } else if (actual < expected) {
-                    stack.ensure(result_start + expected - 1);
+                    stack.reserve(result_start + expected);
+                    for (int i = actual; i < expected; ++i) {
+                        stack.push(Value::null());
+                    }
                 }
                 ++ip;
                 break;

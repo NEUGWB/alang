@@ -248,7 +248,7 @@ int builtin_array_sort(VM& vm) {
     try {
         std::stable_sort(sorted->elements.begin(), sorted->elements.end(),
             [&vm](const Value& left, const Value& right) {
-                Value result;
+                Value result = Value::null();
                 if (!vm.compare(Op::Lt, left, right, result)) {
                     throw ArraySortError{};
                 }

@@ -145,6 +145,7 @@ int Compiler::allocate_registers(std::size_t count) {
     }
     const int first = active_context->next_register;
     active_context->next_register += static_cast<int>(count);
+    active_context->max_register_top = std::max(active_context->max_register_top, active_context->next_register);
     return first;
 }
 
@@ -1067,6 +1068,7 @@ std::size_t Compiler::compile_function_prototype(const std::vector<std::string>&
     }
     active_context = outer;
     active_unit->function_prototypes[prototype_index].upvalues = std::move(child.upvalues);
+    active_unit->function_prototypes[prototype_index].stack_size = static_cast<std::size_t>(child.max_register_top);
     return prototype_index;
 }
 

@@ -44,6 +44,7 @@ $librarySources = @(
     "value.cpp",
     "gc.cpp",
     "thread.cpp",
+    "stack.cpp",
     "vm.cpp",
     "array.cpp",
     "loader.cpp",

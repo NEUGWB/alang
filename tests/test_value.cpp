@@ -138,7 +138,7 @@ int main() {
     assert(child_class->inherits_from(base_class));
     assert(child_class->find_field("inherited")->as_int() == 7);
     assert(child_class->find_method("method") == base_method);
-    Value class_member;
+    Value class_member = Value::null();
     assert(child_class->find_class_member("method", class_member));
     assert(class_member.is_function());
     assert(class_member.as_closure() == base_method);

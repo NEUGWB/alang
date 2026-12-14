@@ -18,7 +18,7 @@ struct RuntimeState {
 
 struct RootNode {
     std::shared_ptr<RuntimeState> owner;
-    Value value;
+    Value value = Value::null();
 
     RootNode(std::shared_ptr<RuntimeState> owner, const Value& value) : owner(std::move(owner)), value(value) {
         this->owner->vm.add_host_root(&this->value);
@@ -180,7 +180,7 @@ CallResult Runtime::call_method(const Handle& receiver, std::string_view name, c
         ObjectInstance* instance = receiver_value.as_instance();
         ClosureObject* method = instance->find_method(name);
         const Value* field = instance->find_field(name);
-        Value callable;
+        Value callable = Value::null();
         bool pass_receiver = false;
         if (field != nullptr) {
             if (!field->is_function()) {
@@ -207,7 +207,7 @@ CallResult Runtime::call_method(const Handle& receiver, std::string_view name, c
     }
 
     if (receiver_value.is_class()) {
-        Value callable;
+        Value callable = Value::null();
         if (!receiver_value.as_class()->find_class_member(name, callable)) {
             return failure("class has no such member");
         }
@@ -301,7 +301,7 @@ Handle Runtime::member(const Handle& receiver, std::string_view name) {
         return field == nullptr ? Handle{} : make_handle(*field);
     }
     if (value.is_class()) {
-        Value member_value;
+        Value member_value = Value::null();
         return value.as_class()->find_class_member(name, member_value) ? make_handle(member_value) : Handle{};
     }
     const FieldDefinition* field = find_field(state->vm.resolve_members(value.type), name);

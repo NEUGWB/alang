@@ -4,9 +4,73 @@
 #include <cassert>
 #include <cstdio>
 #include <limits>
+#include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 using namespace alang;
+
+static_assert(!std::is_default_constructible<Value>::value);
+
+static int c_collect_with_active_stack(VM& vm) {
+    Stack& stack = vm.current_thread()->stack;
+    const int capacity = stack.capacity();
+    vm.gc.collect();
+    assert(stack.capacity() == capacity);
+    return 0;
+}
+
+static void test_stack_storage() {
+    Stack stack;
+    stack.ensure(127);
+    assert(stack.capacity() >= 128);
+    assert(stack.size() == 0);
+
+    bool rejected_read = false;
+    try {
+        (void)stack.local(0);
+    } catch (const std::out_of_range&) {
+        rejected_read = true;
+    }
+    assert(rejected_read);
+
+    stack.set_at(2, Value(static_cast<std::int64_t>(7)));
+    assert(stack.size() == 3);
+    assert(stack.at(0).is_null());
+    assert(stack.at(1).is_null());
+    assert(stack.at(2).as_int() == 7);
+    stack.truncate(0);
+
+    stack.push(Value(static_cast<std::int64_t>(1)));
+    stack.push(Value(static_cast<std::int64_t>(2)));
+    const int capacity = stack.capacity();
+    stack.truncate(1);
+    assert(stack.size() == 1);
+    assert(stack.capacity() == capacity);
+    stack.set_at(1, Value(static_cast<std::int64_t>(3)));
+    assert(stack.size() == 2);
+    assert(stack.at(1).as_int() == 3);
+
+    stack.truncate(0);
+    assert(stack.capacity() == capacity);
+
+    Stack aliasing_stack;
+    aliasing_stack.push(Value(static_cast<std::int64_t>(42)));
+    aliasing_stack.set_at(128, aliasing_stack.at(0));
+    assert(aliasing_stack.at(0).as_int() == 42);
+    assert(aliasing_stack.at(127).is_null());
+    assert(aliasing_stack.at(128).as_int() == 42);
+
+    VM vm;
+    Stack& vm_stack = vm.current_thread()->stack;
+    vm_stack.ensure(127);
+    const int reserved = vm_stack.capacity();
+    vm_stack.push(vm.make_c_function(c_collect_with_active_stack, 0));
+    assert(vm.call(0));
+    assert(vm_stack.capacity() == reserved);
+    vm.gc.collect();
+    assert(vm_stack.capacity() < reserved);
+}
 
 static int c_increment_pair(VM& vm) {
     assert(vm.current_thread()->stack.local(0).is_int());
@@ -560,6 +624,7 @@ static void test_thread_object_is_owned_by_reachable_value() {
 }
 
 int main() {
+    test_stack_storage();
     test_instruction_layout();
     test_call_add();
     test_call_multi_ret();

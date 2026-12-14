@@ -98,6 +98,7 @@ private:
     void trace_roots();
     void trace_references();
     void sweep();
+    void compact_stacks() noexcept;
 
     VM& vm;
     std::vector<Object*> objects;

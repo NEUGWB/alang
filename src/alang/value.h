@@ -128,6 +128,10 @@ struct Value {
     ValueType type;
 
 private:
+    struct NullTag {};
+
+    explicit Value(NullTag) noexcept : payload{}, type(ValueType::Null) {}
+
     template <typename T> void write_payload(const T& value) noexcept {
         static_assert(sizeof(T) <= PAYLOAD_SIZE, "value does not fit in payload");
         std::memset(payload, 0, sizeof(payload));
@@ -143,7 +147,7 @@ private:
 
 public:
     // ---- 构造 ----
-    Value() noexcept : payload{}, type(ValueType::Null) {}
+    Value() = delete;
 
     // 整数
     explicit Value(int64_t v) noexcept : payload{}, type(ValueType::Int) { write_payload(v); }
@@ -159,13 +163,13 @@ public:
     }
 
     // Null 便捷构造
-    static Value null() noexcept { return Value{}; }
+    static Value null() noexcept { return Value(NullTag{}); }
 
     static Value from_function(ClosureObject* closure) noexcept;
 
     // 从 GC 堆对象构造；这里只包装指针，不触发分配或收集。
     static Value from_object(Object* obj, ValueType t) noexcept {
-        Value v;
+        Value v = null();
         v.type = t;
         v.write_payload(obj);
         return v;
@@ -248,7 +252,7 @@ static_assert(offsetof(Value, type) == 15, "Value type must occupy the last byte
 // stores a StringValue must mark it from trace().
 class StringValue {
 public:
-    StringValue() noexcept {
+    StringValue() noexcept : value(Value::null()) {
         value.type = ValueType::ShortString;
         std::memset(value.payload, 0, sizeof(value.payload));
     }
@@ -269,7 +273,7 @@ public:
     static StringValue from_short(std::string_view source) noexcept {
         assert(source.size() <= Value::SHORT_STRING_CAPACITY);
         assert(source.find('\0') == std::string_view::npos);
-        Value result;
+        Value result = Value::null();
         result.type = ValueType::ShortString;
         std::memset(result.payload, 0, sizeof(result.payload));
         if (!source.empty()) {
@@ -494,7 +498,7 @@ const FieldDefinition* find_field(const MemberDefinition& definition, std::strin
 const MethodDefinition* find_method(const MemberDefinition& definition, std::string_view name) noexcept;
 
 // Upvalue 在函数活动时保存所属 thread 和栈的绝对下标；对应调用帧返回时，
-// 值被搬到 closed 成员。使用下标而不是 Value*，不会受 Stack::slots 扩容影响。
+// 值被搬到 closed 成员。使用下标而不是 Value*，不会受 Stack 重新分配影响。
 struct UpvalueObject final : Object {
     enum class State : std::uint8_t { Open, Closed };
 

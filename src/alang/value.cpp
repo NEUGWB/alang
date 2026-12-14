@@ -12,7 +12,7 @@ Value Value::from_string(StringObject* s) noexcept { return from_object(s, Value
 StringValue VM::make_string_value(std::string_view string) {
     // '\0' 是短字符串的长度终止符；包含内嵌零字节时仍使用堆字符串。
     if (string.size() <= Value::SHORT_STRING_CAPACITY && string.find('\0') == std::string_view::npos) {
-        Value value;
+        Value value = Value::null();
         value.type = ValueType::ShortString;
         std::memset(value.payload, 0, sizeof(value.payload));
         if (!string.empty()) {
@@ -117,7 +117,10 @@ Value string_sub_member(VM& vm, const Value& receiver, const Value* arguments, s
         return Value::null();
     }
 
-    const std::string_view string = receiver.as_string_view();
+    // Keep inline short-string storage stable if constructing the result
+    // triggers GC or otherwise changes the VM stack allocation.
+    const Value receiver_copy = receiver;
+    const std::string_view string = receiver_copy.as_string_view();
     if (string.size() > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) {
         out_error = "string size does not fit in int";
         return Value::null();

@@ -11,7 +11,7 @@ void Thread::trace(GarbageCollector& collector) {
     collector.mark(closure);
     collector.mark(current_unit);
     collector.mark(current_closure);
-    for (const Value& value : stack.slots) {
+    for (const Value& value : stack) {
         collector.mark(value);
     }
     for (const Value& value : varargs) {
@@ -71,7 +71,7 @@ Thread* thread_receiver(VM& vm) {
 
 int builtin_thread_create(VM& vm) {
     Thread& current = *vm.current_thread();
-    const Value& function = current.stack.local(0);
+    const Value function = current.stack.local(0);
     if (!function.is_function()) {
         thread_runtime_error(vm, "thread.create argument must be function");
         return 0;
@@ -110,7 +110,7 @@ int builtin_thread_run(VM& vm) {
     }
     if (thread->state == ThreadState::Ready) {
         try {
-            thread->stack.slots.reserve(argument_count > 0 ? argument_count - 1 : 0);
+            thread->stack.reserve(static_cast<int>(argument_count > 0 ? argument_count - 1 : 0));
             for (std::size_t i = 1; i < argument_count; ++i) {
                 thread->stack.push(caller.stack.local(static_cast<int>(i)));
             }

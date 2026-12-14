@@ -565,6 +565,10 @@ Thread 状态以 Class field `thread.ready`、`thread.running`、`thread.suspend
 
 函数表达式的函数体编译到独立的 `FunctionPrototype::code`，外层函数只生成 `MakeClosure`，不再需要用跳转越过内嵌函数体。所有 `Jump` 目标都是当前函数内的指令下标，不是整个 chunk 或 VM 的绝对地址；`Jump` 使用 25 位 `Ax`，条件分支统一展开为 `TestFalse`/`TestTrue` 加长 `Jump`。命名语法糖和显式匿名函数变量初始化共用这条编译路径。调用表达式先预留连续实参／结果区，再按源码顺序求值 callee 和实参；receiver 与普通实参尽量直接生成到保留区，各自额外产生的临时槽随后即可复用。若实参可能调用函数或进行成员访问，local callee 会在求值实参前快照；全部实参均无副作用时则直接读取原 local，省略该 `Move`。`CallValue` 使用连续区创建新调用帧，实际参数成为新帧的 `local[0..argument_count)`。VM 根据 closure 的 `arity` 把缺少的命名参数槽显式填成 `null`，但不截断多余实参。`ReturnValue` 和 `ReturnVararg` 直接把当前栈帧中的连续结果按重叠方向搬到调用者的返回槽，不为任意数量的返回值创建临时 `std::vector<Value>`。调用后的 `AdjustResults` 按当前上下文所需数量截断多余结果或用 `null` 补齐不足结果；调用结果已经位于表达式 checkpoint 的起始位置，不再需要额外压缩复制。
 
+编译器在每次分配 local 或临时寄存器时记录该函数达到过的最大寄存器顶部，并把结果保存为 `FunctionPrototype::stack_size`。字节码函数进入时，VM 按这个值一次性预留完整寄存器窗口；动态展开的变参若超过静态上限，再由对应调用指令显式追加预留。预留只改变 capacity，不推进逻辑 `top`，也不把整帧初始化为 `null`。某条指令首次写到 `top` 之上且跨过尚未使用的槽时，只把这些空洞补成 `null`，保证 GC 扫描区间内始终都是有效 `Value`。
+
+值栈使用自管连续内存，分别保存逻辑 `top` 与已分配 capacity；`Value` 不再提供默认构造。函数返回、结果截断和 Thread 清理通常只移动 `top`，不调用 `Value` 构造／析构，也不立即释放容量，所以下次调用可以复用已有空间。GC 完成 mark-sweep 后才检查仍存活且没有活动调用帧的 Thread：当栈容量超过最小容量且 `top <= capacity / 4` 时，尝试把物理容量收缩到 `max(64, top * 2)`；分配失败则保留原容量。正在执行 CFunction／字节码或暂停等待恢复的栈不移动，既保留即将复用的帧空间，也避免让宿主暂存的参数引用失效。GC 只追踪 `[0, top)`，被逻辑弹出的旧值不会继续作为根。VM 分派循环使用已预留的 `_local`、`_at`、`_set_local` 和 `_set_at` 内部接口；面向 CFunction 的普通 `local`/`at` 读取要求索引严格小于当前 `top`，不会隐式扩容。
+
 `CallValue` 和 `CallValueVararg` 遇到 Object 时还会执行 `__call` 分派。找到元方法后，VM 在原实参区前插入 receiver，再复用普通 Closure/CFunction 调用路径；因此字节码不需要独立的元方法调用指令，返回值数量调整也仍由原调用点的 `AdjustResults` 完成。
 
 变参字节码 closure 在进入函数时把变参部分复制到 VM 的独立 `varargs` 数组，不与 local 槽重叠。这一点很重要：变参函数和 chunk 没有命名形参，第一个普通 local 很快就可能覆盖原始 `local[0]`。`GetVararg` 按下标取单个值，越界得到 `null`；`CallValueVararg` 和 `CallMemberVararg` 把当前 `varargs` 追加到固定实参之后；`ReturnVararg` 在固定返回值之后追加全部变参。每个 `FrameInfo` 保存调用者的 `varargs` 和 `argument_count`，因此嵌套普通调用、CFunction 调用或 method 调用都不会丢失外层 `...`。
@@ -590,7 +594,7 @@ CFunction 同步执行并遵守与字节码函数一致的帧布局：命名参�
 - `open`：保存被捕获变量在值栈中的绝对下标；
 - `closed`：保存从栈槽搬出的独立 `Value`。
 
-这里保存栈下标而不是 `Value*`，所以 `std::vector<Value>` 扩容后不会留下悬空指针。同一个活动栈槽只会创建一个 open upvalue；在同一作用域中创建的多个闭包会复用它，因此能彼此观察到赋值。离开包含被捕获 local 的块时，编译器生成 `CloseUpvalues`，VM 将指定 local 槽及其后的 open upvalue 复制到 union 的 `closed` 成员；正常块尾、`break`、`continue`、循环的每次迭代结束和函数返回都遵循这条规则。编译器在整个函数编译完成后回填较早的 `return`，因此即使捕获关系在源码后部才被发现，该返回路径也会跳到 `CloseUpvalues` 与原返回指令组成的出口；完全没有被捕获 local 的函数不产生关闭指令。关闭完成后编译器恢复到进入 scope 时记录的 local 寄存器顶部，后续兄弟 scope 可以复用相同槽；若两个逃逸闭包先后捕获同一物理槽，前一个 upvalue 已经 closed，后一个会创建新的 open upvalue，二者不会串值。唯一例外是运行时错误展开：错误会绕过正常字节码控制流并直接丢弃调用帧，因此 VM 必须强制关闭该帧内仍然 open 的 upvalue。之后闭包仍访问同一个 upvalue 对象，只是访问目标从栈槽切换成了闭合值。
+这里保存栈下标而不是 `Value*`，所以值栈重新分配连续存储后不会留下悬空指针。同一个活动栈槽只会创建一个 open upvalue；在同一作用域中创建的多个闭包会复用它，因此能彼此观察到赋值。离开包含被捕获 local 的块时，编译器生成 `CloseUpvalues`，VM 将指定 local 槽及其后的 open upvalue 复制到 union 的 `closed` 成员；正常块尾、`break`、`continue`、循环的每次迭代结束和函数返回都遵循这条规则。编译器在整个函数编译完成后回填较早的 `return`，因此即使捕获关系在源码后部才被发现，该返回路径也会跳到 `CloseUpvalues` 与原返回指令组成的出口；完全没有被捕获 local 的函数不产生关闭指令。关闭完成后编译器恢复到进入 scope 时记录的 local 寄存器顶部，后续兄弟 scope 可以复用相同槽；若两个逃逸闭包先后捕获同一物理槽，前一个 upvalue 已经 closed，后一个会创建新的 open upvalue，二者不会串值。唯一例外是运行时错误展开：错误会绕过正常字节码控制流并直接丢弃调用帧，因此 VM 必须强制关闭该帧内仍然 open 的 upvalue。之后闭包仍访问同一个 upvalue 对象，只是访问目标从栈槽切换成了闭合值。
 
 函数原型的每个捕获描述符具有两种来源：
 
@@ -703,7 +707,7 @@ open upvalue 除栈绝对下标外还保存所属 thread。这样一个 closure 
 
 `allocate<T>` 在申请对象内存之前检查阈值并按需执行 mark-sweep，然后构造对象并将完整对象指针加入 GC 的 `vector`。对象地址不随 `vector` 扩容而改变；若登记指针时分配失败，刚构造的对象会立即释放。GC 对象的构造函数不得再分配其他 GC 对象，从而避免扫描半构造对象。`from_instance`、`from_class`、`from_function` 等函数只把已经分配完成的指针包装成 `Value`，不会分配或触发 GC。sweep 使用 `remove_if` 删除未标记对象并压紧指针表，存活对象的标记同时清零以供下一轮收集。
 
-GC 根包括 VM 的 main/current thread、内置 thread Class、宿主 compiled unit、全局表以及显式 `RootGuard`。每个 Thread 既按普通 Object 追踪 Class 与动态字段，也追踪入口 closure、值栈、当前 closure/compiled unit、当前变参数组、调用帧保存的 closure/compiled unit/外层变参数组和 open upvalue；open upvalue 追踪其所属 thread，closed upvalue 追踪保存的值。Class 追踪其 base、静态字段和方法 closure，普通 Object 追踪最具体的 Class 与实例字段，closure 追踪 upvalue，原生 Array 还追踪全部元素。因此继承链、Class/Object、对象字段、数组、closure 和 thread 形成的引用都能正确追踪，变参中暂存的对象也不会被提前回收。
+GC 根包括 VM 的 main/current thread、内置 thread Class、宿主 compiled unit、全局表以及显式 `RootGuard`。每个 Thread 既按普通 Object 追踪 Class 与动态字段，也追踪入口 closure、值栈 `[0, top)`、当前 closure/compiled unit、当前变参数组、调用帧保存的 closure/compiled unit/外层变参数组和 open upvalue；open upvalue 追踪其所属 thread，closed upvalue 追踪保存的值。Class 追踪其 base、静态字段和方法 closure，普通 Object 追踪最具体的 Class 与实例字段，closure 追踪 upvalue，原生 Array 还追踪全部元素。因此继承链、Class/Object、对象字段、数组、closure 和 thread 形成的引用都能正确追踪，变参中暂存的对象也不会被提前回收。
 
 单对象分配返回后若立即写入栈或全局表，不需要临时根。一个尚未进入 VM 根的对象创建完成后，如果还要继续分配其他 GC 对象，则必须在整个构建事务中使用 `auto root = vm.gc.root(object)`。closure 捕获多个 upvalue、Class 创建多个 method closure，以及原生 Class 注册都遵循这个规则。宿主持有跨分配存活的裸 `Object*` 或 `Value` 时也应使用同一 guard。
 
@@ -735,7 +739,7 @@ GC 根包括 VM 的 main/current thread、内置 thread Class、宿主 compiled 
 - `thread.h/.cpp`：独立的值栈、调用帧、open upvalue、错误与 Thread 生命周期；
 - `vm.h/.cpp`：指令格式、运行时接口和 VM 执行；
 - `array.h/.cpp`：独立的原生数组扩展及其注册入口；
-- `stack.h`：只包含较短的运行时栈操作，继续采用头文件实现。
+- `stack.h/.cpp`：自管连续内存的运行时值栈、逻辑 top、容量预留与 GC 后按需收缩。
 
 VS Code 的 `C/C++: 构建 alang 库` 任务会先把核心 `.cpp`（包括 `gc.cpp`）编译成 `build/alang.lib`；各测试编译自身及必要的测试辅助源文件，再链接该库。`C/C++: 构建 benchmark_fibonacci` 使用单独的优化版 `build/alang_release.lib`。手工构建其他宿主程序时也需要链接全部核心 `.cpp`，或链接由它们生成的静态库。
 

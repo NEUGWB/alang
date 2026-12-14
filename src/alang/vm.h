@@ -248,6 +248,9 @@ struct FunctionPrototype {
     StringValue name;
     std::uint64_t entry{0};
     std::size_t arity{0};
+    // Hand-written bytecode keeps the full register window by default.
+    // Compiler-produced prototypes overwrite this with their measured peak.
+    std::size_t stack_size{static_cast<std::size_t>(MASK_A) + 1};
     std::vector<UpvalueDescriptor> upvalues;
     bool variadic{false};
     std::vector<Instruction> code;
