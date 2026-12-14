@@ -223,17 +223,6 @@ std::string print_text(const Value& value);
 
 Value bool_eval(const Value& value, const char*& out_error);
 
-// ============================================================================
-// 运算辅助函数
-// ============================================================================
-Value arith_eval(Op op, const Value& lhs, const Value& rhs, const char*& out_error);
-
-Value bit_eval(Op op, const Value& lhs, const Value& rhs, const char*& out_error);
-
-Value unary_eval(Op op, const Value& operand, const char*& out_error);
-
-Value cmp_eval(Op op, const Value& lhs, const Value& rhs, const char*& out_error);
-
 struct UpvalueDescriptor {
     bool from_local; // true: 父函数 local；false: 父函数 upvalue
     std::uint16_t index;
@@ -320,6 +309,24 @@ private:
 
     bool invoke_unary_metamethod(const char* metamethod_name, std::string_view operation_kind, const Value& operand,
         Value& result, bool& found);
+
+    template <Op operation, auto IntegerOperation, auto FloatingOperation>
+    bool arithmetic_impl(const Value& lhs, const Value& rhs, Value& result);
+
+    template <Op operation, auto IntegerOperation, auto FloatingOperation>
+    bool execute_arithmetic_instruction(Stack& stack, int& ip, Instruction instruction);
+
+    template <Op operation> bool bitwise_impl(const Value& lhs, const Value& rhs, Value& result);
+
+    template <Op operation> bool execute_bitwise_instruction(Stack& stack, int& ip, Instruction instruction);
+
+    template <Op operation> bool unary_impl(const Value& operand, Value& result);
+
+    template <Op operation> bool execute_unary_instruction(Stack& stack, int& ip, Instruction instruction);
+
+    template <Op operation> bool compare_impl(const Value& lhs, const Value& rhs, Value& result);
+
+    template <Op operation> bool execute_comparison_instruction(Stack& stack, int& ip, Instruction instruction);
 
 public:
     MemberResolver resolve_members = member_definition;

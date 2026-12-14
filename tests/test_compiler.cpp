@@ -1064,7 +1064,8 @@ static void test_vm_globals() {
     try {
         loadfile(compiler, "compiler/compile_errors/assign_global.al");
     } catch (const CompileError& error) {
-        assignment_failed = std::string(error.what()).find("cannot assign to global '__version__'") != std::string::npos;
+        assignment_failed =
+            std::string(error.what()).find("cannot assign to global '__version__'") != std::string::npos;
     }
     assert(assignment_failed);
     const Value* unchanged_version = vm.find_global(VERSION_GLOBAL_NAME);
@@ -1547,10 +1548,25 @@ int main() {
         "'__add' field must be function");
     assert_function_runtime_error("compiler/runtime_errors/arithmetic_metamethod_invalid_direction.al",
         "int has no member 'x'");
+    assert_function_runtime_error("compiler/runtime_errors/arithmetic_non_numeric.al",
+        "arithmetic operand must be int or float");
+    assert_function_runtime_error("compiler/runtime_errors/arithmetic_object_without_metamethod.al",
+        "arithmetic operand must be int or float");
     assert_function_runtime_error("compiler/runtime_errors/bitwise_metamethod_non_function.al",
         "'__band' field must be function");
+    assert_function_runtime_error("compiler/runtime_errors/bitwise_non_int.al", "bitwise operand must be int");
+    assert_function_runtime_error("compiler/runtime_errors/bitwise_object_without_metamethod.al",
+        "bitwise operand must be int");
     assert_function_runtime_error("compiler/runtime_errors/unary_metamethod_non_function.al",
         "'__neg' field must be function");
+    assert_function_runtime_error("compiler/runtime_errors/unary_non_numeric.al",
+        "unary - operand must be int or float");
+    assert_function_runtime_error("compiler/runtime_errors/unary_object_without_metamethod.al",
+        "unary - operand must be int or float");
+    assert_function_runtime_error("compiler/runtime_errors/comparison_non_orderable.al",
+        "comparison operands must both be numeric or string");
+    assert_function_runtime_error("compiler/runtime_errors/comparison_object_without_metamethod.al",
+        "comparison operands must both be numeric or string");
     assert_function_runtime_error("compiler/runtime_errors/missing_string_member.al", "string has no member 'missing'");
     assert_function_runtime_error("compiler/runtime_errors/missing_int_member.al", "int has no member 'size'");
     assert_function_runtime_error("compiler/runtime_errors/read_method.al",

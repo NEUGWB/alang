@@ -209,30 +209,31 @@ static void test_int64_arithmetic_and_comparison_precision() {
     const Value lower(exactly_representable);
     const Value upper(exactly_representable + 1);
     const Value one(static_cast<std::int64_t>(1));
-    const char* error = nullptr;
 
-    const Value sum = arith_eval(Op::Add, lower, one, error);
-    assert(error == nullptr);
+    VM vm;
+    Value sum = Value::null();
+    assert(vm.arithmetic(Op::Add, lower, one, sum));
     assert(sum.is_int());
     assert(sum.as_int() == exactly_representable + 1);
 
-    assert(!cmp_eval(Op::Eq, lower, upper, error).as_bool());
-    assert(error == nullptr);
-    assert(cmp_eval(Op::Lt, lower, upper, error).as_bool());
-    assert(error == nullptr);
+    Value comparison = Value::null();
+    assert(vm.compare(Op::Eq, lower, upper, comparison));
+    assert(!comparison.as_bool());
+    assert(vm.compare(Op::Lt, lower, upper, comparison));
+    assert(comparison.as_bool());
 
     const Value rounded_float(static_cast<double>(exactly_representable));
-    assert(!cmp_eval(Op::Eq, upper, rounded_float, error).as_bool());
-    assert(error == nullptr);
-    assert(cmp_eval(Op::Gt, upper, rounded_float, error).as_bool());
-    assert(error == nullptr);
+    assert(vm.compare(Op::Eq, upper, rounded_float, comparison));
+    assert(!comparison.as_bool());
+    assert(vm.compare(Op::Gt, upper, rounded_float, comparison));
+    assert(comparison.as_bool());
 
     const Value max_int(std::numeric_limits<std::int64_t>::max());
     const Value rounded_above_max(static_cast<double>(std::numeric_limits<std::int64_t>::max()));
-    assert(!cmp_eval(Op::Eq, max_int, rounded_above_max, error).as_bool());
-    assert(error == nullptr);
-    assert(cmp_eval(Op::Lt, max_int, rounded_above_max, error).as_bool());
-    assert(error == nullptr);
+    assert(vm.compare(Op::Eq, max_int, rounded_above_max, comparison));
+    assert(!comparison.as_bool());
+    assert(vm.compare(Op::Lt, max_int, rounded_above_max, comparison));
+    assert(comparison.as_bool());
 }
 
 static void test_call_function_value() {

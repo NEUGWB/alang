@@ -241,149 +241,122 @@ Value bool_eval(const Value& value, const char*& out_error) {
     return Value::null();
 }
 
-Value arith_eval(Op op, const Value& lhs, const Value& rhs, const char*& out_error) {
-    out_error = nullptr;
-    if (!both_number_types(lhs.type, rhs.type)) {
-        out_error = "arithmetic operand must be int or float";
+namespace {
+
+template <typename T> Value arithmetic_add(T left, T right, const char*&) { return Value(left + right); }
+
+template <typename T> Value arithmetic_subtract(T left, T right, const char*&) { return Value(left - right); }
+
+template <typename T> Value arithmetic_multiply(T left, T right, const char*&) { return Value(left * right); }
+
+template <typename T> Value arithmetic_divide(T left, T right, const char*& out_error) {
+    if (right == T{}) {
+        out_error = "division by zero";
         return Value::null();
     }
+    return Value(left / right);
+}
 
+template <typename T> Value arithmetic_floor_divide(T left, T right, const char*& out_error) {
+    if (right == T{}) {
+        out_error = "division by zero";
+        return Value::null();
+    }
+    if constexpr (std::is_integral<T>::value) {
+        if (left == std::numeric_limits<T>::min() && right == -1) {
+            out_error = "integer division overflow";
+            return Value::null();
+        }
+        T quotient = left / right;
+        const T remainder = left % right;
+        if (remainder != 0 && ((remainder < 0) != (right < 0))) {
+            --quotient;
+        }
+        return Value(quotient);
+    } else {
+        return Value(std::floor(left / right));
+    }
+}
+
+template <typename T> Value arithmetic_modulo(T left, T right, const char*& out_error) {
+    if (right == T{}) {
+        out_error = "division by zero";
+        return Value::null();
+    }
+    if constexpr (std::is_integral<T>::value) {
+        if (left == std::numeric_limits<T>::min() && right == -1) {
+            out_error = "integer division overflow";
+            return Value::null();
+        }
+        T quotient = left / right;
+        const T remainder = left % right;
+        if (remainder != 0 && ((remainder < 0) != (right < 0))) {
+            --quotient;
+        }
+        return Value(left - quotient * right);
+    } else {
+        const T quotient = std::floor(left / right);
+        return Value(left - quotient * right);
+    }
+}
+
+template <auto IntegerOperation, auto FloatingOperation>
+Value _arith_eval(const Value& lhs, const Value& rhs, const char*& out_error) {
+    out_error = nullptr;
     const uint8_t operand_types = value_type_bits(lhs.type) | value_type_bits(rhs.type);
     if (operand_types != value_type_bits(ValueType::Float)) {
-        const std::int64_t left = lhs.as_int();
-        const std::int64_t right = rhs.as_int();
-        switch (op) {
-            case Op::Add:
-                return Value(left + right);
-            case Op::Sub:
-                return Value(left - right);
-            case Op::Mul:
-                return Value(left * right);
-            case Op::Div:
-                if (right == 0) {
-                    out_error = "division by zero";
-                    return Value::null();
-                }
-                return Value(left / right);
-            case Op::IDiv:
-            case Op::Mod: {
-                if (right == 0) {
-                    out_error = "division by zero";
-                    return Value::null();
-                }
-                if (left == std::numeric_limits<std::int64_t>::min() && right == -1) {
-                    out_error = "integer division overflow";
-                    return Value::null();
-                }
-                std::int64_t quotient = left / right;
-                const std::int64_t remainder = left % right;
-                if (remainder != 0 && ((remainder < 0) != (right < 0))) {
-                    --quotient;
-                }
-                return op == Op::IDiv ? Value(quotient) : Value(left - quotient * right);
-            }
-            default:
-                out_error = "unknown arithmetic operator";
-                return Value::null();
-        }
+        return IntegerOperation(lhs.as_int(), rhs.as_int(), out_error);
     }
 
-    const bool lf = lhs.is_float();
-    const bool rf = rhs.is_float();
-    const double left = lf ? lhs.as_float() : static_cast<double>(lhs.as_int());
-    const double right = rf ? rhs.as_float() : static_cast<double>(rhs.as_int());
-    switch (op) {
-        case Op::Add:
-            return Value(left + right);
-        case Op::Sub:
-            return Value(left - right);
-        case Op::Mul:
-            return Value(left * right);
-        case Op::Div:
-            if (right == 0.0) {
-                out_error = "division by zero";
-                return Value::null();
-            }
-            return Value(left / right);
-        case Op::IDiv:
-        case Op::Mod: {
-            if (right == 0.0) {
-                out_error = "division by zero";
-                return Value::null();
-            }
-            const double quotient = std::floor(left / right);
-            return op == Op::IDiv ? Value(quotient) : Value(left - quotient * right);
-        }
-        default:
-            out_error = "unknown arithmetic operator";
-            return Value::null();
-    }
+    const double left = lhs.is_float() ? lhs.as_float() : static_cast<double>(lhs.as_int());
+    const double right = rhs.is_float() ? rhs.as_float() : static_cast<double>(rhs.as_int());
+    return FloatingOperation(left, right, out_error);
 }
 
-Value bit_eval(Op op, const Value& lhs, const Value& rhs, const char*& out_error) {
+} // namespace
+
+template <Op operation> Value _bit_eval(const Value& lhs, const Value& rhs, const char*& out_error) {
     out_error = nullptr;
-    if (!lhs.is_int() || !rhs.is_int()) {
-        out_error = "bitwise operand must be int";
-        return Value::null();
-    }
     const std::int64_t left = lhs.as_int();
     const std::int64_t right = rhs.as_int();
-    switch (op) {
-        case Op::BitAnd:
-            return Value(left & right);
-        case Op::BitOr:
-            return Value(left | right);
-        case Op::BitXor:
-            return Value(left ^ right);
-        case Op::Shl:
-        case Op::Shr:
-            if (right < 0 || right >= 64) {
-                out_error = "shift count must be between 0 and 63";
-                return Value::null();
-            }
-            return op == Op::Shl ? Value(left << right) : Value(left >> right);
-        default:
-            out_error = "unknown bitwise operator";
+    if constexpr (operation == Op::BitAnd) {
+        return Value(left & right);
+    } else if constexpr (operation == Op::BitOr) {
+        return Value(left | right);
+    } else if constexpr (operation == Op::BitXor) {
+        return Value(left ^ right);
+    } else {
+        if (right < 0 || right >= 64) {
+            out_error = "shift count must be between 0 and 63";
             return Value::null();
+        }
+        if constexpr (operation == Op::Shl) {
+            return Value(left << right);
+        } else {
+            return Value(left >> right);
+        }
     }
 }
 
-Value unary_eval(Op op, const Value& operand, const char*& out_error) {
+template <Op operation> Value _unary_eval(const Value& operand, const char*& out_error) {
     out_error = nullptr;
-    switch (op) {
-        case Op::Positive:
-            if (operand.is_int())
-                return Value(operand.as_int());
-            if (operand.is_float())
-                return Value(operand.as_float());
-            out_error = "unary + operand must be int or float";
-            break;
-        case Op::Negative:
-            if (operand.is_int()) {
-                if (operand.as_int() == std::numeric_limits<std::int64_t>::min()) {
-                    out_error = "integer negation overflow";
-                    break;
-                }
-                return Value(-operand.as_int());
+    if constexpr (operation == Op::Positive) {
+        return operand.is_int() ? Value(operand.as_int()) : Value(operand.as_float());
+    } else if constexpr (operation == Op::Negative) {
+        if (operand.is_int()) {
+            if (operand.as_int() == std::numeric_limits<std::int64_t>::min()) {
+                out_error = "integer negation overflow";
+                return Value::null();
             }
-            if (operand.is_float())
-                return Value(-operand.as_float());
-            out_error = "unary - operand must be int or float";
-            break;
-        case Op::BitNot:
-            if (operand.is_int())
-                return Value(~operand.as_int());
-            out_error = "unary ~ operand must be int";
-            break;
-        case Op::Not: {
-            Value boolean = bool_eval(operand, out_error);
-            return out_error == nullptr ? Value(!boolean.as_bool()) : Value::null();
+            return Value(-operand.as_int());
         }
-        default:
-            out_error = "unknown unary operator";
-            break;
+        return Value(-operand.as_float());
+    } else if constexpr (operation == Op::BitNot) {
+        return Value(~operand.as_int());
+    } else {
+        Value boolean = bool_eval(operand, out_error);
+        return out_error == nullptr ? Value(!boolean.as_bool()) : Value::null();
     }
-    return Value::null();
 }
 
 enum class NumericOrder {
@@ -446,88 +419,70 @@ NumericOrder compare_numeric(const Value& lhs, const Value& rhs) noexcept {
     return left < right ? NumericOrder::Less : left > right ? NumericOrder::Greater : NumericOrder::Equal;
 }
 
-Value cmp_eval(Op op, const Value& lhs, const Value& rhs, const char*& out_error) {
-    out_error = nullptr;
+bool values_equal(const Value& lhs, const Value& rhs) {
     const bool numeric = both_number_types(lhs.type, rhs.type);
-    if (op == Op::Eq || op == Op::Ne) {
-        bool equal = false;
-        if (numeric) {
-            equal = compare_numeric(lhs, rhs) == NumericOrder::Equal;
-        } else if (lhs.is_string() && rhs.is_string()) {
-            equal = lhs.as_string_view() == rhs.as_string_view();
-        } else if (lhs.type == rhs.type) {
-            switch (lhs.type) {
-                case ValueType::Null:
-                    equal = true;
-                    break;
-                case ValueType::Bool:
-                    equal = lhs.as_bool() == rhs.as_bool();
-                    break;
-                case ValueType::Function:
-                case ValueType::CFunction:
-                    equal = lhs.as_closure() == rhs.as_closure();
-                    break;
-                case ValueType::Bytes:
-                case ValueType::Class:
-                case ValueType::Object:
-                    equal = lhs.as_object() == rhs.as_object();
-                    break;
-                case ValueType::Int:
-                case ValueType::Float:
-                    break;
-                case ValueType::ShortString:
-                case ValueType::String:
-                    break; // 已由上面的统一字符串分支处理
-            }
-        }
-        return Value(op == Op::Eq ? equal : !equal);
+    if (numeric) {
+        return compare_numeric(lhs, rhs) == NumericOrder::Equal;
+    }
+    if (lhs.is_string() && rhs.is_string()) {
+        return lhs.as_string_view() == rhs.as_string_view();
+    }
+    if (lhs.type != rhs.type) {
+        return false;
     }
 
-    bool result = false;
-    if (numeric) {
-        const NumericOrder order = compare_numeric(lhs, rhs);
-        switch (op) {
-            case Op::Lt:
-                result = order == NumericOrder::Less;
-                break;
-            case Op::Le:
-                result = order == NumericOrder::Less || order == NumericOrder::Equal;
-                break;
-            case Op::Gt:
-                result = order == NumericOrder::Greater;
-                break;
-            case Op::Ge:
-                result = order == NumericOrder::Greater || order == NumericOrder::Equal;
-                break;
-            default:
-                out_error = "unknown comparison operator";
-                return Value::null();
+    switch (lhs.type) {
+        case ValueType::Null:
+            return true;
+        case ValueType::Bool:
+            return lhs.as_bool() == rhs.as_bool();
+        case ValueType::Function:
+        case ValueType::CFunction:
+            return lhs.as_closure() == rhs.as_closure();
+        case ValueType::Bytes:
+        case ValueType::Class:
+        case ValueType::Object:
+            return lhs.as_object() == rhs.as_object();
+        case ValueType::Int:
+        case ValueType::Float:
+        case ValueType::ShortString:
+        case ValueType::String:
+            return false;
+    }
+    return false;
+}
+
+template <Op operation> Value _cmp_eval(const Value& lhs, const Value& rhs) {
+    if constexpr (operation == Op::Eq) {
+        return Value(values_equal(lhs, rhs));
+    } else if constexpr (operation == Op::Ne) {
+        return Value(!values_equal(lhs, rhs));
+    } else {
+        if (both_number_types(lhs.type, rhs.type)) {
+            const NumericOrder order = compare_numeric(lhs, rhs);
+            if constexpr (operation == Op::Lt) {
+                return Value(order == NumericOrder::Less);
+            } else if constexpr (operation == Op::Le) {
+                return Value(order == NumericOrder::Less || order == NumericOrder::Equal);
+            } else if constexpr (operation == Op::Gt) {
+                return Value(order == NumericOrder::Greater);
+            } else {
+                return Value(order == NumericOrder::Greater || order == NumericOrder::Equal);
+            }
         }
-    } else if (lhs.is_string() && rhs.is_string()) {
+
         const std::string_view left = lhs.as_string_view();
         const std::string_view right = rhs.as_string_view();
-        switch (op) {
-            case Op::Lt:
-                result = left < right;
-                break;
-            case Op::Le:
-                result = left <= right;
-                break;
-            case Op::Gt:
-                result = left > right;
-                break;
-            case Op::Ge:
-                result = left >= right;
-                break;
-            default:
-                out_error = "unknown comparison operator";
-                return Value::null();
+        if constexpr (operation == Op::Lt) {
+            return Value(left < right);
+        } else if constexpr (operation == Op::Le) {
+            return Value(left <= right);
+        } else if constexpr (operation == Op::Gt) {
+            return Value(left > right);
+        } else {
+            return Value(left >= right);
         }
-    } else {
-        out_error = "comparison operands must both be numeric or string";
-        return Value::null();
     }
-    return Value(result);
 }
 
 int builtin_print(VM& vm) {
@@ -1522,164 +1477,215 @@ bool VM::invoke_unary_metamethod(const char* metamethod_name, std::string_view o
     return invoke_metamethod(callable, metamethod_name, operation_kind, arguments, 1, result);
 }
 
-bool VM::arithmetic(Op op, const Value& lhs, const Value& rhs, Value& result) {
+template <Op operation, auto IntegerOperation, auto FloatingOperation>
+bool VM::arithmetic_impl(const Value& lhs, const Value& rhs, Value& result) {
     Thread& thread = *active_thread;
     ErrorSink error(thread);
     const int caller_ip = thread.ip;
     const Value left = lhs;
     const Value right = rhs;
 
-    const auto arithmetic_builtin = [&]() {
+    if (both_number_types(left.type, right.type)) {
         const char* arithmetic_error = nullptr;
-        result = arith_eval(op, left, right, arithmetic_error);
+        result = _arith_eval<IntegerOperation, FloatingOperation>(left, right, arithmetic_error);
         if (arithmetic_error != nullptr) {
             error = "ip=" + std::to_string(caller_ip) + ": " + arithmetic_error;
             return false;
         }
         return true;
-    };
-
-    if (both_number_types(left.type, right.type)) {
-        return arithmetic_builtin();
     }
 
     const char* metamethod_name = nullptr;
-    switch (op) {
-        case Op::Add:
-            metamethod_name = ADD_METAMETHOD_NAME;
-            break;
-        case Op::Sub:
-            metamethod_name = SUBTRACT_METAMETHOD_NAME;
-            break;
-        case Op::Mul:
-            metamethod_name = MULTIPLY_METAMETHOD_NAME;
-            break;
-        case Op::Div:
-            metamethod_name = DIVIDE_METAMETHOD_NAME;
-            break;
-        case Op::IDiv:
-            metamethod_name = INTEGER_DIVIDE_METAMETHOD_NAME;
-            break;
-        case Op::Mod:
-            metamethod_name = MODULO_METAMETHOD_NAME;
-            break;
-        default:
-            error = "ip=" + std::to_string(caller_ip) + ": unknown arithmetic operator";
-            return false;
+    if constexpr (operation == Op::Add) {
+        metamethod_name = ADD_METAMETHOD_NAME;
+    } else if constexpr (operation == Op::Sub) {
+        metamethod_name = SUBTRACT_METAMETHOD_NAME;
+    } else if constexpr (operation == Op::Mul) {
+        metamethod_name = MULTIPLY_METAMETHOD_NAME;
+    } else if constexpr (operation == Op::Div) {
+        metamethod_name = DIVIDE_METAMETHOD_NAME;
+    } else if constexpr (operation == Op::IDiv) {
+        metamethod_name = INTEGER_DIVIDE_METAMETHOD_NAME;
+    } else if constexpr (operation == Op::Mod) {
+        metamethod_name = MODULO_METAMETHOD_NAME;
     }
 
     if (!left.is_instance() && !right.is_instance()) {
-        return arithmetic_builtin();
+        error = "ip=" + std::to_string(caller_ip) + ": arithmetic operand must be int or float";
+        return false;
     }
 
     bool found = false;
     if (!invoke_binary_metamethod(metamethod_name, "arithmetic", left, right, result, found)) {
         return false;
     }
-    return found ? true : arithmetic_builtin();
+    if (!found) {
+        error = "ip=" + std::to_string(caller_ip) + ": arithmetic operand must be int or float";
+        return false;
+    }
+    return true;
 }
 
-bool VM::bitwise(Op op, const Value& lhs, const Value& rhs, Value& result) {
+bool VM::arithmetic(Op op, const Value& lhs, const Value& rhs, Value& result) {
+    switch (op) {
+        case Op::Add:
+            return arithmetic_impl<Op::Add, arithmetic_add<std::int64_t>, arithmetic_add<double>>(lhs, rhs, result);
+        case Op::Sub:
+            return arithmetic_impl<Op::Sub, arithmetic_subtract<std::int64_t>, arithmetic_subtract<double>>(lhs, rhs,
+                result);
+        case Op::Mul:
+            return arithmetic_impl<Op::Mul, arithmetic_multiply<std::int64_t>, arithmetic_multiply<double>>(lhs, rhs,
+                result);
+        case Op::Div:
+            return arithmetic_impl<Op::Div, arithmetic_divide<std::int64_t>, arithmetic_divide<double>>(lhs, rhs,
+                result);
+        case Op::IDiv:
+            return arithmetic_impl<Op::IDiv, arithmetic_floor_divide<std::int64_t>, arithmetic_floor_divide<double>>(
+                lhs, rhs, result);
+        case Op::Mod:
+            return arithmetic_impl<Op::Mod, arithmetic_modulo<std::int64_t>, arithmetic_modulo<double>>(lhs, rhs,
+                result);
+        default:
+            active_thread->set_error("ip=" + std::to_string(active_thread->ip) + ": unknown arithmetic operator");
+            return false;
+    }
+}
+
+template <Op operation, auto IntegerOperation, auto FloatingOperation>
+bool VM::execute_arithmetic_instruction(Stack& stack, int& ip, Instruction instruction) {
+    const int a = GET_A(instruction);
+    const int b = GET_B(instruction);
+    const int c = GET_C(instruction);
+    const Value left = stack._local(b);
+    const Value right = stack._local(c);
+    Value result = Value::null();
+    if (!arithmetic_impl<operation, IntegerOperation, FloatingOperation>(left, right, result)) {
+        return false;
+    }
+    stack._set_local(a, result);
+    ++ip;
+    return true;
+}
+
+template <Op operation> bool VM::bitwise_impl(const Value& lhs, const Value& rhs, Value& result) {
     Thread& thread = *active_thread;
     ErrorSink error(thread);
     const int caller_ip = thread.ip;
     const Value left = lhs;
     const Value right = rhs;
 
-    const auto bitwise_builtin = [&]() {
+    if (left.is_int() && right.is_int()) {
         const char* bitwise_error = nullptr;
-        result = bit_eval(op, left, right, bitwise_error);
+        result = _bit_eval<operation>(left, right, bitwise_error);
         if (bitwise_error != nullptr) {
             error = "ip=" + std::to_string(caller_ip) + ": " + bitwise_error;
             return false;
         }
         return true;
-    };
-
-    if (left.is_int() && right.is_int()) {
-        return bitwise_builtin();
     }
 
     const char* metamethod_name = nullptr;
-    switch (op) {
-        case Op::BitAnd:
-            metamethod_name = BIT_AND_METAMETHOD_NAME;
-            break;
-        case Op::BitOr:
-            metamethod_name = BIT_OR_METAMETHOD_NAME;
-            break;
-        case Op::BitXor:
-            metamethod_name = BIT_XOR_METAMETHOD_NAME;
-            break;
-        case Op::Shl:
-            metamethod_name = SHIFT_LEFT_METAMETHOD_NAME;
-            break;
-        case Op::Shr:
-            metamethod_name = SHIFT_RIGHT_METAMETHOD_NAME;
-            break;
-        default:
-            error = "ip=" + std::to_string(caller_ip) + ": unknown bitwise operator";
-            return false;
+    if constexpr (operation == Op::BitAnd) {
+        metamethod_name = BIT_AND_METAMETHOD_NAME;
+    } else if constexpr (operation == Op::BitOr) {
+        metamethod_name = BIT_OR_METAMETHOD_NAME;
+    } else if constexpr (operation == Op::BitXor) {
+        metamethod_name = BIT_XOR_METAMETHOD_NAME;
+    } else if constexpr (operation == Op::Shl) {
+        metamethod_name = SHIFT_LEFT_METAMETHOD_NAME;
+    } else if constexpr (operation == Op::Shr) {
+        metamethod_name = SHIFT_RIGHT_METAMETHOD_NAME;
     }
 
     if (!left.is_instance() && !right.is_instance()) {
-        return bitwise_builtin();
+        error = "ip=" + std::to_string(caller_ip) + ": bitwise operand must be int";
+        return false;
     }
 
     bool found = false;
     if (!invoke_binary_metamethod(metamethod_name, "bitwise", left, right, result, found)) {
         return false;
     }
-    return found ? true : bitwise_builtin();
+    if (!found) {
+        error = "ip=" + std::to_string(caller_ip) + ": bitwise operand must be int";
+        return false;
+    }
+    return true;
 }
 
-bool VM::unary(Op op, const Value& operand, Value& result) {
+bool VM::bitwise(Op op, const Value& lhs, const Value& rhs, Value& result) {
+    switch (op) {
+        case Op::BitAnd:
+            return bitwise_impl<Op::BitAnd>(lhs, rhs, result);
+        case Op::BitOr:
+            return bitwise_impl<Op::BitOr>(lhs, rhs, result);
+        case Op::BitXor:
+            return bitwise_impl<Op::BitXor>(lhs, rhs, result);
+        case Op::Shl:
+            return bitwise_impl<Op::Shl>(lhs, rhs, result);
+        case Op::Shr:
+            return bitwise_impl<Op::Shr>(lhs, rhs, result);
+        default:
+            active_thread->set_error("ip=" + std::to_string(active_thread->ip) + ": unknown bitwise operator");
+            return false;
+    }
+}
+
+template <Op operation> bool VM::execute_bitwise_instruction(Stack& stack, int& ip, Instruction instruction) {
+    const int a = GET_A(instruction);
+    const Value left = stack._local(GET_B(instruction));
+    const Value right = stack._local(GET_C(instruction));
+    Value result = Value::null();
+    if (!bitwise_impl<operation>(left, right, result)) {
+        return false;
+    }
+    stack._set_local(a, result);
+    ++ip;
+    return true;
+}
+
+template <Op operation> bool VM::unary_impl(const Value& operand, Value& result) {
     Thread& thread = *active_thread;
     ErrorSink error(thread);
     const int caller_ip = thread.ip;
     const Value value = operand;
 
-    const auto unary_builtin = [&]() {
+    bool use_builtin = false;
+    if constexpr (operation == Op::Positive || operation == Op::Negative) {
+        use_builtin = is_number_type(value.type);
+    } else if constexpr (operation == Op::BitNot) {
+        use_builtin = value.is_int();
+    } else {
+        use_builtin = !value.is_instance();
+    }
+    if (use_builtin) {
         const char* unary_error = nullptr;
-        result = unary_eval(op, value, unary_error);
+        result = _unary_eval<operation>(value, unary_error);
         if (unary_error != nullptr) {
             error = "ip=" + std::to_string(caller_ip) + ": " + unary_error;
             return false;
         }
         return true;
-    };
-
-    if ((op == Op::Positive || op == Op::Negative) && is_number_type(value.type)) {
-        return unary_builtin();
-    }
-    if (op == Op::BitNot && value.is_int()) {
-        return unary_builtin();
-    }
-    if (op == Op::Not && !value.is_instance()) {
-        return unary_builtin();
     }
 
     const char* metamethod_name = nullptr;
-    switch (op) {
-        case Op::Positive:
-            metamethod_name = POSITIVE_METAMETHOD_NAME;
-            break;
-        case Op::Negative:
-            metamethod_name = NEGATIVE_METAMETHOD_NAME;
-            break;
-        case Op::BitNot:
-            metamethod_name = BIT_NOT_METAMETHOD_NAME;
-            break;
-        case Op::Not:
-            metamethod_name = NOT_METAMETHOD_NAME;
-            break;
-        default:
-            error = "ip=" + std::to_string(caller_ip) + ": unknown unary operator";
-            return false;
+    const char* unsupported_error = nullptr;
+    if constexpr (operation == Op::Positive) {
+        metamethod_name = POSITIVE_METAMETHOD_NAME;
+        unsupported_error = "unary + operand must be int or float";
+    } else if constexpr (operation == Op::Negative) {
+        metamethod_name = NEGATIVE_METAMETHOD_NAME;
+        unsupported_error = "unary - operand must be int or float";
+    } else if constexpr (operation == Op::BitNot) {
+        metamethod_name = BIT_NOT_METAMETHOD_NAME;
+        unsupported_error = "unary ~ operand must be int";
+    } else {
+        metamethod_name = NOT_METAMETHOD_NAME;
     }
 
     if (!value.is_instance()) {
-        return unary_builtin();
+        error = "ip=" + std::to_string(caller_ip) + ": " + unsupported_error;
+        return false;
     }
 
     bool found = false;
@@ -1687,72 +1693,89 @@ bool VM::unary(Op op, const Value& operand, Value& result) {
         return false;
     }
     if (!found) {
-        return unary_builtin();
+        if constexpr (operation == Op::Not) {
+            result = Value(false);
+            return true;
+        } else {
+            error = "ip=" + std::to_string(caller_ip) + ": " + unsupported_error;
+            return false;
+        }
     }
-    if (op != Op::Not) {
+    if constexpr (operation != Op::Not) {
+        return true;
+    } else {
+        const char* conversion_error = nullptr;
+        result = bool_eval(result, conversion_error);
+        if (conversion_error != nullptr) {
+            error = "ip=" + std::to_string(caller_ip) + ": logical-not metamethod result " + conversion_error;
+            return false;
+        }
         return true;
     }
+}
 
-    const char* conversion_error = nullptr;
-    result = bool_eval(result, conversion_error);
-    if (conversion_error != nullptr) {
-        error = "ip=" + std::to_string(caller_ip) + ": logical-not metamethod result " + conversion_error;
+bool VM::unary(Op op, const Value& operand, Value& result) {
+    switch (op) {
+        case Op::Positive:
+            return unary_impl<Op::Positive>(operand, result);
+        case Op::Negative:
+            return unary_impl<Op::Negative>(operand, result);
+        case Op::BitNot:
+            return unary_impl<Op::BitNot>(operand, result);
+        case Op::Not:
+            return unary_impl<Op::Not>(operand, result);
+        default:
+            active_thread->set_error("ip=" + std::to_string(active_thread->ip) + ": unknown unary operator");
+            return false;
+    }
+}
+
+template <Op operation> bool VM::execute_unary_instruction(Stack& stack, int& ip, Instruction instruction) {
+    const int a = GET_A(instruction);
+    const Value operand = stack._local(GET_B(instruction));
+    Value result = Value::null();
+    if (!unary_impl<operation>(operand, result)) {
         return false;
     }
+    stack._set_local(a, result);
+    ++ip;
     return true;
 }
 
-bool VM::compare(Op op, const Value& lhs, const Value& rhs, Value& result) {
+template <Op operation> bool VM::compare_impl(const Value& lhs, const Value& rhs, Value& result) {
     Thread& thread = *active_thread;
     ErrorSink error(thread);
     const int caller_ip = thread.ip;
 
-    const auto compare_builtin = [&]() {
-        const char* comparison_error = nullptr;
-        result = cmp_eval(op, lhs, rhs, comparison_error);
-        if (comparison_error != nullptr) {
-            error = "ip=" + std::to_string(caller_ip) + ": " + comparison_error;
-            return false;
-        }
-        return true;
-    };
+    constexpr bool equality = operation == Op::Eq || operation == Op::Ne;
+    const bool builtin_ordering = both_number_types(lhs.type, rhs.type) || (lhs.is_string() && rhs.is_string());
 
     if (!lhs.is_instance() && !rhs.is_instance()) {
-        return compare_builtin();
+        if constexpr (equality) {
+            result = _cmp_eval<operation>(lhs, rhs);
+            return true;
+        } else {
+            if (builtin_ordering) {
+                result = _cmp_eval<operation>(lhs, rhs);
+                return true;
+            }
+            error = "ip=" + std::to_string(caller_ip) + ": comparison operands must both be numeric or string";
+            return false;
+        }
     }
 
     const char* metamethod_name = nullptr;
-    bool swap_operands = false;
-    bool negate_result = false;
-    switch (op) {
-        case Op::Eq:
-            metamethod_name = EQUAL_METAMETHOD_NAME;
-            break;
-        case Op::Ne:
-            metamethod_name = EQUAL_METAMETHOD_NAME;
-            negate_result = true;
-            break;
-        case Op::Lt:
-            metamethod_name = LESS_METAMETHOD_NAME;
-            break;
-        case Op::Le:
-            metamethod_name = LESS_EQUAL_METAMETHOD_NAME;
-            break;
-        case Op::Gt:
-            metamethod_name = LESS_METAMETHOD_NAME;
-            swap_operands = true;
-            break;
-        case Op::Ge:
-            metamethod_name = LESS_EQUAL_METAMETHOD_NAME;
-            swap_operands = true;
-            break;
-        default:
-            error = "ip=" + std::to_string(caller_ip) + ": unknown comparison operator";
-            return false;
+    if constexpr (operation == Op::Eq || operation == Op::Ne) {
+        metamethod_name = EQUAL_METAMETHOD_NAME;
+    } else if constexpr (operation == Op::Lt || operation == Op::Gt) {
+        metamethod_name = LESS_METAMETHOD_NAME;
+    } else {
+        metamethod_name = LESS_EQUAL_METAMETHOD_NAME;
     }
 
-    const Value meta_left = swap_operands ? rhs : lhs;
-    const Value meta_right = swap_operands ? lhs : rhs;
+    constexpr bool swap_operands = operation == Op::Gt || operation == Op::Ge;
+    const Value& meta_left = swap_operands ? rhs : lhs;
+    const Value& meta_right = swap_operands ? lhs : rhs;
     Value metamethod_result = Value::null();
     bool found = false;
     if (!invoke_binary_metamethod(metamethod_name, "comparison", meta_left, meta_right, metamethod_result, found)) {
@@ -1765,13 +1788,56 @@ bool VM::compare(Op op, const Value& lhs, const Value& rhs, Value& result) {
             error = "ip=" + std::to_string(caller_ip) + ": comparison metamethod result " + conversion_error;
             return false;
         }
-        if (negate_result) {
+        if constexpr (operation == Op::Ne) {
             result = Value(!result.as_bool());
         }
         return true;
     }
 
-    return compare_builtin();
+    if constexpr (equality) {
+        result = _cmp_eval<operation>(lhs, rhs);
+        return true;
+    } else {
+        if (builtin_ordering) {
+            result = _cmp_eval<operation>(lhs, rhs);
+            return true;
+        }
+        error = "ip=" + std::to_string(caller_ip) + ": comparison operands must both be numeric or string";
+        return false;
+    }
+}
+
+bool VM::compare(Op op, const Value& lhs, const Value& rhs, Value& result) {
+    switch (op) {
+        case Op::Eq:
+            return compare_impl<Op::Eq>(lhs, rhs, result);
+        case Op::Ne:
+            return compare_impl<Op::Ne>(lhs, rhs, result);
+        case Op::Lt:
+            return compare_impl<Op::Lt>(lhs, rhs, result);
+        case Op::Le:
+            return compare_impl<Op::Le>(lhs, rhs, result);
+        case Op::Gt:
+            return compare_impl<Op::Gt>(lhs, rhs, result);
+        case Op::Ge:
+            return compare_impl<Op::Ge>(lhs, rhs, result);
+        default:
+            active_thread->set_error("ip=" + std::to_string(active_thread->ip) + ": unknown comparison operator");
+            return false;
+    }
+}
+
+template <Op operation> bool VM::execute_comparison_instruction(Stack& stack, int& ip, Instruction instruction) {
+    const int a = GET_A(instruction);
+    const Value left = stack._local(GET_B(instruction));
+    const Value right = stack._local(GET_C(instruction));
+    Value result = Value::null();
+    if (!compare_impl<operation>(left, right, result)) {
+        return false;
+    }
+    stack._set_local(a, result);
+    ++ip;
+    return true;
 }
 
 bool VM::run(Thread* thread, int& result_count) {
@@ -1947,43 +2013,76 @@ void VM::run_until(std::size_t call_depth) {
             }
 
             case Op::Add:
-            case Op::Sub:
-            case Op::Mul:
-            case Op::Div:
-            case Op::IDiv:
-            case Op::Mod: {
-                const int a = GET_A(ins);
-                const int b = GET_B(ins);
-                const int c = GET_C(ins);
-                const Value left = stack._local(b);
-                const Value right = stack._local(c);
-                Value result = Value::null();
-                if (!arithmetic(GET_OP(ins), left, right, result)) {
+                if (!execute_arithmetic_instruction<Op::Add, arithmetic_add<std::int64_t>, arithmetic_add<double>>(
+                        stack, ip, ins)) {
                     return;
                 }
-                stack._set_local(a, result);
-                ++ip;
                 break;
-            }
+
+            case Op::Sub:
+                if (!execute_arithmetic_instruction<Op::Sub, arithmetic_subtract<std::int64_t>,
+                        arithmetic_subtract<double>>(stack, ip, ins)) {
+                    return;
+                }
+                break;
+
+            case Op::Mul:
+                if (!execute_arithmetic_instruction<Op::Mul, arithmetic_multiply<std::int64_t>,
+                        arithmetic_multiply<double>>(stack, ip, ins)) {
+                    return;
+                }
+                break;
+
+            case Op::Div:
+                if (!execute_arithmetic_instruction<Op::Div, arithmetic_divide<std::int64_t>,
+                        arithmetic_divide<double>>(stack, ip, ins)) {
+                    return;
+                }
+                break;
+
+            case Op::IDiv:
+                if (!execute_arithmetic_instruction<Op::IDiv, arithmetic_floor_divide<std::int64_t>,
+                        arithmetic_floor_divide<double>>(stack, ip, ins)) {
+                    return;
+                }
+                break;
+
+            case Op::Mod:
+                if (!execute_arithmetic_instruction<Op::Mod, arithmetic_modulo<std::int64_t>,
+                        arithmetic_modulo<double>>(stack, ip, ins)) {
+                    return;
+                }
+                break;
 
             case Op::BitAnd:
-            case Op::BitOr:
-            case Op::BitXor:
-            case Op::Shl:
-            case Op::Shr: {
-                const int a = GET_A(ins);
-                const int b = GET_B(ins);
-                const int c = GET_C(ins);
-                const Value left = stack._local(b);
-                const Value right = stack._local(c);
-                Value result = Value::null();
-                if (!bitwise(GET_OP(ins), left, right, result)) {
+                if (!execute_bitwise_instruction<Op::BitAnd>(stack, ip, ins)) {
                     return;
                 }
-                stack._set_local(a, result);
-                ++ip;
                 break;
-            }
+
+            case Op::BitOr:
+                if (!execute_bitwise_instruction<Op::BitOr>(stack, ip, ins)) {
+                    return;
+                }
+                break;
+
+            case Op::BitXor:
+                if (!execute_bitwise_instruction<Op::BitXor>(stack, ip, ins)) {
+                    return;
+                }
+                break;
+
+            case Op::Shl:
+                if (!execute_bitwise_instruction<Op::Shl>(stack, ip, ins)) {
+                    return;
+                }
+                break;
+
+            case Op::Shr:
+                if (!execute_bitwise_instruction<Op::Shr>(stack, ip, ins)) {
+                    return;
+                }
+                break;
 
             case Op::Concat: {
                 const int a = GET_A(ins);
@@ -2006,20 +2105,28 @@ void VM::run_until(std::size_t call_depth) {
             }
 
             case Op::Positive:
-            case Op::Negative:
-            case Op::BitNot:
-            case Op::Not: {
-                const int a = GET_A(ins);
-                const int b = GET_B(ins);
-                const Value operand = stack._local(b);
-                Value result = Value::null();
-                if (!unary(GET_OP(ins), operand, result)) {
+                if (!execute_unary_instruction<Op::Positive>(stack, ip, ins)) {
                     return;
                 }
-                stack._set_local(a, result);
-                ++ip;
                 break;
-            }
+
+            case Op::Negative:
+                if (!execute_unary_instruction<Op::Negative>(stack, ip, ins)) {
+                    return;
+                }
+                break;
+
+            case Op::BitNot:
+                if (!execute_unary_instruction<Op::BitNot>(stack, ip, ins)) {
+                    return;
+                }
+                break;
+
+            case Op::Not:
+                if (!execute_unary_instruction<Op::Not>(stack, ip, ins)) {
+                    return;
+                }
+                break;
 
             case Op::GetMember: {
                 const int destination = GET_A(ins);
@@ -2146,8 +2253,8 @@ void VM::run_until(std::size_t call_depth) {
                             // 同名 Class method 槽决定调用约定：Object 字段中的
                             // 闭包覆盖方法后，仍以 local[0] = receiver 的方式调用。
                             ClosureObject* override_closure = callee.as_closure();
-                            called = begin_closure_call(
-                                thread, base, base, override_closure, static_cast<int>(explicit_count + 1));
+                            called = begin_closure_call(thread, base, base, override_closure,
+                                static_cast<int>(explicit_count + 1));
                         } else {
                             // 不对应方法槽的函数字段仍是普通 callback，不注入 receiver。
                             called = begin_value_call(thread, base + 1, base, callee, static_cast<int>(explicit_count));
@@ -2240,24 +2347,40 @@ void VM::run_until(std::size_t call_depth) {
             }
 
             case Op::Eq:
-            case Op::Ne:
-            case Op::Lt:
-            case Op::Le:
-            case Op::Gt:
-            case Op::Ge: {
-                const int a = GET_A(ins);
-                const int b = GET_B(ins);
-                const int c = GET_C(ins);
-                const Value left = stack._local(b);
-                const Value right = stack._local(c);
-                Value result = Value::null();
-                if (!compare(GET_OP(ins), left, right, result)) {
+                if (!execute_comparison_instruction<Op::Eq>(stack, ip, ins)) {
                     return;
                 }
-                stack._set_local(a, result);
-                ++ip;
                 break;
-            }
+
+            case Op::Ne:
+                if (!execute_comparison_instruction<Op::Ne>(stack, ip, ins)) {
+                    return;
+                }
+                break;
+
+            case Op::Lt:
+                if (!execute_comparison_instruction<Op::Lt>(stack, ip, ins)) {
+                    return;
+                }
+                break;
+
+            case Op::Le:
+                if (!execute_comparison_instruction<Op::Le>(stack, ip, ins)) {
+                    return;
+                }
+                break;
+
+            case Op::Gt:
+                if (!execute_comparison_instruction<Op::Gt>(stack, ip, ins)) {
+                    return;
+                }
+                break;
+
+            case Op::Ge:
+                if (!execute_comparison_instruction<Op::Ge>(stack, ip, ins)) {
+                    return;
+                }
+                break;
 
             case Op::Jump:
                 ip = GET_Ax(ins);
