@@ -557,13 +557,13 @@ Thread 状态以 Class field `thread.ready`、`thread.running`、`thread.suspend
 
 一次编译若失败，尚未发布的 `CompiledUnit` 会失去临时 GC 根，后续收集即可整体回收，因此同一个 Compiler 与 VM 可以继续编译下一段代码。不同 chunk 当前不直接共享词法变量或编译存储，只共享 VM globals。模块名、模块缓存、导入解析与导出约定仍留给后续多文件层实现。
 
-`if` 和 `elseif` 的条件直接由 `JumpIfFalse` 判断并跳到下一个分支；跳转指令内部按统一真值规则检查源 `Value`，不修改源寄存器。某个分支执行完成后以无条件 `Jump` 跳到整个条件语句末尾。因此最多执行一个分支，未选中的分支不会求值。条件使用与逻辑运算相同的严格布尔转换规则。
+`if` 和 `elseif` 的条件由 `TestFalse` 按统一真值规则检查源 `Value`，不修改源寄存器；条件为假时执行紧随其后的长 `Jump`，为真时跳过该 `Jump`。某个分支执行完成后以无条件 `Jump` 跳到整个条件语句末尾。因此最多执行一个分支，未选中的分支不会求值。条件使用与逻辑运算相同的严格布尔转换规则。
 
-`while` 在条件代码之前记录循环起点，条件由 `JumpIfFalse` 直接判断并跳到循环末尾。循环体正常执行完成或遇到 `continue` 时，以 `Jump` 回到条件起点；`break` 生成待回填的 `Jump`，循环体编译完成后统一回填到循环末尾。编译器使用循环上下文栈保存这些目标，因此嵌套循环中的 `break` 和 `continue` 只影响最内层循环。
+`while` 在条件代码之前记录循环起点，条件由 `TestFalse` 和紧随其后的长 `Jump` 判断并跳到循环末尾。循环体正常执行完成或遇到 `continue` 时，以 `Jump` 回到条件起点；`break` 生成待回填的 `Jump`，循环体编译完成后统一回填到循环末尾。编译器使用循环上下文栈保存这些目标，因此嵌套循环中的 `break` 和 `continue` 只影响最内层循环。
 
-`for` 先把 iterator 表达式编译到隐藏 local。`PrepareIterator` 若找到 `__iter`，会把原对象作为 receiver 同步调用 factory，并用其第一个返回值替换该 local；随后解析并把最终 callable 快照保存到另一个隐藏 local，因此 iterator 和 callable 都由普通 VM 栈及 GC 根自然保活。`CallIterator` 每轮直接调用缓存 callable：Function/CFunction 接收零个参数，Object 的 `__call` 接收 iterator 作为唯一 receiver 参数。返回后，专用的 `JumpIfNoResults` 在任何补齐发生前通过调用结果区的实际长度判断是否为零返回值；零值直接结束循环，非零值才由现有 `AdjustResults` 按循环变量数量截断或补 `null`。普通函数调用及其返回值调整路径不经过这条判断，仍保持原有语义。结束、`break` 和 `continue` 都沿用词法 scope 的按需 `CloseUpvalues`。
+`for` 先把 iterator 表达式编译到隐藏 local。`PrepareIterator` 若找到 `__iter`，会把原对象作为 receiver 同步调用 factory，并用其第一个返回值替换该 local；随后解析并把最终 callable 快照保存到另一个隐藏 local，因此 iterator 和 callable 都由普通 VM 栈及 GC 根自然保活。`CallIterator` 每轮直接调用缓存 callable：Function/CFunction 接收零个参数，Object 的 `__call` 接收 iterator 作为唯一 receiver 参数。返回后，专用的 `TestNoResults` 在任何补齐发生前通过调用结果区的实际长度判断是否为零返回值；零值执行紧随其后的长 `Jump` 并结束循环，非零值跳过它，再由现有 `AdjustResults` 按循环变量数量截断或补 `null`。普通函数调用及其返回值调整路径不经过这条判断，仍保持原有语义。结束、`break` 和 `continue` 都沿用词法 scope 的按需 `CloseUpvalues`。
 
-函数表达式的函数体编译到独立的 `FunctionPrototype::code`，外层函数只生成 `MakeClosure`，不再需要用跳转越过内嵌函数体。所有 `Jump`、`JumpIfFalse` 和 `JumpIfTrue` 目标都是当前函数内的指令下标，不是整个 chunk 或 VM 的绝对地址，因此 18 位 `Bx` 限制只约束单个函数。命名语法糖和显式匿名函数变量初始化共用这条编译路径。调用表达式先预留连续实参／结果区，再按源码顺序求值 callee 和实参；receiver 与普通实参尽量直接生成到保留区，各自额外产生的临时槽随后即可复用。若实参可能调用函数或进行成员访问，local callee 会在求值实参前快照；全部实参均无副作用时则直接读取原 local，省略该 `Move`。`CallValue` 使用连续区创建新调用帧，实际参数成为新帧的 `local[0..argument_count)`。VM 根据 closure 的 `arity` 把缺少的命名参数槽显式填成 `null`，但不截断多余实参。`ReturnValue` 和 `ReturnVararg` 直接把当前栈帧中的连续结果按重叠方向搬到调用者的返回槽，不为任意数量的返回值创建临时 `std::vector<Value>`。调用后的 `AdjustResults` 按当前上下文所需数量截断多余结果或用 `null` 补齐不足结果；调用结果已经位于表达式 checkpoint 的起始位置，不再需要额外压缩复制。
+函数表达式的函数体编译到独立的 `FunctionPrototype::code`，外层函数只生成 `MakeClosure`，不再需要用跳转越过内嵌函数体。所有 `Jump` 目标都是当前函数内的指令下标，不是整个 chunk 或 VM 的绝对地址；`Jump` 使用 25 位 `Ax`，条件分支统一展开为 `TestFalse`/`TestTrue` 加长 `Jump`。命名语法糖和显式匿名函数变量初始化共用这条编译路径。调用表达式先预留连续实参／结果区，再按源码顺序求值 callee 和实参；receiver 与普通实参尽量直接生成到保留区，各自额外产生的临时槽随后即可复用。若实参可能调用函数或进行成员访问，local callee 会在求值实参前快照；全部实参均无副作用时则直接读取原 local，省略该 `Move`。`CallValue` 使用连续区创建新调用帧，实际参数成为新帧的 `local[0..argument_count)`。VM 根据 closure 的 `arity` 把缺少的命名参数槽显式填成 `null`，但不截断多余实参。`ReturnValue` 和 `ReturnVararg` 直接把当前栈帧中的连续结果按重叠方向搬到调用者的返回槽，不为任意数量的返回值创建临时 `std::vector<Value>`。调用后的 `AdjustResults` 按当前上下文所需数量截断多余结果或用 `null` 补齐不足结果；调用结果已经位于表达式 checkpoint 的起始位置，不再需要额外压缩复制。
 
 `CallValue` 和 `CallValueVararg` 遇到 Object 时还会执行 `__call` 分派。找到元方法后，VM 在原实参区前插入 receiver，再复用普通 Closure/CFunction 调用路径；因此字节码不需要独立的元方法调用指令，返回值数量调整也仍由原调用点的 `AdjustResults` 完成。
 
@@ -663,7 +663,7 @@ print(Counter.combine(20, 22))
 
 语言中的序列索引统一采用 `0` 基约定；后续数组和其他可下标类型也使用从 `0` 开始的下标。
 
-算术、整除/取模、位运算、移位、连接、一元运算和比较都有对应 VM 指令。`JumpIfFalse` / `JumpIfTrue` 自己按统一真值规则判断任意 `Value`，VM 不再提供单独的 `ToBool` 指令。`and` 与 `or` 使用条件跳转实现短路，并在目标寄存器写入共享的布尔常量；它们不采用 Lua 返回操作数的语义，结果始终为 `Bool`。当前也没有 `??` 一类的空值合并语义。
+算术、整除/取模、位运算、移位、连接、一元运算和比较都有对应 VM 指令。`TestFalse` / `TestTrue` 按统一真值规则判断任意 `Value`，并通过执行或跳过下一条 `Jump` 完成长条件跳转；VM 不再提供单独的 `ToBool` 指令。`and` 与 `or` 使用条件跳转实现短路，并在目标寄存器写入共享的布尔常量；它们不采用 Lua 返回操作数的语义，结果始终为 `Bool`。当前也没有 `??` 一类的空值合并语义。
 
 布尔转换用于 `!`、`and`、`or` 和 `if` / `elseif` 条件：
 

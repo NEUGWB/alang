@@ -278,7 +278,7 @@ return choose(true)
             if (GET_OP(instruction) != Op::Jump) {
                 continue;
             }
-            const std::size_t target = static_cast<std::size_t>(GET_Bx(instruction));
+            const std::size_t target = static_cast<std::size_t>(GET_Ax(instruction));
             if (target + 1 < prototype.code.size() && GET_OP(prototype.code[target]) == Op::CloseUpvalues &&
                 GET_OP(prototype.code[target + 1]) == Op::ReturnValue) {
                 found_deferred_close = true;
@@ -1353,8 +1353,8 @@ return fun() { return choose(true) + repeat(0) }
     for (const FunctionPrototype& prototype : unit->function_prototypes) {
         for (const Instruction instruction : prototype.code) {
             const Op op = GET_OP(instruction);
-            if (op == Op::Jump || op == Op::JumpIfFalse || op == Op::JumpIfTrue) {
-                assert(static_cast<std::size_t>(GET_Bx(instruction)) < prototype.code.size());
+            if (op == Op::Jump) {
+                assert(static_cast<std::size_t>(GET_Ax(instruction)) < prototype.code.size());
             }
         }
     }

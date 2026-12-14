@@ -4,6 +4,7 @@
 #include "alang/loader.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -584,10 +585,10 @@ const char* op_name(Op op) {
             return "Ge";
         case Op::Jump:
             return "Jump";
-        case Op::JumpIfFalse:
-            return "JumpIfFalse";
-        case Op::JumpIfTrue:
-            return "JumpIfTrue";
+        case Op::TestFalse:
+            return "TestFalse";
+        case Op::TestTrue:
+            return "TestTrue";
         case Op::MakeClosure:
             return "MakeClosure";
         case Op::MakeClass:
@@ -616,8 +617,8 @@ const char* op_name(Op op) {
             return "PrepareIterator";
         case Op::CallIterator:
             return "CallIterator";
-        case Op::JumpIfNoResults:
-            return "JumpIfNoResults";
+        case Op::TestNoResults:
+            return "TestNoResults";
         case Op::AdjustResults:
             return "AdjustResults";
         case Op::Ret:
@@ -662,6 +663,7 @@ void dump_function(const FunctionPrototype& prototype, std::size_t function, std
         const int b = GET_B(instruction);
         const int c = GET_C(instruction);
         const int bx = GET_Bx(instruction);
+        const int ax = GET_Ax(instruction);
         const unsigned line = pc < prototype.lines.size() ? prototype.lines[pc] : 0;
         std::fprintf(output, "%04zu  %08X  line=%-5u %-13s ", pc, static_cast<unsigned>(instruction), line,
             op_name(op));
@@ -708,11 +710,11 @@ void dump_function(const FunctionPrototype& prototype, std::size_t function, std
                 std::fprintf(output, "base=r%d, receiver=r%d, M%d", a, b, c);
                 break;
             case Op::Jump:
-                std::fprintf(output, "%d", bx);
+                std::fprintf(output, "%d", ax);
                 break;
-            case Op::JumpIfFalse:
-            case Op::JumpIfTrue:
-                std::fprintf(output, "r%d, %d", a, bx);
+            case Op::TestFalse:
+            case Op::TestTrue:
+                std::fprintf(output, "r%d", a);
                 break;
             case Op::MakeClosure:
                 std::fprintf(output, "r%d, P%d", a, bx);
@@ -752,8 +754,8 @@ void dump_function(const FunctionPrototype& prototype, std::size_t function, std
             case Op::CallIterator:
                 std::fprintf(output, "base=r%d, iterator=r%d, callable=r%d", a, b, c);
                 break;
-            case Op::JumpIfNoResults:
-                std::fprintf(output, "base=r%d, target=%d", a, bx);
+            case Op::TestNoResults:
+                std::fprintf(output, "base=r%d", a);
                 break;
             case Op::AdjustResults:
                 std::fprintf(output, "base=r%d, count=%d", a, b);
@@ -2288,11 +2290,11 @@ void VM::run_until(std::size_t call_depth) {
             }
 
             case Op::Jump:
-                ip = GET_Bx(ins);
+                ip = GET_Ax(ins);
                 break;
 
-            case Op::JumpIfFalse:
-            case Op::JumpIfTrue: {
+            case Op::TestFalse:
+            case Op::TestTrue: {
                 const Value& condition = stack.local(GET_A(ins));
                 const char* err = nullptr;
                 const Value boolean = bool_eval(condition, err);
@@ -2302,8 +2304,17 @@ void VM::run_until(std::size_t call_depth) {
                     error = buf;
                     return;
                 }
-                const bool jump = GET_OP(ins) == Op::JumpIfTrue ? boolean.as_bool() : !boolean.as_bool();
-                ip = jump ? GET_Bx(ins) : ip + 1;
+                const bool execute_jump = GET_OP(ins) == Op::TestTrue ? boolean.as_bool() : !boolean.as_bool();
+                if (execute_jump) {
+                    // Test instructions are always emitted immediately before their Jump. Read its long target
+                    // directly so a taken conditional branch does not require another VM dispatch.
+                    assert(static_cast<std::size_t>(ip + 1) < active_function.code.size());
+                    const Instruction jump = active_function.code[static_cast<std::size_t>(ip + 1)];
+                    assert(GET_OP(jump) == Op::Jump);
+                    ip = GET_Ax(jump);
+                } else {
+                    ip += 2;
+                }
                 break;
             }
 
@@ -2575,14 +2586,21 @@ void VM::run_until(std::size_t call_depth) {
                 break;
             }
 
-            case Op::JumpIfNoResults: {
+            case Op::TestNoResults: {
                 const int result_start = stack.fp + GET_A(ins);
                 const int actual = stack.size() - result_start;
                 if (actual < 0) {
                     error = "ip=" + std::to_string(ip) + ": invalid call result base";
                     return;
                 }
-                ip = actual == 0 ? GET_Bx(ins) : ip + 1;
+                if (actual == 0) {
+                    assert(static_cast<std::size_t>(ip + 1) < active_function.code.size());
+                    const Instruction jump = active_function.code[static_cast<std::size_t>(ip + 1)];
+                    assert(GET_OP(jump) == Op::Jump);
+                    ip = GET_Ax(jump);
+                } else {
+                    ip += 2;
+                }
                 break;
             }
 

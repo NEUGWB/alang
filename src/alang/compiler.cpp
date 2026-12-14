@@ -339,14 +339,16 @@ void Compiler::finalize_returns() {
     active_context->returns.clear();
 }
 
-void Compiler::patch_jump(std::size_t position, Op op, int source, std::size_t target) {
-    if (target > MASK_Bx)
-        throw CompileError("jump target is too large");
-    active_code()[position] = makeABx(op, source, static_cast<int>(target));
+std::size_t Compiler::emit_test_jump(Op test, int source) {
+    if (test != Op::TestFalse && test != Op::TestTrue && test != Op::TestNoResults) {
+        throw CompileError("invalid test opcode");
+    }
+    emit(makeABC(test, source, 0, 0));
+    return emit(iJump(0));
 }
 
 void Compiler::patch_jump(std::size_t position, std::size_t target) {
-    if (target > MASK_Bx)
+    if (target > MASK_Ax)
         throw CompileError("jump target is too large");
     active_code()[position] = iJump(static_cast<int>(target));
 }
@@ -612,17 +614,17 @@ int Compiler::compile_logical(const BinaryExpr& expression, int destination) {
     }
     const int operand_top = active_context->next_register;
     const int left = compile_expr(*expression.left);
-    const Op jump_op = expression.op == "and" ? Op::JumpIfFalse : Op::JumpIfTrue;
+    const Op test_op = expression.op == "and" ? Op::TestFalse : Op::TestTrue;
     const int short_circuit_constant = add_constant(Value(expression.op == "or"));
     const int evaluated_constant = add_constant(Value(expression.op == "and"));
     emit(iLoadConst(result, short_circuit_constant));
-    const std::size_t left_jump = emit(makeABx(jump_op, left, 0));
+    const std::size_t left_jump = emit_test_jump(test_op, left);
     restore_register_top(operand_top);
     const int right = compile_expr(*expression.right);
-    const std::size_t right_jump = emit(makeABx(jump_op, right, 0));
+    const std::size_t right_jump = emit_test_jump(test_op, right);
     emit(iLoadConst(result, evaluated_constant));
-    patch_jump(left_jump, jump_op, left, active_code().size());
-    patch_jump(right_jump, jump_op, right, active_code().size());
+    patch_jump(left_jump, active_code().size());
+    patch_jump(right_jump, active_code().size());
     return result;
 }
 
@@ -842,11 +844,11 @@ void Compiler::compile_if(const IfStatement& statement) {
     std::vector<std::size_t> exit_jumps;
     for (const IfBranch& branch : statement.branches) {
         const int condition = compile_expr(*branch.condition);
-        const std::size_t next_branch = emit(iJumpIfFalse(condition, 0));
+        const std::size_t next_branch = emit_test_jump(Op::TestFalse, condition);
         release_temporaries();
         compile_scoped_statements(branch.body);
         exit_jumps.push_back(emit(iJump(0)));
-        patch_jump(next_branch, Op::JumpIfFalse, condition, active_code().size());
+        patch_jump(next_branch, active_code().size());
     }
     if (statement.else_body)
         compile_scoped_statements(*statement.else_body);
@@ -857,7 +859,7 @@ void Compiler::compile_if(const IfStatement& statement) {
 void Compiler::compile_while(const WhileStatement& statement) {
     const std::size_t condition_start = active_code().size();
     const int condition = compile_expr(*statement.condition);
-    const std::size_t exit_jump = emit(iJumpIfFalse(condition, 0));
+    const std::size_t exit_jump = emit_test_jump(Op::TestFalse, condition);
     release_temporaries();
     active_context->loops.push_back({condition_start, active_context->scopes.size(), {}});
     try {
@@ -869,7 +871,7 @@ void Compiler::compile_while(const WhileStatement& statement) {
     const std::size_t continue_jump = emit(iJump(0));
     patch_jump(continue_jump, condition_start);
     const std::size_t loop_end = active_code().size();
-    patch_jump(exit_jump, Op::JumpIfFalse, condition, loop_end);
+    patch_jump(exit_jump, loop_end);
     for (const std::size_t jump : active_context->loops.back().break_jumps) {
         patch_jump(jump, loop_end);
     }
@@ -904,7 +906,7 @@ void Compiler::compile_for(const ForStatement& statement) {
 
         const std::size_t call_start = active_code().size();
         emit(iCallIterator(variable_base, iterator, callable));
-        const std::size_t exit_jump = emit(iJumpIfNoResults(variable_base, 0));
+        const std::size_t exit_jump = emit_test_jump(Op::TestNoResults, variable_base);
         emit(iAdjustResults(variable_base, static_cast<int>(statement.names.size())));
         release_temporaries();
 
@@ -915,7 +917,7 @@ void Compiler::compile_for(const ForStatement& statement) {
         patch_jump(continue_jump, call_start);
 
         const std::size_t cleanup = active_code().size();
-        patch_jump(exit_jump, Op::JumpIfNoResults, variable_base, cleanup);
+        patch_jump(exit_jump, cleanup);
         for (const std::size_t jump : active_context->loops.back().break_jumps) {
             patch_jump(jump, cleanup);
         }

@@ -24,17 +24,42 @@ int builtin_print(VM& vm);
 std::string version_string();
 
 // ============================================================================
-// 指令：32 位定长，参考 Lua 的编码格式
+// 指令：32 位定长，操作码编码在最高 7 位，解码时右移为连续枚举值。
 //
-//  iABC 格式（6+8+9+9 = 32）：
-//   [ opcode : 6 ][ A : 8 ][ B : 9 ][ C : 9 ]
-//    bit 0-5      6-13     14-22    23-31
+//  iABC: [ opcode : 7 ][ K : 1 ][ A : 8 ][ B : 8 ][ C : 8 ]
+//          bit 25-31     24      16-23     8-15      0-7
 //
-//  iABx 格式（6+8+18 = 32）：
-//   [ opcode : 6 ][ A : 8 ][ Bx : 18 ]
-//    bit 0-5      6-13     14-31
+//  iABx: [ opcode : 7 ][ K : 1 ][ A : 8 ][ Bx : 16 ]
+//          bit 25-31     24      16-23      0-15
+//
+//  iAx:  [ opcode : 7 ][ Ax : 25 ]
+//          bit 25-31      0-24
+//
+// K 在 iABC/iABx 中预留给以后区分寄存器与常量操作数，当前始终为 0。
 // ============================================================================
 using Instruction = uint32_t;
+
+constexpr int SIZE_OP = 7;
+constexpr int SIZE_K = 1;
+constexpr int SIZE_A = 8;
+constexpr int SIZE_B = 8;
+constexpr int SIZE_C = 8;
+constexpr int SIZE_Bx = SIZE_B + SIZE_C;
+constexpr int SIZE_Ax = 32 - SIZE_OP;
+
+constexpr int POS_C = 0;
+constexpr int POS_B = POS_C + SIZE_C;
+constexpr int POS_A = POS_B + SIZE_B;
+constexpr int POS_K = POS_A + SIZE_A;
+constexpr int POS_OP = POS_K + SIZE_K;
+
+constexpr Instruction MASK_OP = ((1u << SIZE_OP) - 1u) << POS_OP;
+constexpr Instruction MASK_K = ((1u << SIZE_K) - 1u) << POS_K;
+constexpr Instruction MASK_A = (1u << SIZE_A) - 1u;
+constexpr Instruction MASK_B = (1u << SIZE_B) - 1u;
+constexpr Instruction MASK_C = (1u << SIZE_C) - 1u;
+constexpr Instruction MASK_Bx = (1u << SIZE_Bx) - 1u;
+constexpr Instruction MASK_Ax = (1u << SIZE_Ax) - 1u;
 
 enum class Op : uint8_t {
     Move,             // iABC  A,B    : local[A] = local[B]
@@ -64,9 +89,9 @@ enum class Op : uint8_t {
     Le,               // iABC  A,B,C  : local[A] = local[B] <= local[C]
     Gt,               // iABC  A,B,C  : local[A] = local[B] >  local[C]
     Ge,               // iABC  A,B,C  : local[A] = local[B] >= local[C]
-    Jump,             // iABx  Bx     : jump to current function's instruction Bx
-    JumpIfFalse,      // iABx  A,Bx   : local[A] 为假则跳到 Bx
-    JumpIfTrue,       // iABx  A,Bx   : local[A] 为真则跳到 Bx
+    Jump,             // iAx   Ax     : jump to current function's instruction Ax
+    TestFalse,        // iABC  A      : false executes next Jump, true skips it
+    TestTrue,         // iABC  A      : true executes next Jump, false skips it
     MakeClosure,      // iABx  A,Bx   : local[A] = closure(function_prototypes[Bx])
     MakeClass,        // iABx  A,Bx   : local[A] = class(class_prototypes[Bx])
     SetClassBase,     // iABC  A,B    : local[A].base = local[B]
@@ -82,7 +107,7 @@ enum class Op : uint8_t {
     CallMemberVararg, // iABC A,B,C : 在成员调用的固定参数后展开 ...
     PrepareIterator,  // iABC A,B   : cache iterator local[A]'s callable in B
     CallIterator,     // iABC A,B,C : call cached local[C] for iterator local[B], return at local[A]
-    JumpIfNoResults,  // iABx A,Bx  : jump to Bx if the call returned at local[A] produced zero values
+    TestNoResults,    // iABC A     : zero results execute next Jump, otherwise skip it
     AdjustResults,    // iABC A,B   : 将 local[A] 开始的上次调用结果调整为 B 个
     Ret,              // iABC  A      : 从当前调用返回，A=返回值个数（取自 local[0..A-1]）
     ReturnValue,      // iABC  A,B    : 返回 local[A..A+B)，写回调用位置
@@ -92,41 +117,31 @@ enum class Op : uint8_t {
     Halt,             // iABC         : 停止执行
 };
 
-// ---- 位域参数 ----
-constexpr int SIZE_OP = 6;
-constexpr int SIZE_A = 8;
-constexpr int SIZE_B = 9;
-constexpr int SIZE_C = 9;
-constexpr int SIZE_Bx = SIZE_B + SIZE_C; // 18
-
-constexpr int POS_OP = 0;
-constexpr int POS_A = POS_OP + SIZE_OP; // 6
-constexpr int POS_B = POS_A + SIZE_A;   // 14
-constexpr int POS_C = POS_B + SIZE_B;   // 23
-constexpr int POS_Bx = POS_B;           // 14
-
-constexpr uint32_t MASK_OP = (1u << SIZE_OP) - 1;
-constexpr uint32_t MASK_A = (1u << SIZE_A) - 1;
-constexpr uint32_t MASK_B = (1u << SIZE_B) - 1;
-constexpr uint32_t MASK_C = (1u << SIZE_C) - 1;
-constexpr uint32_t MASK_Bx = (1u << SIZE_Bx) - 1;
+static_assert(POS_OP + SIZE_OP == 32, "instruction fields must fill 32 bits");
+static_assert(static_cast<Instruction>(Op::Halt) < (1u << SIZE_OP), "opcode field is too small");
 
 // ---- 编码 ----
 inline Instruction makeABC(Op op, int a, int b, int c) {
-    return (uint32_t)op | ((uint32_t)(a & MASK_A) << POS_A) | ((uint32_t)(b & MASK_B) << POS_B) |
-           ((uint32_t)(c & MASK_C) << POS_C);
+    return static_cast<Instruction>(op) << POS_OP | (static_cast<Instruction>(a) & MASK_A) << POS_A |
+           (static_cast<Instruction>(b) & MASK_B) << POS_B | (static_cast<Instruction>(c) & MASK_C);
 }
 
 inline Instruction makeABx(Op op, int a, int bx) {
-    return (uint32_t)op | ((uint32_t)(a & MASK_A) << POS_A) | ((uint32_t)(bx & MASK_Bx) << POS_Bx);
+    return static_cast<Instruction>(op) << POS_OP | (static_cast<Instruction>(a) & MASK_A) << POS_A |
+           (static_cast<Instruction>(bx) & MASK_Bx);
+}
+
+inline Instruction makeAx(Op op, int ax) {
+    return static_cast<Instruction>(op) << POS_OP | (static_cast<Instruction>(ax) & MASK_Ax);
 }
 
 // ---- 解码 ----
-inline Op GET_OP(Instruction i) { return (Op)(i & MASK_OP); }
-inline int GET_A(Instruction i) { return (i >> POS_A) & MASK_A; }
-inline int GET_B(Instruction i) { return (i >> POS_B) & MASK_B; }
-inline int GET_C(Instruction i) { return (i >> POS_C) & MASK_C; }
-inline int GET_Bx(Instruction i) { return (i >> POS_Bx) & MASK_Bx; }
+inline Op GET_OP(Instruction i) { return static_cast<Op>((i & MASK_OP) >> POS_OP); }
+inline int GET_A(Instruction i) { return static_cast<uint8_t>(i >> POS_A); }
+inline int GET_B(Instruction i) { return static_cast<uint8_t>(i >> POS_B); }
+inline int GET_C(Instruction i) { return static_cast<uint8_t>(i); }
+inline int GET_Bx(Instruction i) { return static_cast<int>(i & MASK_Bx); }
+inline int GET_Ax(Instruction i) { return static_cast<int>(i & MASK_Ax); }
 
 // ---- 指令工厂（便于手写字节码） ----
 inline Instruction iMove(int dst, int src) { return makeABC(Op::Move, dst, src, 0); }
@@ -158,9 +173,9 @@ inline Instruction iLt(int dst, int lhs, int rhs) { return makeABC(Op::Lt, dst, 
 inline Instruction iLe(int dst, int lhs, int rhs) { return makeABC(Op::Le, dst, lhs, rhs); }
 inline Instruction iGt(int dst, int lhs, int rhs) { return makeABC(Op::Gt, dst, lhs, rhs); }
 inline Instruction iGe(int dst, int lhs, int rhs) { return makeABC(Op::Ge, dst, lhs, rhs); }
-inline Instruction iJump(int target) { return makeABx(Op::Jump, 0, target); }
-inline Instruction iJumpIfFalse(int src, int target) { return makeABx(Op::JumpIfFalse, src, target); }
-inline Instruction iJumpIfTrue(int src, int target) { return makeABx(Op::JumpIfTrue, src, target); }
+inline Instruction iJump(int target) { return makeAx(Op::Jump, target); }
+inline Instruction iTestFalse(int src) { return makeABC(Op::TestFalse, src, 0, 0); }
+inline Instruction iTestTrue(int src) { return makeABC(Op::TestTrue, src, 0, 0); }
 inline Instruction iMakeClosure(int dst, int prototype) { return makeABx(Op::MakeClosure, dst, prototype); }
 inline Instruction iMakeClass(int dst, int prototype) { return makeABx(Op::MakeClass, dst, prototype); }
 inline Instruction iSetClassBase(int class_value, int base_value) {
@@ -188,7 +203,7 @@ inline Instruction iPrepareIterator(int iterator, int callable) {
 inline Instruction iCallIterator(int base, int iterator, int callable) {
     return makeABC(Op::CallIterator, base, iterator, callable);
 }
-inline Instruction iJumpIfNoResults(int base, int target) { return makeABx(Op::JumpIfNoResults, base, target); }
+inline Instruction iTestNoResults(int base) { return makeABC(Op::TestNoResults, base, 0, 0); }
 inline Instruction iAdjustResults(int base, int count) { return makeABC(Op::AdjustResults, base, count, 0); }
 inline Instruction iRet(int nret) { return makeABC(Op::Ret, nret, 0, 0); }
 inline Instruction iReturnValues(int src, int count) { return makeABC(Op::ReturnValue, src, count, 0); }

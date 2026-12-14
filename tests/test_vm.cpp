@@ -30,6 +30,29 @@ static int c_echo_actual_arguments(VM& vm) {
     return static_cast<int>(arguments.size() + 1);
 }
 
+static void test_instruction_layout() {
+    constexpr Op extended_opcode = static_cast<Op>(100);
+    const Instruction extended = makeABC(extended_opcode, 1, 2, 3);
+    assert(GET_OP(extended) == extended_opcode);
+
+    const Instruction abc = makeABC(Op::Ge, 0x12, 0x34, 0x56);
+    assert(GET_OP(abc) == Op::Ge);
+    assert((abc & MASK_K) == 0);
+    assert(GET_A(abc) == 0x12);
+    assert(GET_B(abc) == 0x34);
+    assert(GET_C(abc) == 0x56);
+
+    const Instruction abx = makeABx(Op::LoadConst, 0xAB, 0xCDEF);
+    assert(GET_OP(abx) == Op::LoadConst);
+    assert((abx & MASK_K) == 0);
+    assert(GET_A(abx) == 0xAB);
+    assert(GET_Bx(abx) == 0xCDEF);
+
+    const Instruction ax = iJump(0x1ABCDEF);
+    assert(GET_OP(ax) == Op::Jump);
+    assert(GET_Ax(ax) == 0x1ABCDEF);
+}
+
 // 场景 1：add(a, b) -> a+b，2 个参数，1 个返回值
 static void test_call_add() {
     printf("=== add(a, b) : 2 args, 1 return ===\n");
@@ -91,10 +114,12 @@ static void test_conditional_jumps_evaluate_truthiness() {
     vm.code = {
         iLoadConst(0, 0),
         iLoadConst(1, 2),
-        iJumpIfFalse(0, 4),
+        iTestFalse(0),
+        iJump(5),
         iLoadConst(1, 3),
         iLoadConst(0, 1),
-        iJumpIfTrue(0, 7),
+        iTestTrue(0),
+        iJump(9),
         iLoadConst(1, 3),
         iHalt(),
     };
@@ -107,7 +132,8 @@ static void test_conditional_jumps_evaluate_truthiness() {
     invalid_vm.constants = {Value(static_cast<std::int64_t>(1))};
     invalid_vm.code = {
         iLoadConst(0, 0),
-        iJumpIfFalse(0, 2),
+        iTestFalse(0),
+        iJump(3),
         iHalt(),
     };
     invalid_vm.run();
@@ -534,6 +560,7 @@ static void test_thread_object_is_owned_by_reachable_value() {
 }
 
 int main() {
+    test_instruction_layout();
     test_call_add();
     test_call_multi_ret();
     test_conditional_jumps_evaluate_truthiness();

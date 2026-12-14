@@ -166,7 +166,7 @@ private:
 
     void finalize_returns();
 
-    void patch_jump(std::size_t position, Op op, int source, std::size_t target);
+    std::size_t emit_test_jump(Op test, int source);
 
     void patch_jump(std::size_t position, std::size_t target);
 
