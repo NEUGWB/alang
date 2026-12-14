@@ -14,53 +14,70 @@ std::filesystem::path script_path(const char* filename) {
     return std::filesystem::path(__FILE__).parent_path() / "scripts" / "cli" / filename;
 }
 
-void test_file(const std::filesystem::path& al) {
+void test_file(const std::filesystem::path& executable) {
     const std::filesystem::path script = script_path("file.al");
-    const ProcessResult result = run_process(al, {script.string(), "first", "second"});
+    const ProcessResult result = run_process(executable, {script.string(), "first", "second"});
     assert(result.exit_code == 0);
-    const std::string expected = al.string() + "\n" + script.string() + "\nfirst\nsecond\nfile mode\n3\n";
+    const std::string expected = executable.string() + "\n" + script.string() + "\nfirst\nsecond\nfile mode\n3\n";
     assert(result.output == expected);
 }
 
-void test_command(const std::filesystem::path& al) {
+void test_command(const std::filesystem::path& executable) {
     const std::string source = "var executable, option, code, first, second = ...; "
                                "print(executable); print(option); print(code.size); print(first); print(second)";
-    const ProcessResult result = run_process(al, {"-c", source, "first", "second"});
+    const ProcessResult result = run_process(executable, {"-c", source, "first", "second"});
     assert(result.exit_code == 0);
-    const std::string expected = al.string() + "\n-c\n" + std::to_string(source.size()) + "\nfirst\nsecond\n";
+    const std::string expected = executable.string() + "\n-c\n" + std::to_string(source.size()) + "\nfirst\nsecond\n";
     assert(result.output == expected);
 }
 
-void test_usage_errors(const std::filesystem::path& al) {
-    ProcessResult result = run_process(al, {}, true);
-    assert(result.exit_code != 0);
-    assert(result.output.find("usage: al <file> [arguments...]") != std::string::npos);
+void test_disassembly(const std::filesystem::path& executable) {
+    ProcessResult result = run_process(executable, {"-s", "-c", "var value = 1 / 0"}, true);
+    assert(result.exit_code == 0);
+    assert(result.output.find("=== function prototypes") != std::string::npos);
+    assert(result.output.find("Div") != std::string::npos);
+    assert(result.output.find("runtime error") == std::string::npos);
 
-    result = run_process(al, {"-c"}, true);
-    assert(result.exit_code != 0);
-    assert(result.output.find("usage: al <file> [arguments...]") != std::string::npos);
+    result = run_process(executable, {"-s", script_path("file.al").string()}, true);
+    assert(result.exit_code == 0);
+    assert(result.output.find("=== P0 bytecode") != std::string::npos);
+    assert(result.output.find("file mode\n") == std::string::npos);
 }
 
-void test_file_error(const std::filesystem::path& al) {
-    const ProcessResult result = run_process(al, {script_path("missing.al").string()}, true);
+void test_usage_errors(const std::filesystem::path& executable) {
+    ProcessResult result = run_process(executable, {}, true);
+    assert(result.exit_code != 0);
+    assert(result.output.find("usage: alang [-s] <file> [arguments...]") != std::string::npos);
+
+    result = run_process(executable, {"-c"}, true);
+    assert(result.exit_code != 0);
+    assert(result.output.find("usage: alang [-s] <file> [arguments...]") != std::string::npos);
+
+    result = run_process(executable, {"-s"}, true);
+    assert(result.exit_code != 0);
+    assert(result.output.find("usage: alang [-s] <file> [arguments...]") != std::string::npos);
+}
+
+void test_file_error(const std::filesystem::path& executable) {
+    const ProcessResult result = run_process(executable, {script_path("missing.al").string()}, true);
     assert(result.exit_code != 0);
     assert(result.output.find("cannot open file") != std::string::npos);
 }
 
-void test_parse_error(const std::filesystem::path& al) {
-    const ProcessResult result = run_process(al, {script_path("parse_error.al").string()}, true);
+void test_parse_error(const std::filesystem::path& executable) {
+    const ProcessResult result = run_process(executable, {script_path("parse_error.al").string()}, true);
     assert(result.exit_code != 0);
     assert(result.output.find("parse error") != std::string::npos);
 }
 
-void test_compile_error(const std::filesystem::path& al) {
-    const ProcessResult result = run_process(al, {script_path("compile_error.al").string()}, true);
+void test_compile_error(const std::filesystem::path& executable) {
+    const ProcessResult result = run_process(executable, {script_path("compile_error.al").string()}, true);
     assert(result.exit_code != 0);
     assert(result.output.find("compile error") != std::string::npos);
 }
 
-void test_runtime_error(const std::filesystem::path& al) {
-    const ProcessResult result = run_process(al, {script_path("runtime_error.al").string()}, true);
+void test_runtime_error(const std::filesystem::path& executable) {
+    const ProcessResult result = run_process(executable, {script_path("runtime_error.al").string()}, true);
     assert(result.exit_code != 0);
     assert(result.output.find("runtime error") != std::string::npos);
     assert(result.output.find("division by zero") != std::string::npos);
@@ -71,19 +88,20 @@ void test_runtime_error(const std::filesystem::path& al) {
 int main(int argc, char* argv[]) {
     assert(argc > 0);
 #ifdef _WIN32
-    constexpr const char* executable_name = "al.exe";
+    constexpr const char* executable_name = "alang.exe";
 #else
-    constexpr const char* executable_name = "al";
+    constexpr const char* executable_name = "alang";
 #endif
-    const std::filesystem::path al = std::filesystem::absolute(argv[0]).parent_path() / executable_name;
-    assert(std::filesystem::is_regular_file(al));
+    const std::filesystem::path executable = std::filesystem::absolute(argv[0]).parent_path() / executable_name;
+    assert(std::filesystem::is_regular_file(executable));
 
-    test_file(al);
-    test_command(al);
-    test_usage_errors(al);
-    test_file_error(al);
-    test_parse_error(al);
-    test_compile_error(al);
-    test_runtime_error(al);
+    test_file(executable);
+    test_command(executable);
+    test_disassembly(executable);
+    test_usage_errors(executable);
+    test_file_error(executable);
+    test_parse_error(executable);
+    test_compile_error(executable);
+    test_runtime_error(executable);
     return 0;
 }

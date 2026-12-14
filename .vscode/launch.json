@@ -14,10 +14,10 @@
             "preLaunchTask": "C/C++: 编译当前文件"
         },
         {
-            "name": "C/C++: 调试 al",
+            "name": "C/C++: 调试 alang",
             "type": "cppvsdbg",
             "request": "launch",
-            "program": "${workspaceFolder}\\build\\al.exe",
+            "program": "${workspaceFolder}\\build\\alang.exe",
             "args": [
                 "${workspaceFolder}\\tests\\scripts\\cli\\file.al"
             ],
@@ -25,7 +25,7 @@
             "cwd": "${workspaceFolder}",
             "environment": [],
             "externalConsole": false,
-            "preLaunchTask": "C/C++: 构建 al"
+            "preLaunchTask": "C/C++: 构建 alang"
         },
         {
             "name": "C/C++: 调试 test_value",

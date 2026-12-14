@@ -1260,12 +1260,12 @@ static void test_chunk_varargs() {
     assert(closure->arity == 0);
     assert(closure->variadic);
 
-    vm.current_thread()->stack.push(vm.make_string("al.exe"));
+    vm.current_thread()->stack.push(vm.make_string("alang.exe"));
     vm.current_thread()->stack.push(vm.make_string("script.al"));
     assert(vm.call(chunk, 2));
     assert(vm.current_thread()->error.empty());
     assert(vm.current_thread()->stack.size() == 3);
-    assert(vm.current_thread()->stack.at(0).as_string_view() == "al.exe");
+    assert(vm.current_thread()->stack.at(0).as_string_view() == "alang.exe");
     assert(vm.current_thread()->stack.at(1).as_string_view() == "script.al");
     assert(vm.current_thread()->stack.at(2).is_null());
 }

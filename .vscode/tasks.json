@@ -50,7 +50,7 @@
             "group": "build"
         },
         {
-            "label": "C/C++: 构建 al",
+            "label": "C/C++: 构建 alang",
             "type": "process",
             "command": "powershell.exe",
             "args": [
@@ -60,7 +60,7 @@
                 "-File",
                 "${workspaceFolder}\\build.ps1",
                 "-Target",
-                "al"
+                "alang"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"

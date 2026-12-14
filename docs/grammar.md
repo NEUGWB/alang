@@ -712,7 +712,7 @@ GC 根包括 VM 的 main/current thread、内置 thread Class、宿主 compiled 
 项目按接口和实现分离：头文件保存公开类型、函数声明、模板，以及足够短小的内联函数；状态机、语法分析、编译和 VM 执行循环等复杂实现放在对应的 `.cpp` 文件中。目录职责如下：
 
 - `src/alang/`：alang 库的头文件与实现；
-- `src/al/`：`al` 命令行程序；
+- `src/al/`：`alang` 命令行程序；
 - `tests/`：C++ 正确性和回归测试；
 - `tests/scripts/`：由集成测试执行的 alang 源码，统一使用 `.al` 扩展名；
 - `benchmarks/`：性能测试；
@@ -735,18 +735,18 @@ GC 根包括 VM 的 main/current thread、内置 thread Class、宿主 compiled 
 
 VS Code 的 `C/C++: 构建 alang 库` 任务会先把核心 `.cpp`（包括 `gc.cpp`）编译成 `build/alang.lib`；各测试编译自身及必要的测试辅助源文件，再链接该库。`C/C++: 构建 benchmark_fibonacci` 使用单独的优化版 `build/alang_release.lib`。手工构建其他宿主程序时也需要链接全部核心 `.cpp`，或链接由它们生成的静态库。
 
-`C/C++: 构建 al` 生成 `build/al.exe`。命令行入口暂不提供 REPL，只接受下面两种调用形式：
+`C/C++: 构建 alang` 生成 `build/alang.exe`。命令行入口暂不提供 REPL，接受下面两类调用形式：
 
 ```text
-al <file> [arguments...]
-al -c <code> [arguments...]
+alang [-s] <file> [arguments...]
+alang [-s] -c <code> [arguments...]
 ```
 
-文件或代码正常执行时返回 `0`；用法错误、文件读取失败、语法错误、编译错误和运行时错误均返回非零值，诊断写到标准错误。CLI 启动时注册原生 `array` 扩展，因此文件执行与 `-c` 执行拥有相同的内置环境。CLI 把未经裁剪的 `argv[0..argc)` 依次转换为 string 并作为 chunk 实参，其中第一个值是 `al` 可执行文件自身；文件模式的第二个值是源码文件名，`-c` 模式的第二、第三个值分别是 `-c` 和源码字符串。脚本可用 `var executable, source = ...` 等多变量声明按顺序提取，也可以把 `...` 继续转发给其他函数。
+文件或代码正常执行时返回 `0`；用法错误、文件读取失败、语法错误、编译错误和运行时错误均返回非零值，诊断写到标准错误。`-s` 会输出常量、member site、global 引用、函数/Class 原型和带参数的可读字节码，随后直接返回，不执行 chunk。CLI 启动时注册原生 `array` 扩展，因此文件执行与 `-c` 执行拥有相同的内置环境。普通执行时，CLI 把未经裁剪的 `argv[0..argc)` 依次转换为 string 并作为 chunk 实参，其中第一个值是 `alang` 可执行文件自身；文件模式的第二个值是源码文件名，`-c` 模式的第二、第三个值分别是 `-c` 和源码字符串。脚本可用 `var executable, source = ...` 等多变量声明按顺序提取，也可以把 `...` 继续转发给其他函数。
 
 编译器集成测试不在 C++ 文件中内嵌完整脚本。`tests/test_aux.h/.cpp` 提供 `loadfile` 和 `dofile`：前者读取 `tests/scripts/` 下的 `.al` 文件并编译成 chunk closure，后者继续调用该 closure。需要检查编译结果、字节码或返回槽时使用 `loadfile`；只关心执行结果时使用 `dofile`。词法器和 Parser 的单 token、单表达式等细粒度输入仍直接写在对应单元测试中，以保持断言和输入相邻。
 
-`test_cli` 是命令行端到端测试。它通过 `_popen`（Windows）或 `popen`（POSIX）创建 `al` 子进程，从管道读取真实标准输出，并检查进程退出码；错误用例把标准错误合并进同一管道后检查诊断。它不替换测试进程或 VM 内部的 `std::cout` 缓冲区。C++17 标准库本身没有跨平台的子进程 API，因此这里只把少量平台差异封装在 `tests/subprocess.cpp`。需要检查 VM 栈、对象、字节码或注入测试专用 CFunction 的用例仍保留进程内测试。
+`test_cli` 是命令行端到端测试。它通过 `_popen`（Windows）或 `popen`（POSIX）创建 `alang` 子进程，从管道读取真实标准输出，并检查进程退出码；错误用例把标准错误合并进同一管道后检查诊断。它不替换测试进程或 VM 内部的 `std::cout` 缓冲区。C++17 标准库本身没有跨平台的子进程 API，因此这里只把少量平台差异封装在 `tests/subprocess.cpp`。需要检查 VM 栈、对象、字节码或注入测试专用 CFunction 的用例仍保留进程内测试。
 
 `editors/vscode/` 是不包含可执行代码的本地扩展，通过 TextMate grammar 为 `.al` 文件提供注释、字符串、数字、声明、关键字、运算符和成员访问高亮，并配置括号、单引号和缩进。开发时把该目录 junction 到 `%USERPROFILE%\.vscode\extensions\alang-language-support-0.1.0`，再执行 `Developer: Reload Window` 即可加载，不需要先生成 VSIX。高亮规则中的关键字和运算符应与 `src/alang/token.h` 文件顶部的表同步。
 

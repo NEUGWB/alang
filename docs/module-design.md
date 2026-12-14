@@ -58,7 +58,7 @@ Python 从命令行主文件开始就在 Module 环境中运行，`__main__` 与
 如果仅让 `import` 使用 Module 编译模式，同一个文件会因加载入口不同而改变顶层变量的含义：
 
 ```text
-al A.al       顶层 var 是 chunk local
+alang A.al    顶层 var 是 chunk local
 dofile(A.al)  顶层 var 是 chunk local
 import(A.al)  顶层 var 是 module field
 ```

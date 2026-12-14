@@ -7,15 +7,17 @@ alang 是一个使用 C++17 实现的实验性动态脚本语言。目前包含�
 开发环境需要 Visual Studio 2022、Desktop development with C++ 工作负载和 PowerShell。项目根目录的构建脚本会自动进入 x64 MSVC 环境：
 
 ```powershell
-.\build.ps1 -Target al
+.\build.ps1 -Target alang
 .\build.ps1 -Target all-tests
 ```
 
-生成的解释器位于 `build/al.exe`：
+生成的解释器位于 `build/alang.exe`：
 
 ```powershell
-.\build\al.exe path\to\program.al arg1 arg2
-.\build\al.exe -c "print('hello')"
+.\build\alang.exe path\to\program.al arg1 arg2
+.\build\alang.exe -c "print('hello')"
+.\build\alang.exe -s path\to\program.al
+.\build\alang.exe -s -c "print('compiled but not executed')"
 ```
 
 ## 文档

@@ -14,7 +14,7 @@ param(
     [ValidateSet(
         "current",
         "library",
-        "al",
+        "alang",
         "library-release",
         "test-value",
         "test-vm",
@@ -140,28 +140,28 @@ function Build-Library {
     $builtTargets[$key] = $true
 }
 
-function Build-Al {
-    if ($builtTargets.ContainsKey("al")) {
+function Build-Alang {
+    if ($builtTargets.ContainsKey("alang")) {
         return
     }
 
     Build-Library
     $arguments = @(Get-CommonCompilerArguments)
     $arguments += @(
-        "/Fdal.pdb",
-        "/Feal.exe",
+        "/Fdalang.pdb",
+        "/Fealang.exe",
         (Join-Path $sourceRoot "al\main.cpp"),
         "alang.lib"
     )
     Invoke-Native "cl.exe" $arguments
-    $builtTargets["al"] = $true
+    $builtTargets["alang"] = $true
 }
 
 function Build-Test {
     param([Parameter(Mandatory = $true)][string]$Name)
 
     if ($Name -eq "cli") {
-        Build-Al
+        Build-Alang
     } else {
         Build-Library
     }
@@ -212,7 +212,7 @@ try {
             Invoke-Native "cl.exe" $arguments
         }
         "library" { Build-Library }
-        "al" { Build-Al }
+        "alang" { Build-Alang }
         "library-release" { Build-Library -Release }
         "test-value" { Build-Test "value" }
         "test-vm" { Build-Test "vm" }
