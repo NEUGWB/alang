@@ -44,6 +44,58 @@ const Value* find_object_field(const Value& value, std::string_view name) {
     return field != nullptr ? field : instance->class_value->find_field(name);
 }
 
+struct SourceLocation {
+    std::string_view source;
+    std::uint32_t line;
+};
+
+bool source_location(const CompiledUnit* unit, std::size_t function, int instruction, SourceLocation& result) {
+    if (unit == nullptr || function >= unit->function_prototypes.size() || instruction < 0) {
+        return false;
+    }
+    const FunctionPrototype& prototype = unit->function_prototypes[function];
+    const std::size_t pc = static_cast<std::size_t>(instruction);
+    if (pc >= prototype.lines.size() || prototype.lines[pc] == 0 || unit->source_name.empty()) {
+        return false;
+    }
+    result = {unit->source_name.view(), prototype.lines[pc]};
+    return true;
+}
+
+bool append_source_trace_frame(std::string& result, const CompiledUnit* unit, std::size_t function, int instruction) {
+    SourceLocation location;
+    if (!source_location(unit, function, instruction, location)) {
+        return false;
+    }
+    result += "\n    ";
+    result += location.source;
+    result += ':';
+    result += std::to_string(location.line);
+    if (function == 0) {
+        result += ": in chunk";
+    } else {
+        const StringValue& name = unit->function_prototypes[function].name;
+        if (name.empty()) {
+            result += ": in anonymous function #" + std::to_string(function);
+        } else {
+            result += ": in function '";
+            result += name.view();
+            result += '\'';
+        }
+    }
+    return true;
+}
+
+void append_c_function_trace_frame(std::string& result, const ClosureObject* closure) {
+    if (closure == nullptr || !closure->is_c_function()) {
+        return;
+    }
+    char buffer[64];
+    std::snprintf(buffer, sizeof(buffer), "\n    [C]: in cfunction@0x%llx",
+        static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(closure->c_function)));
+    result += buffer;
+}
+
 } // namespace
 
 std::string version_string() {
@@ -727,7 +779,8 @@ void dump_bytecode(const CompiledUnit& unit, std::FILE* output) {
     std::fprintf(output, "=== function prototypes (%zu) ===\n", unit.function_prototypes.size());
     for (std::size_t i = 0; i < unit.function_prototypes.size(); ++i) {
         const FunctionPrototype& prototype = unit.function_prototypes[i];
-        std::fprintf(output, "P%-3zu entry=%llu arity=%zu variadic=%s upvalues=%zu code=%zu", i,
+        const char* name = prototype.name.empty() ? (i == 0 ? "<chunk>" : "<anonymous>") : prototype.name.c_str();
+        std::fprintf(output, "P%-3zu name=%s entry=%llu arity=%zu variadic=%s upvalues=%zu code=%zu", i, name,
             static_cast<unsigned long long>(prototype.entry), prototype.arity, prototype.variadic ? "true" : "false",
             prototype.upvalues.size(), prototype.code.size());
         for (const UpvalueDescriptor& upvalue : prototype.upvalues) {
@@ -775,6 +828,7 @@ void dump_bytecode(const VM& vm, std::FILE* output) {
 void CompiledUnit::trace(GarbageCollector& collector) {
     collector.mark(source_name);
     for (const FunctionPrototype& prototype : function_prototypes) {
+        collector.mark(prototype.name);
         for (const Value& constant : prototype.constants) {
             collector.mark(constant);
         }
@@ -843,6 +897,10 @@ int VM::loadfile(std::string_view filename) {
 }
 
 std::string VM::format_runtime_error(const Thread& thread, std::string_view message) const {
+    if (message.find("\nstack traceback:") != std::string_view::npos) {
+        return std::string(message);
+    }
+
     int instruction = thread.ip;
     constexpr std::string_view ip_prefix = "ip=";
     if (message.substr(0, ip_prefix.size()) == ip_prefix) {
@@ -860,18 +918,28 @@ std::string VM::format_runtime_error(const Thread& thread, std::string_view mess
         }
     }
 
-    if (thread.current_unit == nullptr || thread.current_function >= thread.current_unit->function_prototypes.size()) {
+    std::string trace;
+    append_c_function_trace_frame(trace, thread.current_closure);
+    bool has_source_frame = append_source_trace_frame(trace, thread.current_unit, thread.current_function, instruction);
+    for (auto frame = thread.call_stack.rbegin(); frame != thread.call_stack.rend(); ++frame) {
+        append_c_function_trace_frame(trace, frame->old_closure);
+        has_source_frame = append_source_trace_frame(trace, frame->old_unit, frame->old_function, frame->ret_ip - 1) ||
+                           has_source_frame;
+    }
+
+    if (!has_source_frame) {
         return std::string(message);
     }
-    const FunctionPrototype& prototype = thread.current_unit->function_prototypes[thread.current_function];
-    const std::uint32_t line = instruction >= 0 && static_cast<std::size_t>(instruction) < prototype.lines.size()
-                                   ? prototype.lines[static_cast<std::size_t>(instruction)]
-                                   : 0;
-    const std::string_view source = thread.current_unit->source_name.view();
-    if (source.empty() || line == 0) {
-        return std::string(message);
+
+    std::string result;
+    SourceLocation error_location;
+    if (source_location(thread.current_unit, thread.current_function, instruction, error_location)) {
+        result = std::string(error_location.source) + ":" + std::to_string(error_location.line) + ": ";
     }
-    return std::string(source) + ":" + std::to_string(line) + ": " + std::string(message);
+    result += message;
+    result += "\nstack traceback:";
+    result += trace;
+    return result;
 }
 
 void VM::add_host_root(const Value* value) {

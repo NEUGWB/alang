@@ -233,14 +233,14 @@ private:
     void compile_yield(const YieldStatement& statement);
 
     void compile_closure_into(int destination, const std::vector<std::string>& parameters, bool variadic,
-        const StatementList& body);
+        const StatementList& body, std::string_view name = {});
 
     std::size_t compile_function_prototype(const std::vector<std::string>& parameters, bool variadic,
-        const StatementList& body);
+        const StatementList& body, std::string_view name = {});
 
-    int compile_function_expression(const FunctionExpr& expression, int destination);
+    int compile_function_expression(const FunctionExpr& expression, int destination, std::string_view name = {});
 
-    ClassMethodPrototype compile_class_method(const ClassMethod& method);
+    ClassMethodPrototype compile_class_method(const ClassMethod& method, std::string_view class_name);
 
     void compile_class_definition(const ClassDefinitionStatement& statement);
 

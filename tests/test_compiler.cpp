@@ -24,6 +24,25 @@ static CompiledUnit& compiled_unit(VM& vm, int slot) {
     return *unit;
 }
 
+static void assert_nested_runtime_trace(std::string_view trace, std::string_view source_name) {
+    const std::string prefix(source_name);
+    assert(trace.find(prefix + ":2: division by zero") == 0);
+    const std::size_t traceback = trace.find("stack traceback:");
+    const std::size_t leaf = trace.find(prefix + ":2: in function 'leaf'");
+    const std::size_t middle = trace.find(prefix + ":5: in function 'middle'");
+    const std::size_t outer = trace.find(prefix + ":8: in function 'outer'");
+    const std::size_t chunk = trace.find(prefix + ":10: in chunk");
+    assert(traceback != std::string_view::npos);
+    assert(leaf != std::string_view::npos);
+    assert(middle != std::string_view::npos);
+    assert(outer != std::string_view::npos);
+    assert(chunk != std::string_view::npos);
+    assert(traceback < leaf);
+    assert(leaf < middle);
+    assert(middle < outer);
+    assert(outer < chunk);
+}
+
 static int native_method_echo(VM& vm) {
     assert(vm.current_thread()->stack.local(0).is_instance());
     assert(vm.current_thread()->stack.local(1).is_string());
@@ -1327,6 +1346,10 @@ return fun() { return choose(true) + repeat(0) }
     CompiledUnit* unit = vm.current_thread()->stack.at(chunk).as_closure()->unit;
     assert(unit != nullptr);
     assert(unit->function_prototypes.size() == 4);
+    assert(unit->function_prototypes[0].name.empty());
+    assert(unit->function_prototypes[1].name == "choose");
+    assert(unit->function_prototypes[2].name == "repeat");
+    assert(unit->function_prototypes[3].name.empty());
     for (const FunctionPrototype& prototype : unit->function_prototypes) {
         for (const Instruction instruction : prototype.code) {
             const Op op = GET_OP(instruction);
@@ -1341,6 +1364,8 @@ return fun() { return choose(true) + repeat(0) }
     assert(vm.current_thread()->stack.at(chunk).as_closure()->unit == unit);
     vm.gc.collect();
     assert(vm.current_thread()->stack.at(chunk).as_closure()->unit == unit);
+    assert(unit->function_prototypes[1].name == "choose");
+    assert(unit->function_prototypes[2].name == "repeat");
     assert(vm.call(chunk));
     assert(vm.current_thread()->stack.at(chunk).as_int() == 4);
 
@@ -1354,12 +1379,14 @@ return Retained
 )")
             .parse_program());
     CompiledUnit* class_unit = class_vm.current_thread()->stack.at(class_chunk).as_closure()->unit;
+    assert(class_unit->function_prototypes[1].name == "Retained.value");
     assert(class_vm.call(class_chunk));
     assert(class_vm.current_thread()->stack.at(class_chunk).is_class());
     ClosureObject* method = class_vm.current_thread()->stack.at(class_chunk).as_class()->find_method("value");
     assert(method != nullptr);
     assert(method->unit == class_unit);
     class_vm.gc.collect();
+    assert(class_unit->function_prototypes[1].name == "Retained.value");
     method = class_vm.current_thread()->stack.at(class_chunk).as_class()->find_method("value");
     assert(method != nullptr);
     assert(method->unit == class_unit);
@@ -1393,6 +1420,34 @@ static void test_source_locations_and_loadstring_names() {
         std::filesystem::path(__FILE__).parent_path() / "scripts" / "compiler" / "loader_target.al";
     const int loaded_file = vm.loadfile(file.string());
     assert(compiled_unit(vm, loaded_file).source_name == file.string());
+
+    const std::filesystem::path trace_file =
+        std::filesystem::path(__FILE__).parent_path() / "scripts" / "compiler" / "runtime_trace.al";
+
+    VM trace_vm;
+    const int trace_chunk = trace_vm.loadfile(trace_file.string());
+    const CompiledUnit& trace_unit = compiled_unit(trace_vm, trace_chunk);
+    assert(trace_unit.function_prototypes[1].name == "leaf");
+    assert(trace_unit.function_prototypes[2].name == "middle");
+    assert(trace_unit.function_prototypes[3].name == "outer");
+    assert(!trace_vm.call(trace_chunk));
+    assert_nested_runtime_trace(trace_vm.current_thread()->error.view(), trace_file.string());
+
+    VM native_vm;
+    const int native_chunk = native_vm.loadstring("loadfile(1)", "native_trace.al");
+    assert(!native_vm.call(native_chunk));
+    const std::string_view native_trace = native_vm.current_thread()->error.view();
+    assert(native_trace.find("native_trace.al:1: loadfile: first argument must be string") == 0);
+    assert(native_trace.find("stack traceback:\n    [C]: in cfunction@0x") != std::string_view::npos);
+    assert(native_trace.find("native_trace.al:1: in chunk") != std::string_view::npos);
+
+    VM worker_vm;
+    const int worker_chunk = worker_vm.loadfile(trace_file.string());
+    Thread* worker = worker_vm.create_thread(worker_vm.current_thread()->stack.at(worker_chunk));
+    int result_count = 0;
+    assert(!worker_vm.run(worker, result_count));
+    assert(worker->state == ThreadState::Dead);
+    assert_nested_runtime_trace(worker->error.view(), trace_file.string());
 }
 
 static void assert_compile_error(std::string_view filename, std::string_view expected_error = {}) {

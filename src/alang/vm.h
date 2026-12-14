@@ -230,6 +230,7 @@ struct MemberSite {
 };
 
 struct FunctionPrototype {
+    StringValue name;
     std::uint64_t entry{0};
     std::size_t arity{0};
     std::vector<UpvalueDescriptor> upvalues;

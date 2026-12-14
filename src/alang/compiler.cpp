@@ -782,6 +782,11 @@ void Compiler::compile_var_decl(const VarDeclStatement& statement) {
     }
 
     if (variables.size() == 1 && statement.values.size() == 1) {
+        if (statement.values.front()->type == ExprType::Function) {
+            compile_function_expression(static_cast<const FunctionExpr&>(*statement.values.front()), variables.front(),
+                statement.names.front());
+            return;
+        }
         compile_expr_into(*statement.values.front(), variables.front());
         return;
     }
@@ -1016,13 +1021,13 @@ void Compiler::compile_yield(const YieldStatement& statement) {
 }
 
 void Compiler::compile_closure_into(int destination, const std::vector<std::string>& parameters, bool variadic,
-    const StatementList& body) {
-    const std::size_t prototype_index = compile_function_prototype(parameters, variadic, body);
+    const StatementList& body, std::string_view name) {
+    const std::size_t prototype_index = compile_function_prototype(parameters, variadic, body, name);
     emit(iMakeClosure(destination, static_cast<int>(prototype_index)));
 }
 
 std::size_t Compiler::compile_function_prototype(const std::vector<std::string>& parameters, bool variadic,
-    const StatementList& body) {
+    const StatementList& body, std::string_view name) {
     const std::size_t arity = parameters.size();
     if (arity > MASK_C) {
         throw CompileError("too many function parameters");
@@ -1034,6 +1039,9 @@ std::size_t Compiler::compile_function_prototype(const std::vector<std::string>&
     const std::size_t prototype_index = active_unit->function_prototypes.size();
     active_unit->function_prototypes.emplace_back();
     FunctionPrototype& prototype = active_unit->function_prototypes.back();
+    if (!name.empty()) {
+        prototype.name = vm.make_string_value(name);
+    }
     prototype.arity = arity;
     prototype.variadic = variadic;
     FunctionContext child(active_context, true, prototype_index);
@@ -1060,13 +1068,13 @@ std::size_t Compiler::compile_function_prototype(const std::vector<std::string>&
     return prototype_index;
 }
 
-int Compiler::compile_function_expression(const FunctionExpr& expression, int destination) {
+int Compiler::compile_function_expression(const FunctionExpr& expression, int destination, std::string_view name) {
     const int result = destination >= 0 ? destination : allocate_register();
-    compile_closure_into(result, expression.parameters, expression.variadic, expression.body);
+    compile_closure_into(result, expression.parameters, expression.variadic, expression.body, name);
     return result;
 }
 
-ClassMethodPrototype Compiler::compile_class_method(const ClassMethod& method) {
+ClassMethodPrototype Compiler::compile_class_method(const ClassMethod& method, std::string_view class_name) {
     last_source_line = method.line;
     const SourceLineGuard source_line(current_line, method.line);
     // A method is an ordinary closure.  Its receiver is the first explicit
@@ -1075,7 +1083,9 @@ ClassMethodPrototype Compiler::compile_class_method(const ClassMethod& method) {
     if (!method.variadic && method.parameters.empty()) {
         throw CompileError("method '" + method.name + "' must declare a receiver parameter");
     }
-    const std::size_t function = compile_function_prototype(method.parameters, method.variadic, method.body);
+    const std::string function_name = std::string(class_name) + "." + method.name;
+    const std::size_t function =
+        compile_function_prototype(method.parameters, method.variadic, method.body, function_name);
     return ClassMethodPrototype{vm.make_string_value(method.name), function};
 }
 
@@ -1111,7 +1121,7 @@ void Compiler::compile_class_definition(const ClassDefinitionStatement& statemen
     ClassPrototype& prototype = active_unit->class_prototypes.back();
     prototype.name = vm.make_string_value(statement.name);
     for (const ClassMethod& method : statement.methods) {
-        prototype.methods.push_back(compile_class_method(method));
+        prototype.methods.push_back(compile_class_method(method, statement.name));
     }
 
     emit(iMakeClass(destination, static_cast<int>(prototype_index)));

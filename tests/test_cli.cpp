@@ -82,7 +82,19 @@ void test_runtime_error(const std::filesystem::path& executable) {
     assert(result.exit_code != 0);
     assert(result.output.find("runtime error") != std::string::npos);
     assert(result.output.find("division by zero") != std::string::npos);
-    assert(result.output.find(script.string() + ":1:") != std::string::npos);
+    const std::size_t leaf = result.output.find(script.string() + ":2: in function 'leaf'");
+    const std::size_t middle = result.output.find(script.string() + ":5: in function 'middle'");
+    const std::size_t outer = result.output.find(script.string() + ":8: in function 'outer'");
+    const std::size_t chunk = result.output.find(script.string() + ":10: in chunk");
+    assert(result.output.find(script.string() + ":2: division by zero") != std::string::npos);
+    assert(result.output.find("stack traceback:") != std::string::npos);
+    assert(leaf != std::string::npos);
+    assert(middle != std::string::npos);
+    assert(outer != std::string::npos);
+    assert(chunk != std::string::npos);
+    assert(leaf < middle);
+    assert(middle < outer);
+    assert(outer < chunk);
 }
 
 } // namespace

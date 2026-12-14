@@ -448,7 +448,7 @@ static void test_thread_run_keeps_runtime_error_on_worker() {
     assert(result_count == 0);
     assert(thread->state == ThreadState::Dead);
     assert(thread->closure == nullptr);
-    assert(thread->error.find("division by zero") != std::string::npos);
+    assert(thread->error.view() == "division by zero");
     assert(vm.current_thread() == vm.main_thread);
     assert(vm.main_thread->error.empty());
     assert(vm.main_thread->stack.size() == 0);
