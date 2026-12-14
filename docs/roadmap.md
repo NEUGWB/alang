@@ -44,7 +44,7 @@
 
 3. **模块与加载**（中等到较大难度）
 
-   模块基础已经存在：Compiler 可多次编译独立 chunk，chunk 本身是 ClosureObject，并通过独立 `CompiledUnit` 持有函数级代码和索引表；VM 具有真正的 globals，宿主也能注入 CFunction 与 Class。剩余工作是 ModuleObject、模块名称环境、文件查找与加载入口、规范化模块标识、模块缓存、循环导入的 loading/loaded/failed 状态，以及导出规则。需要先决定顶层 `var` 是否天然成为模块字段，还是通过独立导出规则公开；无论采用哪种语法，都不允许未声明赋值静默创建 global。预计约 4–8 天。
+   模块底层统一采用现有 chunk Closure，不增加 Python 式 Module 编译模式、专用 ModuleObject 或模块变量字节码。`import(path)` 负责按普通 chunk 编译并执行文件，文件显式返回普通 Object 作为 exports；模块私有状态使用 chunk local，导出函数通过现有 closure 捕获。剩余工作是文件查找入口、基于导入者的相对路径、规范化模块标识、exports 缓存、loading/loaded 状态和 import 调用链诊断。第一版检测到循环导入直接报错；以后确有需求时，由加载器预创建普通 Object 并通过 chunk 的 `...` 传入以支持半初始化 exports，不改变 Compiler 的名字解析。完整决策与分阶段计划见 [`module-design.md`](module-design.md)。预计约 4–8 天。
 
 4. **源码位置、函数身份与调用栈**（中等难度）
 
