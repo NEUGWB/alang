@@ -1048,6 +1048,7 @@ bool VM::begin_code_call(Thread& thread, int base, int return_slot, int nargs, C
     std::size_t& argument_count = thread.argument_count;
     const FunctionPrototype& prototype = closure->unit->function_prototypes[closure->function];
     const std::size_t arity = closure->arity;
+    const int caller_top = stack.size();
 
     // current_closure 移入 FrameInfo；两者都会由 GC 作为根扫描。
     // 普通函数和 Class 方法共用 ClosureObject。
@@ -1069,12 +1070,15 @@ bool VM::begin_code_call(Thread& thread, int base, int return_slot, int nargs, C
     }
     const std::size_t declared_stack_size = prototype.stack_size;
     const int frame_slots = std::max(static_cast<int>(arity), static_cast<int>(declared_stack_size));
-    // Reserve the complete register window once. Slots become part of top only
-    // when an instruction writes them, so GC never observes uninitialized Values.
-    stack.reserve(next_fp + frame_slots);
-    for (std::size_t i = static_cast<std::size_t>(actual_fixed_count); i < arity; ++i) {
-        stack.set_at(next_fp + static_cast<int>(i), Value::null());
-    }
+    // Reserve the complete register window once and expose it as the frame top.
+    // Arguments already contain valid Values; initialize every remaining slot
+    // to null before GC can observe the enlarged top. Null payload bytes are
+    // intentionally left untouched.
+    const int callee_top = next_fp + frame_slots;
+    stack.reserve(callee_top);
+    const int initialized_arguments = std::min(actual_fixed_count, static_cast<int>(arity));
+    stack.initialize_null(next_fp + initialized_arguments, callee_top);
+    stack._set_top(std::max(caller_top, callee_top));
     call_stack.push_back({ip + 1, caller_fp, caller_fp + return_slot, thread.vararg_base, thread.vararg_count,
         static_cast<std::uint32_t>(argument_count), static_cast<std::uint32_t>(current_function), current_closure,
         current_unit});
@@ -1137,7 +1141,7 @@ bool VM::begin_c_function_call(Thread& thread, int base, int return_slot, Closur
 
     const int absolute_return_slot = caller_fp + return_slot;
     move_stack_values(thread, frame_base, absolute_return_slot, result_count);
-    stack.truncate(absolute_return_slot + result_count);
+    stack._set_top(absolute_return_slot + result_count);
     stack.fp = caller_fp;
     current_closure = caller_closure;
     argument_count = caller_argument_count;
@@ -1203,7 +1207,7 @@ void VM::move_stack_values(Thread& thread, int source, int destination, int coun
 void VM::finish_code_return(Thread& thread, int source, int count) {
     const FrameInfo frame = thread.call_stack.back();
     move_stack_values(thread, thread.stack.fp + source, frame.return_slot, count);
-    thread.stack.truncate(frame.return_slot + count);
+    thread.stack._set_top(frame.return_slot + count);
 
     thread.call_stack.pop_back();
     thread.stack.fp = frame.old_fp;
@@ -1220,7 +1224,7 @@ void VM::finish_code_vararg_return(Thread& thread, int source, int fixed_count) 
     const FrameInfo frame = thread.call_stack.back();
     if (fixed_count == 0) {
         move_stack_values(thread, thread.vararg_base, frame.return_slot, thread.vararg_count);
-        thread.stack.truncate(frame.return_slot + thread.vararg_count);
+        thread.stack._set_top(frame.return_slot + thread.vararg_count);
     } else {
         // Fixed results live above the vararg range, while the final order is
         // [fixed results, varargs]. Save fixed results in temporary stack slots
@@ -1230,7 +1234,7 @@ void VM::finish_code_vararg_return(Thread& thread, int source, int fixed_count) 
         move_stack_values(thread, thread.stack.fp + source, temporary, fixed_count);
         move_stack_values(thread, thread.vararg_base, frame.return_slot + fixed_count, thread.vararg_count);
         move_stack_values(thread, temporary, frame.return_slot, fixed_count);
-        thread.stack.truncate(frame.return_slot + fixed_count + thread.vararg_count);
+        thread.stack._set_top(frame.return_slot + fixed_count + thread.vararg_count);
     }
 
     thread.call_stack.pop_back();
@@ -1396,7 +1400,8 @@ bool VM::invoke_metamethod(const Value& callable, const char* metamethod_name, s
     }
 
     Stack& stack = thread.stack;
-    const int call_slot = stack.size();
+    const int saved_top = stack.size();
+    const int call_slot = saved_top;
     stack.reserve(stack.size() + argument_count + 1);
     stack.push(callable);
     for (int index = 0; index < argument_count; ++index) {
@@ -1405,7 +1410,7 @@ bool VM::invoke_metamethod(const Value& callable, const char* metamethod_name, s
     const std::size_t call_depth = thread.call_stack.size();
     const int relative_function = call_slot - stack.fp;
     if (!begin_value_call(thread, relative_function + 1, relative_function, callable, argument_count)) {
-        stack.truncate(call_slot);
+        stack._set_top(saved_top);
         thread.ip = caller_ip;
         return false;
     }
@@ -1418,7 +1423,7 @@ bool VM::invoke_metamethod(const Value& callable, const char* metamethod_name, s
     }
     if (!error.empty()) {
         unwind_calls(call_depth);
-        stack.truncate(call_slot);
+        stack._set_top(saved_top);
         thread.ip = caller_ip;
         return false;
     }
@@ -1426,14 +1431,14 @@ bool VM::invoke_metamethod(const Value& callable, const char* metamethod_name, s
         error = "ip=" + std::to_string(caller_ip) + ": " + std::string(operation_kind) +
                 " metamethod ended without returning";
         unwind_calls(call_depth);
-        stack.truncate(call_slot);
+        stack._set_top(saved_top);
         thread.ip = caller_ip;
         return false;
     }
 
     const int result_count = stack.size() - call_slot;
-    result = result_count == 0 ? Value::null() : stack.at(call_slot);
-    stack.truncate(call_slot);
+    result = result_count == 0 ? Value::null() : stack._at(call_slot);
+    stack._set_top(saved_top);
     thread.ip = caller_ip;
     return true;
 }
@@ -1924,6 +1929,12 @@ void VM::run() {
         current_unit = host_unit;
         current_function = 0;
     }
+    FunctionPrototype& prototype = current_unit->function_prototypes[current_function];
+    Stack& stack = active_thread->stack;
+    const int frame_top = stack.fp + static_cast<int>(prototype.stack_size);
+    stack.reserve(frame_top);
+    stack.initialize_null(stack.size(), frame_top);
+    stack._set_top(frame_top);
     run_until(std::numeric_limits<std::size_t>::max());
 }
 
@@ -1950,6 +1961,9 @@ void VM::run_until(std::size_t call_depth) {
     std::size_t active_function_index = current_function;
     FunctionPrototype* active_prototype = &active_unit->function_prototypes[active_function_index];
     stack.reserve(stack.fp + static_cast<int>(active_prototype->stack_size));
+    if (current_closure != nullptr) {
+        stack._set_top(stack.fp + static_cast<int>(active_prototype->stack_size));
+    }
     const auto refresh_active_function = [&]() {
         if (current_unit == active_unit && current_function == active_function_index) {
             return;
@@ -2219,7 +2233,11 @@ void VM::run_until(std::size_t call_depth) {
                         error = "ip=" + std::to_string(ip) + ": too many expanded member arguments";
                         return;
                     }
-                    stack.reserve(stack.fp + base + 1 + static_cast<int>(explicit_count) + vararg_count);
+                    const int expanded_top = stack.fp + base + 1 + static_cast<int>(explicit_count) + vararg_count;
+                    stack.reserve(expanded_top);
+                    if (expanded_top > stack.size()) {
+                        stack._set_top(expanded_top);
+                    }
                     for (int i = 0; i < vararg_count; ++i) {
                         stack._set_local(base + 1 + static_cast<int>(explicit_count) + i, stack._at(vararg_base + i));
                     }
@@ -2333,7 +2351,7 @@ void VM::run_until(std::size_t call_depth) {
                     return;
                 }
                 stack._set_local(base, result);
-                stack.truncate(stack.fp + base + 1);
+                stack._set_top(stack.fp + base + 1);
                 ++ip;
                 break;
             }
@@ -2564,7 +2582,11 @@ void VM::run_until(std::size_t call_depth) {
                     return;
                 }
                 const Value callee = stack._local(function_register);
-                stack.reserve(stack.fp + base + fixed_count + vararg_count);
+                const int expanded_top = stack.fp + base + fixed_count + vararg_count;
+                stack.reserve(expanded_top);
+                if (expanded_top > stack.size()) {
+                    stack._set_top(expanded_top);
+                }
                 for (int i = 0; i < vararg_count; ++i) {
                     stack._set_local(base + fixed_count + i, stack._at(vararg_base + i));
                 }
@@ -2645,6 +2667,7 @@ void VM::run_until(std::size_t call_depth) {
                 const int actual = stack.size() - result_start;
                 if (actual == 0) {
                     const Instruction jump = active_function.code[static_cast<std::size_t>(ip + 1)];
+                    stack._set_top(stack.fp + static_cast<int>(active_prototype->stack_size));
                     ip = GET_Ax(jump);
                 } else {
                     ip += 2;
@@ -2657,14 +2680,12 @@ void VM::run_until(std::size_t call_depth) {
                 const int expected = GET_B(ins);
                 const int result_start = stack.fp + base;
                 const int actual = stack.size() - result_start;
-                if (actual > expected) {
-                    stack.truncate(result_start + expected);
-                } else if (actual < expected) {
-                    stack.reserve(result_start + expected);
+                if (actual < expected) {
                     for (int i = actual; i < expected; ++i) {
-                        stack.push(Value::null());
+                        stack._set_at(result_start + i, Value::null());
                     }
                 }
+                stack._set_top(stack.fp + static_cast<int>(active_prototype->stack_size));
                 ++ip;
                 break;
             }

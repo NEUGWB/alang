@@ -69,32 +69,20 @@ private:
     int allocated{0};
 
     int absolute_local_index(int index) const;
+    void initialize_null(int first, int last) noexcept;
     void write_unchecked(int index, const Value& value) noexcept;
     void write_int_unchecked(int index, std::int64_t value) noexcept;
 
     // Compiler-produced bytecode is trusted, so VM register accesses are
     // intentionally unchecked. Extensions use the checked public interface.
-    Value& _local(int index) noexcept;
-    const Value& _local(int index) const noexcept;
-    Value& _at(int index) noexcept;
-    const Value& _at(int index) const noexcept;
-    void _set_local(int index, const Value& value) noexcept;
-    void _set_local_int(int index, std::int64_t value) noexcept;
-    void _set_at(int index, const Value& value) noexcept;
+    Value& _local(int index) noexcept { return _at(fp + index); }
+    const Value& _local(int index) const noexcept { return _at(fp + index); }
+    Value& _at(int index) noexcept { return slots[index]; }
+    const Value& _at(int index) const noexcept { return slots[index]; }
+    void _set_local(int index, const Value& value) noexcept { _set_at(fp + index, value); }
+    void _set_local_int(int index, std::int64_t value) noexcept { write_int_unchecked(fp + index, value); }
+    void _set_at(int index, const Value& value) noexcept { write_unchecked(index, value); }
+    void _set_top(int size) noexcept;
 };
-
-inline Value& Stack::_local(int index) noexcept { return _at(fp + index); }
-
-inline const Value& Stack::_local(int index) const noexcept { return _at(fp + index); }
-
-inline Value& Stack::_at(int index) noexcept { return slots[index]; }
-
-inline const Value& Stack::_at(int index) const noexcept { return slots[index]; }
-
-inline void Stack::_set_local(int index, const Value& value) noexcept { _set_at(fp + index, value); }
-
-inline void Stack::_set_local_int(int index, std::int64_t value) noexcept { write_int_unchecked(fp + index, value); }
-
-inline void Stack::_set_at(int index, const Value& value) noexcept { write_unchecked(index, value); }
 
 } // namespace alang

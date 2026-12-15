@@ -50,10 +50,10 @@ void Stack::reserve(int required_capacity) {
     }
 
     // Value's trivial default constructor establishes object lifetimes without
-    // initializing payload bytes. Only slots below top are ever observed.
+    // initializing capacity beyond the logical top.
     Value* replacement = new Value[static_cast<std::size_t>(next)];
     if (top != 0) {
-        std::copy_n(slots, top, replacement);
+        std::memcpy(replacement, slots, static_cast<std::size_t>(top) * sizeof(Value));
     }
     delete[] slots;
     slots = replacement;
@@ -94,31 +94,24 @@ void Stack::set_at(int index, const Value& value) {
     // value may refer to a stack slot invalidated by reserve().
     const Value copy = value;
     ensure(index);
+    if (index > top) {
+        initialize_null(top, index);
+    }
+    if (index >= top) {
+        top = index + 1;
+    }
     write_unchecked(index, copy);
 }
 
-// top is also the end of the most recent call results, not a fixed register
-// window boundary. A later legal instruction can therefore expose a gap; make
-// that gap valid null Values before GC is allowed to scan [0, top).
-void Stack::write_unchecked(int index, const Value& value) noexcept {
-    if (index >= top) {
-        if (index > top) {
-            const Value null_value = Value::null();
-            std::fill(slots + top, slots + index, null_value);
-        }
-        top = index + 1;
+void Stack::initialize_null(int first, int last) noexcept {
+    for (int index = first; index < last; ++index) {
+        slots[index].type = ValueType::Null;
     }
-    slots[index] = value;
 }
 
+void Stack::write_unchecked(int index, const Value& value) noexcept { slots[index] = value; }
+
 void Stack::write_int_unchecked(int index, std::int64_t value) noexcept {
-    if (index >= top) {
-        if (index > top) {
-            const Value null_value = Value::null();
-            std::fill(slots + top, slots + index, null_value);
-        }
-        top = index + 1;
-    }
     std::memcpy(slots[index].payload, &value, sizeof(value));
     slots[index].type = ValueType::Int;
 }
@@ -161,11 +154,18 @@ void Stack::shrink_if_sparse() noexcept {
         return;
     }
     if (top != 0) {
-        std::copy_n(slots, top, replacement);
+        std::memcpy(replacement, slots, static_cast<std::size_t>(top) * sizeof(Value));
     }
     delete[] slots;
     slots = replacement;
     allocated = target;
+}
+
+void Stack::_set_top(int size) noexcept {
+    top = size;
+    if (fp > top) {
+        fp = top;
+    }
 }
 
 } // namespace alang

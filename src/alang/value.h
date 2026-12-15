@@ -29,21 +29,21 @@ using CFunction = int (*)(VM& vm);
 // 类型枚举：脚本语言的所有基本类型
 // ============================================================================
 enum class ValueType : uint8_t {
-    Null = 0 << 2,        // null
-    Int = 0b01,           // 整数（64 位有符号）
-    Float = 0b11,         // 浮点（64 位 double）
-    Bool = 1 << 2,        // 布尔
-    Function = 2 << 2,    // 字节码函数闭包（堆对象指针）
-    CFunction = 3 << 2,   // C/C++ 宿主函数（共用 ClosureObject）
-    ShortString = 4 << 2, // 最多 14 字节的内联字符串
-    String = 5 << 2,      // 字符串（堆对象指针）
-    Bytes = 6 << 2,       // 字节数组（堆对象指针）
-    Class = 7 << 2,       // 类实例（可赋值的类值，堆对象指针）
-    Object = 8 << 2,      // new Class 生成的对象实例（堆对象指针）
+    Null = 0,          // null
+    Bool = 1,          // 布尔
+    Function = 2,      // 字节码函数闭包（堆对象指针）
+    CFunction = 3,     // C/C++ 宿主函数（共用 ClosureObject）
+    ShortString = 4,   // 最多 14 字节的内联字符串
+    String = 5,        // 字符串（堆对象指针）
+    Bytes = 6,         // 字节数组（堆对象指针）
+    Class = 7,         // 类实例（可赋值的类值，堆对象指针）
+    Object = 8,        // new Class 生成的对象实例（堆对象指针）
+    Int = 0b01 << 6,   // 整数（64 位有符号）
+    Float = 0b11 << 6, // 浮点（64 位 double）
 };
 
-inline constexpr uint8_t VALUE_TYPE_NUMBER_BIT = 0b00000001;
-inline constexpr uint8_t VALUE_TYPE_FLOAT_BIT = 0b00000010;
+inline constexpr uint8_t VALUE_TYPE_NUMBER_BIT = 0b01000000;
+inline constexpr uint8_t VALUE_TYPE_FLOAT_BIT = 0b10000000;
 
 constexpr uint8_t value_type_bits(ValueType type) noexcept { return static_cast<uint8_t>(type); }
 

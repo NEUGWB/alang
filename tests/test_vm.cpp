@@ -129,6 +129,7 @@ static void test_instruction_layout() {
     assert(GET_Ax(ax) == 0x1ABCDEF);
 
     VM immediate_vm;
+    immediate_vm.function_prototypes.front().stack_size = 0x13;
     immediate_vm.code = {
         positive_int,
         iHalt(),
@@ -138,54 +139,52 @@ static void test_instruction_layout() {
     assert(immediate_vm.current_thread()->stack.local(0x12).as_int() == MASK_Bx);
 }
 
-// 场景 1：add(a, b) -> a+b，2 个参数，1 个返回值
 static void test_call_add() {
     printf("=== add(a, b) : 2 args, 1 return ===\n");
     VM vm;
-    vm.constants = {Value((int64_t)10), Value((int64_t)20)};
+    vm.constants = {vm.make_function(8, 2), Value((int64_t)10), Value((int64_t)20)};
     vm.code = {
-        // 调用者
-        iLoadConst(0, 0), // 0: local0 = 10  （调用者自己的局部变量）
-        iLoadConst(1, 1), // 1: local1 = 20
-        iMove(2, 0),      // 2: arg0 = local0 = 10  （参数放在调用者局部变量上方）
-        iMove(3, 1),      // 3: arg1 = local1 = 20
-        iCall(2, 6),      // 4: 2 个参数，跳转到指令 6
-        iHalt(),          // 5
-        // 被调函数 add
-        iAdd(0, 0, 1), // 6: local0 = arg0 + arg1 = 30（覆盖 arg0）
-        iRet(1),       // 7: 返回 1 个值（local0）
+        iLoadConst(0, 0),
+        iLoadConst(1, 1),
+        iLoadConst(2, 2),
+        iMove(3, 1),
+        iMove(4, 2),
+        iCallValue(3, 0, 2),
+        iAdjustResults(3, 1),
+        iHalt(),
+        iAdd(2, 0, 1),
+        iReturnValue(2),
     };
     vm.run();
     if (!vm.current_thread()->error.empty())
         printf("ERROR: %s\n", vm.current_thread()->error.c_str());
     assert(vm.current_thread()->error.empty());
-    assert(vm.current_thread()->stack.local(2).as_int() == 30);
-    assert(vm.current_thread()->stack.local(0).as_int() == 10);
-    assert(vm.current_thread()->stack.local(1).as_int() == 20);
+    assert(vm.current_thread()->stack.local(3).as_int() == 30);
+    assert(vm.current_thread()->stack.local(1).as_int() == 10);
+    assert(vm.current_thread()->stack.local(2).as_int() == 20);
 }
 
-// 场景 2：dup2(a) -> a, a*2，1 个参数，2 个返回值
 static void test_call_multi_ret() {
     printf("\n=== dup2(a) : 1 arg, 2 returns (a, a*2) ===\n");
     VM vm;
-    vm.constants = {Value((int64_t)5), Value((int64_t)2)};
+    vm.constants = {vm.make_function(6, 1), Value((int64_t)5), Value((int64_t)2)};
     vm.code = {
-        // 调用者
-        iLoadConst(0, 0), // 0: local0 = 5
-        iMove(1, 0),      // 1: arg0 = 5 放在 local1
-        iCall(1, 4),      // 2: 1 个参数，跳转到 4（被调函数入口）
-        iHalt(),          // 3
-        // 被调函数 dup2
-        iLoadConst(1, 1), // 4: local1 = 2
-        iMul(1, 0, 1),    // 5: local1 = local0 * 2 = 10
-        iRet(2),          // 6: 返回 2 个值：local0=5, local1=10
+        iLoadConst(0, 0),
+        iLoadConst(1, 1),
+        iMove(2, 1),
+        iCallValue(2, 0, 1),
+        iAdjustResults(2, 2),
+        iHalt(),
+        iLoadConst(1, 2),
+        iMul(1, 0, 1),
+        iReturnValues(0, 2),
     };
     vm.run();
     if (!vm.current_thread()->error.empty())
         printf("ERROR: %s\n", vm.current_thread()->error.c_str());
     assert(vm.current_thread()->error.empty());
-    assert(vm.current_thread()->stack.local(1).as_int() == 5);
-    assert(vm.current_thread()->stack.local(2).as_int() == 10);
+    assert(vm.current_thread()->stack.local(2).as_int() == 5);
+    assert(vm.current_thread()->stack.local(3).as_int() == 10);
 }
 
 static void test_conditional_jumps_evaluate_truthiness() {
@@ -285,7 +284,7 @@ static Value function_field(VM& vm, const Value& receiver, const char*& out_erro
     assert(receiver.is_int());
     assert(receiver.as_int() == 40);
     out_error = nullptr;
-    return vm.make_function(11, 1);
+    return vm.make_function(13, 1);
 }
 
 static Value add_method(VM&, const Value& receiver, const Value* arguments, std::size_t argument_count,
@@ -315,6 +314,7 @@ static const MemberDefinition& test_member_definition(ValueType type) {
 
 static void test_function_field_and_receiver_method() {
     VM vm;
+    vm.function_prototypes.front().stack_size = 7;
     vm.resolve_members = test_member_definition;
     vm.constants = {
         Value((int64_t)40),
@@ -330,10 +330,12 @@ static void test_function_field_and_receiver_method() {
         iMove(3, 1),          // field function argument starts at base+1
         iLoadConst(6, 3),     // member name = "fun"
         iCallMember(2, 6, 1), // calls field value as fun(2), without receiver
+        iAdjustResults(2, 1),
         iMove(4, 0),          // method local[0] = receiver
         iMove(5, 1),          // method local[1] = explicit argument
         iLoadConst(6, 4),     // member name = "add"
         iCallMember(4, 6, 1), // method receives receiver 40 without moving arguments
+        iAdjustResults(4, 1),
         iHalt(),
         iLoadConst(1, 2), // function field body: argument + 1
         iAdd(0, 0, 1),
