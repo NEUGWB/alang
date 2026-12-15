@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cstring>
 #include <limits>
-#include <memory>
 #include <new>
 #include <stdexcept>
 #include <type_traits>
@@ -19,16 +18,9 @@ static_assert(std::is_trivially_destructible<Value>::value, "Stack requires Valu
 static_assert(std::is_nothrow_copy_constructible<Value>::value, "Stack requires no-throw Value copies");
 static_assert(std::is_nothrow_copy_assignable<Value>::value, "Stack requires no-throw Value assignment");
 
-std::size_t allocation_bytes(int capacity) {
-    if (capacity < 0 || static_cast<std::size_t>(capacity) > std::numeric_limits<std::size_t>::max() / sizeof(Value)) {
-        throw std::bad_array_new_length();
-    }
-    return static_cast<std::size_t>(capacity) * sizeof(Value);
-}
-
 } // namespace
 
-Stack::~Stack() { ::operator delete(slots); }
+Stack::~Stack() { delete[] slots; }
 
 void Stack::ensure(int index) {
     if (index < 0) {
@@ -57,13 +49,14 @@ void Stack::reserve(int required_capacity) {
         next *= 2;
     }
 
-    Value* replacement = static_cast<Value*>(::operator new(allocation_bytes(next)));
+    // Value's trivial default constructor establishes object lifetimes without
+    // initializing payload bytes. Only slots below top are ever observed.
+    Value* replacement = new Value[static_cast<std::size_t>(next)];
     if (top != 0) {
-        std::uninitialized_copy_n(slots, top, replacement);
+        std::copy_n(slots, top, replacement);
     }
-    ::operator delete(slots);
+    delete[] slots;
     slots = replacement;
-    constructed = top;
     allocated = next;
 }
 
@@ -104,49 +97,30 @@ void Stack::set_at(int index, const Value& value) {
     write_unchecked(index, copy);
 }
 
-void Stack::store(int index, const Value& value) noexcept {
-    if (index < constructed) {
-        slots[index] = value;
-        return;
-    }
-    ::new (static_cast<void*>(slots + index)) Value(value);
-    ++constructed;
-}
-
+// top is also the end of the most recent call results, not a fixed register
+// window boundary. A later legal instruction can therefore expose a gap; make
+// that gap valid null Values before GC is allowed to scan [0, top).
 void Stack::write_unchecked(int index, const Value& value) noexcept {
-    // Copy first because value may refer to a slot cleared while filling a gap.
-    const Value copy = value;
-    if (index > top) {
-        const Value null_value = Value::null();
-        for (int i = top; i < index; ++i) {
-            store(i, null_value);
-        }
-    }
-    store(index, copy);
     if (index >= top) {
+        if (index > top) {
+            const Value null_value = Value::null();
+            std::fill(slots + top, slots + index, null_value);
+        }
         top = index + 1;
     }
+    slots[index] = value;
 }
 
 void Stack::write_int_unchecked(int index, std::int64_t value) noexcept {
-    if (index > top) {
-        const Value null_value = Value::null();
-        for (int i = top; i < index; ++i) {
-            store(i, null_value);
-        }
-    }
-    if (index < constructed) {
-        // Int operations only observe the first eight payload bytes. Keep the
-        // remaining bytes untouched instead of clearing the whole Value.
-        std::memcpy(slots[index].payload, &value, sizeof(value));
-        slots[index].type = ValueType::Int;
-    } else {
-        ::new (static_cast<void*>(slots + index)) Value(value);
-        ++constructed;
-    }
     if (index >= top) {
+        if (index > top) {
+            const Value null_value = Value::null();
+            std::fill(slots + top, slots + index, null_value);
+        }
         top = index + 1;
     }
+    std::memcpy(slots[index].payload, &value, sizeof(value));
+    slots[index].type = ValueType::Int;
 }
 
 void Stack::push(const Value& value) { set_at(top, value); }
@@ -182,17 +156,15 @@ void Stack::shrink_if_sparse() noexcept {
     }
 
     const int target = std::max(MINIMUM_STACK_CAPACITY, top > std::numeric_limits<int>::max() / 2 ? top : top * 2);
-    void* memory = ::operator new(static_cast<std::size_t>(target) * sizeof(Value), std::nothrow);
-    if (memory == nullptr) {
+    Value* replacement = new (std::nothrow) Value[static_cast<std::size_t>(target)];
+    if (replacement == nullptr) {
         return;
     }
-    Value* replacement = static_cast<Value*>(memory);
     if (top != 0) {
-        std::uninitialized_copy_n(slots, top, replacement);
+        std::copy_n(slots, top, replacement);
     }
-    ::operator delete(slots);
+    delete[] slots;
     slots = replacement;
-    constructed = top;
     allocated = target;
 }
 

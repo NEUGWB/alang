@@ -128,6 +128,13 @@ struct Value {
     ValueType type;
 
 private:
+    friend class Stack;
+
+    // Stack allocates uninitialized Value arrays and only exposes slots below
+    // its logical top. Keeping this constructor private prevents other code
+    // from accidentally observing an uninitialized Value.
+    Value() noexcept = default;
+
     struct NullTag {};
 
     explicit Value(NullTag) noexcept : payload{}, type(ValueType::Null) {}
@@ -146,8 +153,6 @@ private:
 
 public:
     // ---- 构造 ----
-    Value() = delete;
-
     // 整数
     explicit Value(int64_t v) noexcept : type(ValueType::Int) { write_payload(v); }
     explicit Value(int32_t v) noexcept : Value(static_cast<int64_t>(v)) {}

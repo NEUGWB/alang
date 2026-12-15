@@ -66,11 +66,9 @@ private:
 
     Value* slots{nullptr};
     int top{0};
-    int constructed{0};
     int allocated{0};
 
     int absolute_local_index(int index) const;
-    void store(int index, const Value& value) noexcept;
     void write_unchecked(int index, const Value& value) noexcept;
     void write_int_unchecked(int index, std::int64_t value) noexcept;
 
