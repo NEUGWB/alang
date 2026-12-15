@@ -452,10 +452,6 @@ public:
     // binary metamethod when either operand is an Object instance.
     bool arithmetic(Op op, const Value& lhs, const Value& rhs, Value& result);
 
-    bool bitwise(Op op, const Value& lhs, const Value& rhs, Value& result);
-
-    bool unary(Op op, const Value& operand, Value& result);
-
     // Run a fresh thread to completion. On success its return values are
     // appended to the caller thread's stack and result_count reports how many.
     // A runtime failure remains in thread.error and does not overwrite the

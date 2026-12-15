@@ -351,11 +351,9 @@ template <Op operation> Value _unary_eval(const Value& operand, const char*& out
             return Value(-operand.as_int());
         }
         return Value(-operand.as_float());
-    } else if constexpr (operation == Op::BitNot) {
-        return Value(~operand.as_int());
     } else {
-        Value boolean = bool_eval(operand, out_error);
-        return out_error == nullptr ? Value(!boolean.as_bool()) : Value::null();
+        static_assert(operation == Op::BitNot, "unsupported built-in unary operation");
+        return Value(~operand.as_int());
     }
 }
 
@@ -1613,24 +1611,6 @@ template <Op operation> bool VM::bitwise_impl(const Value& lhs, const Value& rhs
     return true;
 }
 
-bool VM::bitwise(Op op, const Value& lhs, const Value& rhs, Value& result) {
-    switch (op) {
-        case Op::BitAnd:
-            return bitwise_impl<Op::BitAnd>(lhs, rhs, result);
-        case Op::BitOr:
-            return bitwise_impl<Op::BitOr>(lhs, rhs, result);
-        case Op::BitXor:
-            return bitwise_impl<Op::BitXor>(lhs, rhs, result);
-        case Op::Shl:
-            return bitwise_impl<Op::Shl>(lhs, rhs, result);
-        case Op::Shr:
-            return bitwise_impl<Op::Shr>(lhs, rhs, result);
-        default:
-            active_thread->set_error("ip=" + std::to_string(active_thread->ip) + ": unknown bitwise operator");
-            return false;
-    }
-}
-
 template <Op operation> bool VM::execute_bitwise_instruction(Stack& stack, int& ip, Instruction instruction) {
     const int a = GET_A(instruction);
     const Value left = stack._local(GET_B(instruction));
@@ -1645,18 +1625,19 @@ template <Op operation> bool VM::execute_bitwise_instruction(Stack& stack, int& 
 }
 
 template <Op operation> bool VM::unary_impl(const Value& operand, Value& result) {
+    static_assert(operation == Op::Positive || operation == Op::Negative || operation == Op::BitNot,
+        "logical not has a specialized implementation");
+
     Thread& thread = *active_thread;
     ErrorSink error(thread);
     const int caller_ip = thread.ip;
     const Value value = operand;
 
-    bool use_builtin = false;
+    bool use_builtin;
     if constexpr (operation == Op::Positive || operation == Op::Negative) {
         use_builtin = is_number_type(value.type);
-    } else if constexpr (operation == Op::BitNot) {
-        use_builtin = value.is_int();
     } else {
-        use_builtin = !value.is_instance();
+        use_builtin = value.is_int();
     }
     if (use_builtin) {
         const char* unary_error = nullptr;
@@ -1676,11 +1657,9 @@ template <Op operation> bool VM::unary_impl(const Value& operand, Value& result)
     } else if constexpr (operation == Op::Negative) {
         metamethod_name = NEGATIVE_METAMETHOD_NAME;
         unsupported_error = "unary - operand must be int or float";
-    } else if constexpr (operation == Op::BitNot) {
+    } else {
         metamethod_name = BIT_NOT_METAMETHOD_NAME;
         unsupported_error = "unary ~ operand must be int";
-    } else {
-        metamethod_name = NOT_METAMETHOD_NAME;
     }
 
     if (!value.is_instance()) {
@@ -1693,41 +1672,45 @@ template <Op operation> bool VM::unary_impl(const Value& operand, Value& result)
         return false;
     }
     if (!found) {
-        if constexpr (operation == Op::Not) {
-            result = Value(false);
-            return true;
-        } else {
-            error = "ip=" + std::to_string(caller_ip) + ": " + unsupported_error;
-            return false;
-        }
+        error = "ip=" + std::to_string(caller_ip) + ": " + unsupported_error;
+        return false;
     }
-    if constexpr (operation != Op::Not) {
-        return true;
-    } else {
-        const char* conversion_error = nullptr;
-        result = bool_eval(result, conversion_error);
-        if (conversion_error != nullptr) {
-            error = "ip=" + std::to_string(caller_ip) + ": logical-not metamethod result " + conversion_error;
-            return false;
-        }
-        return true;
-    }
+    return true;
 }
 
-bool VM::unary(Op op, const Value& operand, Value& result) {
-    switch (op) {
-        case Op::Positive:
-            return unary_impl<Op::Positive>(operand, result);
-        case Op::Negative:
-            return unary_impl<Op::Negative>(operand, result);
-        case Op::BitNot:
-            return unary_impl<Op::BitNot>(operand, result);
-        case Op::Not:
-            return unary_impl<Op::Not>(operand, result);
-        default:
-            active_thread->set_error("ip=" + std::to_string(active_thread->ip) + ": unknown unary operator");
+template <> bool VM::unary_impl<Op::Not>(const Value& operand, Value& result) {
+    Thread& thread = *active_thread;
+    ErrorSink error(thread);
+    const int caller_ip = thread.ip;
+
+    if (!operand.is_instance()) {
+        const char* conversion_error = nullptr;
+        const Value boolean = bool_eval(operand, conversion_error);
+        if (conversion_error != nullptr) {
+            error = "ip=" + std::to_string(caller_ip) + ": " + conversion_error;
             return false;
+        }
+        result = Value(!boolean.as_bool());
+        return true;
     }
+
+    bool found = false;
+    if (!invoke_unary_metamethod(NOT_METAMETHOD_NAME, "unary", operand, result, found)) {
+        return false;
+    }
+    if (!found) {
+        // Object instances are truthy by default, so their logical negation is false.
+        result = Value(false);
+        return true;
+    }
+
+    const char* conversion_error = nullptr;
+    result = bool_eval(result, conversion_error);
+    if (conversion_error != nullptr) {
+        error = "ip=" + std::to_string(caller_ip) + ": logical-not metamethod result " + conversion_error;
+        return false;
+    }
+    return true;
 }
 
 template <Op operation> bool VM::execute_unary_instruction(Stack& stack, int& ip, Instruction instruction) {
