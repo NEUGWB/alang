@@ -147,10 +147,6 @@ private:
 
     int add_string_constant(std::string_view value);
 
-    int add_member_site(std::string_view name, std::size_t argument_count);
-
-    int add_global_name(std::string_view name);
-
     std::size_t emit(Instruction instruction);
 
     void begin_scope();

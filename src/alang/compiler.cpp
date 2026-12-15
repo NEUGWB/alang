@@ -209,34 +209,6 @@ int Compiler::add_string_constant(std::string_view value) {
     return index;
 }
 
-int Compiler::add_member_site(std::string_view name, std::size_t argument_count) {
-    std::vector<MemberSite>& member_sites = active_prototype().member_sites;
-    for (std::size_t i = 0; i < member_sites.size(); ++i) {
-        const MemberSite& site = member_sites[i];
-        if (site.name == name && site.argument_count == argument_count) {
-            return static_cast<int>(i);
-        }
-    }
-    if (member_sites.size() > MASK_C) {
-        throw CompileError("too many member access sites");
-    }
-    member_sites.push_back({vm.make_string_value(name), argument_count});
-    return static_cast<int>(member_sites.size() - 1);
-}
-
-int Compiler::add_global_name(std::string_view name) {
-    std::vector<StringValue>& global_names = active_prototype().global_names;
-    for (std::size_t i = 0; i < global_names.size(); ++i) {
-        if (global_names[i] == name)
-            return static_cast<int>(i);
-    }
-    if (global_names.size() > MASK_Bx) {
-        throw CompileError("too many global references");
-    }
-    global_names.push_back(vm.make_string_value(name));
-    return static_cast<int>(global_names.size() - 1);
-}
-
 std::size_t Compiler::emit(Instruction instruction) {
     active_code().push_back(instruction);
     active_prototype().lines.push_back(static_cast<std::uint32_t>(current_line));
@@ -415,7 +387,7 @@ std::optional<Compiler::VariableRef> Compiler::resolve_variable(std::string_view
         }
     }
     if (vm.find_global(name) != nullptr) {
-        return VariableRef{VariableKind::Global, add_global_name(name)};
+        return VariableRef{VariableKind::Global, add_string_constant(name)};
     }
     return std::nullopt;
 }
@@ -505,7 +477,7 @@ int Compiler::compile_identifier(std::string_view name, int destination) {
     if (variable->kind == VariableKind::Upvalue) {
         emit(iGetUpvalue(result, variable->index));
     } else {
-        emit(iGetGlobal(result, variable->index));
+        emit(iGetGlobalConst(result, variable->index));
     }
     return result;
 }
@@ -635,10 +607,9 @@ int Compiler::compile_logical(const BinaryExpr& expression, int destination) {
 }
 
 int Compiler::compile_member(const MemberExpr& expression, int destination) {
-    const int receiver = compile_expr(*expression.object);
     const int result = destination >= 0 ? destination : allocate_register();
-    const int site = add_member_site(expression.name, 0);
-    emit(iGetMember(result, receiver, site));
+    compile_expr_into(*expression.object, result);
+    emit(iGetMemberConst(result, add_string_constant(expression.name)));
     return result;
 }
 
@@ -663,8 +634,10 @@ int Compiler::compile_member_call(const MemberExpr& member,
     for (std::size_t i = 0; i < fixed_count; ++i) {
         compile_expr_into(*argument_expressions[i], base + 1 + static_cast<int>(i));
     }
-    const int site = add_member_site(member.name, fixed_count);
-    emit(expands_varargs ? iCallMemberVararg(base, base, site) : iCallMember(base, base, site));
+    const int name = allocate_register();
+    emit(iLoadConst(name, add_string_constant(member.name)));
+    emit(expands_varargs ? iCallMemberVararg(base, name, static_cast<int>(fixed_count))
+                         : iCallMember(base, name, static_cast<int>(fixed_count)));
     emit(iAdjustResults(base, static_cast<int>(result_count)));
     restore_register_top(result_base + static_cast<int>(result_count));
     return result_base;
@@ -846,8 +819,9 @@ void Compiler::compile_member_assignment(const MemberAssignStatement& statement)
         receiver = snapshot;
     }
     const int value = compile_expr(*statement.value);
-    const int site = add_member_site(statement.name, 0);
-    emit(iSetMember(receiver, value, site));
+    const int name = allocate_register();
+    emit(iLoadConst(name, add_string_constant(statement.name)));
+    emit(iSetMember(receiver, value, name));
 }
 
 void Compiler::compile_if(const IfStatement& statement) {

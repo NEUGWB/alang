@@ -271,7 +271,7 @@ static Value function_field(VM& vm, const Value& receiver, const char*& out_erro
     assert(receiver.is_int());
     assert(receiver.as_int() == 40);
     out_error = nullptr;
-    return vm.make_function(9, 1);
+    return vm.make_function(11, 1);
 }
 
 static Value add_method(VM&, const Value& receiver, const Value* arguments, std::size_t argument_count,
@@ -306,20 +306,20 @@ static void test_function_field_and_receiver_method() {
         Value((int64_t)40),
         Value((int64_t)2),
         Value((int64_t)1),
-    };
-    vm.member_sites = {
-        {"fun", 1},
-        {"add", 1},
+        vm.make_string("fun"),
+        vm.make_string("add"),
     };
     vm.code = {
         iLoadConst(0, 0),     // receiver = 40
         iLoadConst(1, 1),     // argument = 2
         iMove(2, 0),          // base = receiver / return slot
         iMove(3, 1),          // field function argument starts at base+1
-        iCallMember(2, 2, 0), // calls field value as fun(2), without receiver
+        iLoadConst(6, 3),     // member name = "fun"
+        iCallMember(2, 6, 1), // calls field value as fun(2), without receiver
         iMove(4, 0),          // method local[0] = receiver
         iMove(5, 1),          // method local[1] = explicit argument
-        iCallMember(4, 4, 1), // method receives receiver 40 without moving arguments
+        iLoadConst(6, 4),     // member name = "add"
+        iCallMember(4, 6, 1), // method receives receiver 40 without moving arguments
         iHalt(),
         iLoadConst(1, 2), // function field body: argument + 1
         iAdd(0, 0, 1),
@@ -330,6 +330,34 @@ static void test_function_field_and_receiver_method() {
     assert(vm.current_thread()->error.empty());
     assert(vm.current_thread()->stack.local(2).as_int() == 3);
     assert(vm.current_thread()->stack.local(4).as_int() == 42);
+}
+
+static void test_dynamic_and_constant_name_lookup() {
+    VM vm;
+    vm.define_global("answer", Value(static_cast<std::int64_t>(42)));
+    vm.constants = {
+        vm.make_string("answer"),
+        vm.make_string("size"),
+        vm.make_string("hello"),
+    };
+    vm.code = {
+        iLoadConst(0, 0),
+        iGetGlobal(1, 0),
+        iGetGlobalConst(2, 0),
+        iLoadConst(3, 2),
+        iLoadConst(4, 1),
+        iGetMember(5, 3, 4),
+        iLoadConst(6, 2),
+        iGetMemberConst(6, 1),
+        iHalt(),
+    };
+
+    vm.run();
+    assert(vm.current_thread()->error.empty());
+    assert(vm.current_thread()->stack.local(1).as_int() == 42);
+    assert(vm.current_thread()->stack.local(2).as_int() == 42);
+    assert(vm.current_thread()->stack.local(5).as_int() == 5);
+    assert(vm.current_thread()->stack.local(6).as_int() == 5);
 }
 
 static void test_host_call_api() {
@@ -629,6 +657,7 @@ int main() {
     test_int64_arithmetic_and_comparison_precision();
     test_call_function_value();
     test_function_field_and_receiver_method();
+    test_dynamic_and_constant_name_lookup();
     test_host_call_api();
     test_host_call_flexible_arity();
     test_c_function_call_paths();

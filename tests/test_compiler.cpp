@@ -874,13 +874,18 @@ static void test_class_and_object_runtime() {
 
     std::size_t member_call_count = 0;
     for (const FunctionPrototype& prototype : compiled_unit(vm, class_slot).function_prototypes) {
-        for (const Instruction instruction : prototype.code) {
+        for (std::size_t i = 0; i < prototype.code.size(); ++i) {
+            const Instruction instruction = prototype.code[i];
             if (GET_OP(instruction) != Op::CallMember && GET_OP(instruction) != Op::CallMemberVararg)
                 continue;
             ++member_call_count;
-            // 新的成员调用 ABI 在编译期把 receiver 放入 base，显式参数从
-            // base+1 开始；VM 不应再为了注入 receiver 而移动参数。
-            assert(GET_A(instruction) == GET_B(instruction));
+            // Receiver lives at base, the member name is loaded into B, and
+            // this call's fixed argument count is encoded directly in C.
+            assert(i > 0);
+            const Instruction load_name = prototype.code[i - 1];
+            assert(GET_OP(load_name) == Op::LoadConst);
+            assert(GET_A(load_name) == GET_B(instruction));
+            assert(prototype.constants[GET_Bx(load_name)].is_string());
         }
     }
     assert(member_call_count != 0);
@@ -920,6 +925,42 @@ static void test_class_and_object_runtime() {
         "15",
     };
     assert(output.lines() == expected);
+}
+
+static void test_member_call_argument_encoding() {
+    VM vm;
+    Compiler compiler(vm);
+    const int chunk = compiler.compile(Parser(R"(
+class Item {
+    fun use(self, first, second) {}
+}
+var item = new Item
+item.use()
+item.use(1)
+item.use(1, 2)
+)")
+            .parse_program());
+    const FunctionPrototype& prototype = compiled_unit(vm, chunk).function_prototypes.front();
+
+    std::vector<int> argument_counts;
+    for (std::size_t i = 0; i < prototype.code.size(); ++i) {
+        const Instruction instruction = prototype.code[i];
+        if (GET_OP(instruction) != Op::CallMember) {
+            continue;
+        }
+        argument_counts.push_back(GET_C(instruction));
+        assert(i > 0);
+        const Instruction load_name = prototype.code[i - 1];
+        assert(GET_OP(load_name) == Op::LoadConst);
+        assert(GET_A(load_name) == GET_B(instruction));
+        assert(prototype.constants[GET_Bx(load_name)].as_string_view() == "use");
+    }
+    assert((argument_counts == std::vector<int>{0, 1, 2}));
+
+    const std::size_t use_constants =
+        static_cast<std::size_t>(std::count_if(prototype.constants.begin(), prototype.constants.end(),
+            [](const Value& value) { return value.is_string() && value.as_string_view() == "use"; }));
+    assert(use_constants == 1);
 }
 
 static void test_class_inheritance() {
@@ -1120,7 +1161,7 @@ static void test_vm_globals() {
 
     bool has_get_global = false;
     for (const Instruction instruction : compiled_unit(vm, chunk_slot).function_prototypes[0].code) {
-        has_get_global = has_get_global || GET_OP(instruction) == Op::GetGlobal;
+        has_get_global = has_get_global || GET_OP(instruction) == Op::GetGlobalConst;
     }
     assert(has_get_global);
     assert(vm.call(chunk_slot));
@@ -1579,6 +1620,7 @@ int main() {
     test_lua_style_closures_and_multilevel_upvalues();
     test_string_members();
     test_class_and_object_runtime();
+    test_member_call_argument_encoding();
     test_class_inheritance();
     test_call_metamethod();
     test_binary_metamethods_and_stable_array_sort();

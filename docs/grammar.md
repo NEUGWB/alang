@@ -533,13 +533,13 @@ const int chunk = compiler.compile(program); // stack[chunk] 是 Function
 vm.call(chunk, argument_count);              // 参数紧跟 closure，通过 ... 读取
 ```
 
-顶层变量映射到 chunk 调用帧的 local 槽，表达式中间值使用后续 local 槽。Literal 进入当前函数自己的常量池；变量读取可以复用变量槽，表达式也可以直接生成到调用参数、返回值或最终赋值目标。每个函数编译上下文分别维护持久 local 顶部和当前临时顶部：具名 local 活到所在 scope 结束，临时值按表达式或语句生命周期回收。同一函数内类型和值均相同的常量复用同一个常量池索引；字符串按内容查找，只有首次出现时才创建短字符串值或 GC `StringObject`。嵌套函数具有独立的代码、常量、member site 和 global 引用表，`LoadConst`、成员指令与 `GetGlobal` 的索引都只在所属函数内解释。chunk 返回时顶层 local 与普通函数 local 一样被释放，只有显式返回值或被逃逸闭包捕获的值继续存活。输出不再有专用 AST 或 VM 指令；不接收结果的 `print(value)` 与其他调用语句一样生成 `GetGlobal`、`CallValue` 和 `AdjustResults(0)`。
+顶层变量映射到 chunk 调用帧的 local 槽，表达式中间值使用后续 local 槽。Literal 进入当前函数自己的常量池；变量读取可以复用变量槽，表达式也可以直接生成到调用参数、返回值或最终赋值目标。每个函数编译上下文分别维护持久 local 顶部和当前临时顶部：具名 local 活到所在 scope 结束，临时值按表达式或语句生命周期回收。同一函数内类型和值均相同的常量复用同一个常量池索引；字符串按内容查找，只有首次出现时才创建短字符串值或 GC `StringObject`。成员名和 global 名也复用当前函数的普通字符串常量，不再维护独立的 member site 或 global 引用表。chunk 返回时顶层 local 与普通函数 local 一样被释放，只有显式返回值或被逃逸闭包捕获的值继续存活。输出不再有专用 AST 或 VM 指令；不接收结果的 `print(value)` 与其他调用语句一样生成 `GetGlobalConst`、`CallValue` 和 `AdjustResults(0)`。
 
 `Compiler` 可以复用：每次 `compile` 都建立新的根词法作用域和 `CompiledUnit`，并返回新 closure 的绝对栈位置。一个单元保存该 chunk 的函数原型和 Class 原型；每个函数原型再保存自己的字节码及局部索引表。编译与调用相互独立，closure 可以暂留在栈上或复制给其他变量，以后再执行。多个尚未调用的 chunk 可以同时留在栈上；`VM::call(function_slot, argument_count)` 可调用任意绝对栈位置，参数紧跟函数，但调用区间不必位于栈顶。调用完成后目标和参数被实际返回值替换，其后的其他值保持原有顺序。chunk 的 `arity` 为零且 `variadic` 为真，所以没有命名形参，全部实际参数通过顶层 `...` 读取；顶层 `return` 可以像普通函数一样返回一个或多个结果。
 
 `CompiledUnit` 是 GC Object。字节码 `ClosureObject` 直接保存单元指针和函数原型索引；编译期间的临时 root、VM 的当前执行状态、调用帧保存的调用者状态，以及兼容手写字节码的永久 `host_unit` 也会直接保活单元。Class method、Object、global、字段、upvalue 或栈若让代码继续可达，实际都是先持有 closure，再由 closure 间接持有单元；没有方法 closure 的 Class/Object 不需要单独保存单元。函数原型中的常量也接受任意 `Value`，因此其中若保存 closure，同样会沿 closure 继续追踪另一个单元。VM 同时缓存当前 `FunctionPrototype*`，只在进入函数、返回或错误展开切换执行上下文时更新；分派循环不在每条字节码前重复比较单元与函数索引。
 
-VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任意 `Value`。标识符由编译器按 `local -> upvalue -> global` 的顺序解析；解析器只负责生成标识符 AST。读取 global 生成 `GetGlobal`，因此运行时读取的是 VM 表中的当前值，而不是编译时复制的常量。显式 `var name = value` 总是在当前词法作用域声明并遮蔽同名 global；普通赋值若解析到 global 则产生编译错误，语言目前不提供隐式或显式的 global 写入语法。找不到这三类名字也会产生编译错误。
+VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任意 `Value`。标识符由编译器按 `local -> upvalue -> global` 的顺序解析；解析器只负责生成标识符 AST。静态名字读取生成 `GetGlobalConst`，由常量池中的字符串查找 VM 表中的当前值，而不是把编译时的 global 值复制为常量；通用 `GetGlobal` 则从寄存器读取动态名字。显式 `var name = value` 总是在当前词法作用域声明并遮蔽同名 global；普通赋值若解析到 global 则产生编译错误，语言目前不提供隐式或显式的 global 写入语法。找不到这三类名字也会产生编译错误。
 
 加载与执行分为两层。`VM::loadstring(source, source_name)` 和 `VM::loadfile(filename)` 都只编译并把 chunk closure 压到当前 Thread 的栈中，不自动调用；`loadfile` 按宿主进程当前工作目录读取相对路径，并把传入文件名直接作为 source name。`loadstring` 省略 `source_name` 时，VM 按加载顺序生成 `<dostring:1>`、`<dostring:2>` 等唯一临时名。裸 `VM` 向脚本提供 global CFunction `loadfile(filename)`，其结果同样只是普通 chunk closure；脚本可以保存它、传递它，或随后用 `chunk(arguments...)` 把实参交给顶层 `...`。脚本 global 不提供 `dofile` 或 `dostring`。
 
@@ -579,9 +579,9 @@ Thread 状态以 Class field `thread.ready`、`thread.running`、`thread.suspend
 
 多重赋值编译时先解析全部目标，再把每个保留的右值快照到连续临时 local，最后统一写入目标 local 或 upvalue。这保证 `a, b = b, a` 以及闭包变量之间的交换都不会受到写入顺序影响。右侧最后一次调用会按剩余目标数预留连续返回槽；非最后一次调用处于单值上下文，只保留第一个结果。多变量声明复用同一个多值求值过程：编译器先检查全部名字并为其分配已初始化为 `null` 的 local，再求值右侧并写回，因此不需要新增 VM 指令。二元运算的左值、调用目标、成员 receiver 和已经求值的实参也会在后续子表达式可能产生副作用前保留，避免后续调用改写同名 local 后改变先前已求出的值。
 
-`ClassPrototype` 记录类名以及每个方法对应的函数原型；`MakeClass` 根据函数原型创建 `ClosureObject` 并存入 Class 自己的方法哈希表。存在 `extends` 时，编译器随后生成 `SetClassBase`，在运行时检查父值是 Class、拒绝继承环并连接单一 `base` 指针。Class method 与普通函数共用 `compile_function_prototype`，因此函数体的入口、arity、命名参数、变参标记、upvalue 和 GC 对象实现完全一致；method 编译入口只额外检查 receiver 参数并把函数原型登记到 Class。`NewObject` 检查操作数确实是 Class，并确认整条继承链都允许 `new`，再创建空字段哈希表并让 Object 引用最具体的 Class。成员读取、赋值和调用分别使用 `GetMember`、`SetMember` 和 `CallMember`；末尾 `...` 的成员调用使用独立的通用 `CallMemberVararg`。
+`ClassPrototype` 记录类名以及每个方法对应的函数原型；`MakeClass` 根据函数原型创建 `ClosureObject` 并存入 Class 自己的方法哈希表。存在 `extends` 时，编译器随后生成 `SetClassBase`，在运行时检查父值是 Class、拒绝继承环并连接单一 `base` 指针。Class method 与普通函数共用 `compile_function_prototype`，因此函数体的入口、arity、命名参数、变参标记、upvalue 和 GC 对象实现完全一致；method 编译入口只额外检查 receiver 参数并把函数原型登记到 Class。`NewObject` 检查操作数确实是 Class，并确认整条继承链都允许 `new`，再创建空字段哈希表并让 Object 引用最具体的 Class。静态成员读取使用融合的 `GetMemberConst`；动态名称读取、赋值和调用分别使用 `GetMember`、`SetMember` 和 `CallMember`，末尾 `...` 的成员调用使用 `CallMemberVararg`。
 
-编译成员调用时会直接生成固定布局：调用基址 `base` 保存 receiver，并同时作为返回值槽；调用处写出的实参依次放在 `base+1` 开始的位置。命中 Object method 后，`CallMember` 直接以 `base` 建立 VM 帧，所以源码声明的第一个 receiver 形参对应 `local[0]`，其余命名形参对应 `local[1...]`，不需要在运行时移动参数。method 的 `arity` 就是源码命名形参数量，不再由编译器偷偷加一；实际调用参数数量仍是“receiver + 调用处实参数量”。宽松绑定规则与普通函数一致。变参 method 的 arity 为零，因此 VM 从 `local[0]` 开始把 receiver 和全部调用实参复制进 `...`。
+编译成员调用时会直接生成固定布局：调用基址 `base` 保存 receiver，并同时作为返回值槽；调用处写出的实参依次放在 `base+1` 开始的位置，成员名由 `LoadConst` 放入独立寄存器。`CallMember` 的 A、B、C 操作数依次保存 base、名字寄存器和本次调用的固定实参数量，因此同名成员使用不同参数个数调用时仍只共享一个字符串常量。命中 Object method 后，`CallMember` 直接以 `base` 建立 VM 帧，所以源码声明的第一个 receiver 形参对应 `local[0]`，其余命名形参对应 `local[1...]`，不需要在运行时移动参数。method 的 `arity` 就是源码命名形参数量，不再由编译器偷偷加一；实际调用参数数量仍是“receiver + 调用处实参数量”。宽松绑定规则与普通函数一致。变参 method 的 arity 为零，因此 VM 从 `local[0]` 开始把 receiver 和全部调用实参复制进 `...`。
 
 如果同名 Object field 是 Function，VM 会先沿 Class 继承链查询是否存在同名 method。存在时字段闭包作为 method override 从调用基址建帧并接收 receiver；不存在时作为普通 callback 从 `base+1` 建帧，只接收源码中写出的显式参数。调用帧会单独记录返回槽，所以两者的返回值都写回调用基址，且都不需要搬移参数。两条路径都采用相同的宽松实参绑定规则。
 
@@ -635,7 +635,7 @@ fun outer(start) {
 
 ### 12.3 内置成员协议
 
-成员名和实参数量记录在当前函数的 member site 表中。内置类型的每种 `ValueType` 对应一份 `MemberDefinition`，其中分别保存 `fields` 和 `methods` 两个数组。字段访问生成 `GetMember`，成员调用生成 `CallMember`；执行时先查字段数组，再查方法数组。该机制不依赖接收者必须是堆对象，因此 `Int`、`Bool` 等基本类型以后也可以直接提供成员定义。
+成员名以普通字符串 `Value` 保存在当前函数的常量池中，并与同内容的字符串字面量或 global 名复用。静态字段访问生成融合的 `GetMemberConst`，避免额外的 `LoadConst`；通用 `GetMember` 从寄存器取得动态名字。成员调用的固定实参数量直接编码在 `CallMember`/`CallMemberVararg` 指令中，不再属于成员名称元数据。内置类型的每种 `ValueType` 对应一份 `MemberDefinition`，其中分别保存 `fields` 和 `methods` 两个数组；执行时先查字段数组，再查方法数组。该机制不依赖接收者必须是堆对象，因此 `Int`、`Bool` 等基本类型以后也可以直接提供成员定义。
 
 用户定义 Object 使用同样的字段优先规则，但成员数据来自运行时对象：`ValueFields`（即以 `StringValue` 为键、`Value` 为值的 `std::unordered_map`）保存在 Object 上，以 `StringValue` 为键、`ClosureObject*` 为值的 methods map 分别保存在继承链中的各个 Class 上。`SetMember` 会覆盖已有 Object field，或者按名称动态创建一个新 field。
 
@@ -752,7 +752,7 @@ alang [-s] <file> [arguments...]
 alang [-s] -c <code> [arguments...]
 ```
 
-文件或代码正常执行时返回 `0`；用法错误、文件读取失败、语法错误、编译错误和运行时错误均返回非零值，诊断写到标准错误。`-s` 会输出常量、member site、global 引用、函数/Class 原型和带参数的可读字节码，随后直接返回，不执行 chunk。CLI 启动时注册原生 `array` 扩展，因此文件执行与 `-c` 执行拥有相同的内置环境。普通执行时，CLI 把未经裁剪的 `argv[0..argc)` 依次转换为 string 并作为 chunk 实参，其中第一个值是 `alang` 可执行文件自身；文件模式的第二个值是源码文件名，`-c` 模式的第二、第三个值分别是 `-c` 和源码字符串。脚本可用 `var executable, source = ...` 等多变量声明按顺序提取，也可以把 `...` 继续转发给其他函数。
+文件或代码正常执行时返回 `0`；用法错误、文件读取失败、语法错误、编译错误和运行时错误均返回非零值，诊断写到标准错误。`-s` 会输出统一常量池、函数/Class 原型和带参数的可读字节码，随后直接返回，不执行 chunk。CLI 启动时注册原生 `array` 扩展，因此文件执行与 `-c` 执行拥有相同的内置环境。普通执行时，CLI 把未经裁剪的 `argv[0..argc)` 依次转换为 string 并作为 chunk 实参，其中第一个值是 `alang` 可执行文件自身；文件模式的第二个值是源码文件名，`-c` 模式的第二、第三个值分别是 `-c` 和源码字符串。脚本可用 `var executable, source = ...` 等多变量声明按顺序提取，也可以把 `...` 继续转发给其他函数。
 
 编译器集成测试不在 C++ 文件中内嵌完整脚本。`tests/test_aux.h/.cpp` 提供测试脚本路径解析：测试专用 `loadfile` 保留接收指定 Compiler 的入口，便于检查编译结果；测试 `dofile` 则把完整路径交给生产代码的 `alang::aux::dofile`。只关心执行结果时使用 `dofile`。生产 AUX 同时提供 `alang::aux::dostring`。词法器和 Parser 的单 token、单表达式等细粒度输入仍直接写在对应单元测试中，以保持断言和输入相邻。
 

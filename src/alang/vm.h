@@ -80,10 +80,11 @@ enum class Op : uint8_t {
     Negative,         // iABC  A,B    : local[A] = -local[B]
     BitNot,           // iABC  A,B    : local[A] = ~local[B]
     Not,              // iABC  A,B    : local[A] = !local[B]
-    GetMember,        // iABC  A,B,C  : local[A] = local[B].member_sites[C]
-    SetMember,        // iABC  A,B,C  : local[A].member_sites[C] = local[B]
-    CallMember,       // iABC  A,B,C  : 调用字段函数或方法，保留实际返回值数量
-    CallMemberVararg, // iABC A,B,C : 展开 ...，保留实际返回值数量
+    GetMember,        // iABC  A,B,C  : local[A] = local[B][local[C]]
+    GetMemberConst,   // iABx  A,Bx   : in place: local[A] = local[A][constants[Bx]]
+    SetMember,        // iABC  A,B,C  : local[A][local[C]] = local[B]
+    CallMember,       // iABC  A,B,C  : call local[A][local[B]] with C arguments
+    CallMemberVararg, // iABC A,B,C : call member with C fixed arguments followed by ...
     Eq,               // iABC  A,B,C  : local[A] = local[B] == local[C]
     Ne,               // iABC  A,B,C  : local[A] = local[B] != local[C]
     Lt,               // iABC  A,B,C  : local[A] = local[B] <  local[C]
@@ -100,7 +101,8 @@ enum class Op : uint8_t {
     GetUpvalue,       // iABC  A,B    : local[A] = current_closure.upvalues[B]
     SetUpvalue,       // iABC  A,B    : current_closure.upvalues[A] = local[B]
     CloseUpvalues,    // iABC  A      : close open upvalues for local[A..]
-    GetGlobal,        // iABx  A,Bx   : local[A] = globals[global_names[Bx]]
+    GetGlobal,        // iABC  A,B    : local[A] = globals[local[B]]
+    GetGlobalConst,   // iABx  A,Bx   : local[A] = globals[constants[Bx]]
     GetVararg,        // iABC  A,B    : local[A] = varargs[B]，越界补 null
     Call,             // iABx  A,Bx   : call a block in the current function, A = argument count
     CallValue,        // iABC A,B,C : 调用 local[B]，保留实际返回值数量
@@ -162,13 +164,12 @@ inline Instruction iPositive(int dst, int src) { return makeABC(Op::Positive, ds
 inline Instruction iNegative(int dst, int src) { return makeABC(Op::Negative, dst, src, 0); }
 inline Instruction iBitNot(int dst, int src) { return makeABC(Op::BitNot, dst, src, 0); }
 inline Instruction iNot(int dst, int src) { return makeABC(Op::Not, dst, src, 0); }
-inline Instruction iGetMember(int dst, int receiver, int site) { return makeABC(Op::GetMember, dst, receiver, site); }
-inline Instruction iSetMember(int receiver, int src, int site) { return makeABC(Op::SetMember, receiver, src, site); }
-inline Instruction iCallMember(int base, int receiver, int site) {
-    return makeABC(Op::CallMember, base, receiver, site);
-}
-inline Instruction iCallMemberVararg(int base, int receiver, int site) {
-    return makeABC(Op::CallMemberVararg, base, receiver, site);
+inline Instruction iGetMember(int dst, int receiver, int name) { return makeABC(Op::GetMember, dst, receiver, name); }
+inline Instruction iGetMemberConst(int target, int name) { return makeABx(Op::GetMemberConst, target, name); }
+inline Instruction iSetMember(int receiver, int src, int name) { return makeABC(Op::SetMember, receiver, src, name); }
+inline Instruction iCallMember(int base, int name, int nargs) { return makeABC(Op::CallMember, base, name, nargs); }
+inline Instruction iCallMemberVararg(int base, int name, int fixed_count) {
+    return makeABC(Op::CallMemberVararg, base, name, fixed_count);
 }
 inline Instruction iEq(int dst, int lhs, int rhs) { return makeABC(Op::Eq, dst, lhs, rhs); }
 inline Instruction iNe(int dst, int lhs, int rhs) { return makeABC(Op::Ne, dst, lhs, rhs); }
@@ -188,7 +189,8 @@ inline Instruction iNewObject(int dst, int class_value) { return makeABC(Op::New
 inline Instruction iGetUpvalue(int dst, int upvalue) { return makeABC(Op::GetUpvalue, dst, upvalue, 0); }
 inline Instruction iSetUpvalue(int upvalue, int src) { return makeABC(Op::SetUpvalue, upvalue, src, 0); }
 inline Instruction iCloseUpvalues(int first) { return makeABC(Op::CloseUpvalues, first, 0, 0); }
-inline Instruction iGetGlobal(int dst, int global) { return makeABx(Op::GetGlobal, dst, global); }
+inline Instruction iGetGlobal(int dst, int name) { return makeABC(Op::GetGlobal, dst, name, 0); }
+inline Instruction iGetGlobalConst(int dst, int name) { return makeABx(Op::GetGlobalConst, dst, name); }
 inline Instruction iGetVararg(int dst, int index) { return makeABC(Op::GetVararg, dst, index, 0); }
 inline Instruction iCall(int nargs, int target) { return makeABx(Op::Call, nargs, target); }
 inline Instruction iCallValue(int base, int function, int nargs) {
@@ -228,11 +230,6 @@ struct UpvalueDescriptor {
     std::uint16_t index;
 };
 
-struct MemberSite {
-    StringValue name;
-    std::size_t argument_count;
-};
-
 struct FunctionPrototype {
     StringValue name;
     std::uint64_t entry{0};
@@ -245,8 +242,6 @@ struct FunctionPrototype {
     std::vector<Instruction> code;
     std::vector<std::uint32_t> lines;
     std::vector<Value> constants;
-    std::vector<MemberSite> member_sites;
-    std::vector<StringValue> global_names;
 };
 
 struct ClassMethodPrototype {
@@ -290,8 +285,6 @@ struct VM {
     std::vector<Value>& constants;
     std::deque<FunctionPrototype>& function_prototypes;
     std::vector<ClassPrototype>& class_prototypes;
-    std::vector<MemberSite>& member_sites;
-    std::vector<StringValue>& global_names;
     ValueFields globals;
     ClassObject* thread_class{nullptr};
     Thread* main_thread{nullptr};
