@@ -63,7 +63,7 @@ static void test_stack_storage() {
 
     VM vm;
     Stack& vm_stack = vm.current_thread()->stack;
-    vm_stack.ensure(127);
+    vm_stack.ensure(511);
     const int reserved = vm_stack.capacity();
     vm_stack.push(vm.make_c_function(c_collect_with_active_stack, 0));
     assert(vm.call(0));
@@ -81,17 +81,39 @@ static int c_increment_pair(VM& vm) {
 
 static int c_echo_actual_arguments(VM& vm) {
     std::vector<Value> arguments;
-    const std::size_t result_arguments = std::max<std::size_t>(vm.current_thread()->argument_count, 3);
+    const std::size_t result_arguments = std::max<std::size_t>(vm.current_thread()->argument_count(), 3);
     arguments.reserve(result_arguments);
     for (std::size_t i = 0; i < result_arguments; ++i) {
         arguments.push_back(vm.current_thread()->stack.local(static_cast<int>(i)));
     }
 
-    vm.current_thread()->stack.set_local(0, Value(static_cast<std::int64_t>(vm.current_thread()->argument_count)));
+    vm.current_thread()->stack.set_local(0, Value(static_cast<std::int64_t>(vm.current_thread()->argument_count())));
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         vm.current_thread()->stack.set_local(static_cast<int>(i + 1), arguments[i]);
     }
     return static_cast<int>(arguments.size() + 1);
+}
+
+static int c_call_bytecode(VM& vm) {
+    Thread& thread = *vm.current_thread();
+    ClosureObject* closure = thread.current_closure();
+    const std::size_t argument_count = thread.argument_count();
+    assert(closure != nullptr && closure->is_c_function());
+    assert(argument_count == 2);
+
+    const int function_slot = thread.stack.size();
+    thread.stack.push(thread.stack.local(0));
+    thread.stack.push(thread.stack.local(1));
+    int result_count = 0;
+    if (!vm.call_from_c_function(function_slot, 1, result_count)) {
+        return 0;
+    }
+
+    assert(result_count == 1);
+    assert(thread.current_closure() == closure);
+    assert(thread.argument_count() == argument_count);
+    thread.stack.set_local(0, thread.stack.at(function_slot));
+    return 1;
 }
 
 static void test_instruction_layout() {
@@ -406,7 +428,7 @@ static void test_host_call_flexible_arity() {
     missing_vm.current_thread()->stack.push(Value((int64_t)20));
     assert(missing_vm.call(missing_function, 2));
     assert(missing_vm.current_thread()->error.empty());
-    assert(missing_vm.current_thread()->argument_count == 0);
+    assert(missing_vm.current_thread()->argument_count() == 0);
     assert(missing_vm.current_thread()->stack.size() == 3);
     assert(missing_vm.current_thread()->stack.at(0).as_int() == 10);
     assert(missing_vm.current_thread()->stack.at(1).as_int() == 20);
@@ -421,7 +443,7 @@ static void test_host_call_flexible_arity() {
     extra_vm.current_thread()->stack.push(Value((int64_t)40));
     assert(extra_vm.call(extra_function, 4));
     assert(extra_vm.current_thread()->error.empty());
-    assert(extra_vm.current_thread()->argument_count == 0);
+    assert(extra_vm.current_thread()->argument_count() == 0);
     assert(extra_vm.current_thread()->stack.size() == 3);
     assert(extra_vm.current_thread()->stack.at(0).as_int() == 10);
     assert(extra_vm.current_thread()->stack.at(1).as_int() == 20);
@@ -470,7 +492,7 @@ static void test_c_function_actual_argument_count() {
     missing_vm.current_thread()->stack.push(Value((int64_t)20));
     assert(missing_vm.call(0, 2));
     assert(missing_vm.current_thread()->error.empty());
-    assert(missing_vm.current_thread()->argument_count == 0);
+    assert(missing_vm.current_thread()->argument_count() == 0);
     assert(missing_vm.current_thread()->stack.size() == 4);
     assert(missing_vm.current_thread()->stack.at(0).as_int() == 2);
     assert(missing_vm.current_thread()->stack.at(1).as_int() == 10);
@@ -485,13 +507,29 @@ static void test_c_function_actual_argument_count() {
     extra_vm.current_thread()->stack.push(Value((int64_t)40));
     assert(extra_vm.call(0, 4));
     assert(extra_vm.current_thread()->error.empty());
-    assert(extra_vm.current_thread()->argument_count == 0);
+    assert(extra_vm.current_thread()->argument_count() == 0);
     assert(extra_vm.current_thread()->stack.size() == 5);
     assert(extra_vm.current_thread()->stack.at(0).as_int() == 4);
     assert(extra_vm.current_thread()->stack.at(1).as_int() == 10);
     assert(extra_vm.current_thread()->stack.at(2).as_int() == 20);
     assert(extra_vm.current_thread()->stack.at(3).as_int() == 30);
     assert(extra_vm.current_thread()->stack.at(4).as_int() == 40);
+}
+
+static void test_c_function_frame_survives_bytecode_callback() {
+    VM vm;
+    vm.code = {iReturnValue(0)};
+    vm.current_thread()->stack.push(vm.make_c_function(c_call_bytecode, 2));
+    vm.push_closure(0, 1);
+    vm.current_thread()->stack.push(Value(std::int64_t{42}));
+
+    assert(vm.call(0, 2));
+    assert(vm.current_thread()->error.empty());
+    assert(vm.current_thread()->call_stack.empty());
+    assert(vm.current_thread()->current_closure() == nullptr);
+    assert(vm.current_thread()->argument_count() == 0);
+    assert(vm.current_thread()->stack.size() == 1);
+    assert(vm.current_thread()->stack.at(0).as_int() == 42);
 }
 
 static void test_closure_temporary_root_during_upvalue_allocation() {
@@ -678,6 +716,7 @@ int main() {
     test_host_call_flexible_arity();
     test_c_function_call_paths();
     test_c_function_actual_argument_count();
+    test_c_function_frame_survives_bytecode_callback();
     test_closure_temporary_root_during_upvalue_allocation();
     test_thread_run_returns_values_to_main_thread();
     test_thread_run_keeps_runtime_error_on_worker();

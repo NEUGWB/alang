@@ -362,7 +362,8 @@ public:
     }
 
     // Create a CFunction closure with closed captures. The captures are copied
-    // into GC-managed UpvalueObjects and are available through current_closure.
+    // into GC-managed UpvalueObjects and are available through the current
+    // thread's current_closure().
     Value make_c_function(CFunction function, std::size_t arity, const Value* captures, std::size_t capture_count);
 
     const Value* find_global_value(const StringValue& name) const { return find_value_field(globals, name); }

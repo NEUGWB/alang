@@ -22,7 +22,7 @@ std::string read_script() {
 
 int native_double(VM& vm) {
     Thread& thread = *vm.current_thread();
-    if (thread.argument_count != 1 || !thread.stack.local(0).is_int()) {
+    if (thread.argument_count() != 1 || !thread.stack.local(0).is_int()) {
         thread.set_error("native_double expects one int");
         return 0;
     }

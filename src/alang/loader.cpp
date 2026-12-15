@@ -15,7 +15,7 @@ void loader_error(VM& vm, std::string_view function, std::string_view message) {
 
 bool source_argument(VM& vm, std::string_view function, std::string& result) {
     Thread& thread = *vm.current_thread();
-    if (thread.argument_count == 0 || !thread.stack.local(0).is_string()) {
+    if (thread.argument_count() == 0 || !thread.stack.local(0).is_string()) {
         loader_error(vm, function, "first argument must be string");
         return false;
     }
@@ -46,9 +46,7 @@ int builtin_loadfile(VM& vm) {
 
 } // namespace
 
-void register_loaders(VM& vm) {
-    vm.define_global(LOADFILE_GLOBAL_NAME, vm.make_c_function(builtin_loadfile, 1));
-}
+void register_loaders(VM& vm) { vm.define_global(LOADFILE_GLOBAL_NAME, vm.make_c_function(builtin_loadfile, 1)); }
 
 namespace aux {
 

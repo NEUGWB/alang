@@ -11,7 +11,7 @@ namespace alang {
 
 namespace {
 
-constexpr int MINIMUM_STACK_CAPACITY = 64;
+constexpr int MINIMUM_STACK_CAPACITY = 256;
 
 static_assert(std::is_trivially_copyable<Value>::value, "Stack requires Value to be trivially copyable");
 static_assert(std::is_trivially_destructible<Value>::value, "Stack requires Value to be trivially destructible");

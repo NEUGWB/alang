@@ -16,7 +16,6 @@ inline constexpr char THREAD_GLOBAL_NAME[] = "thread";
 inline constexpr char THREAD_STATE_FIELD_NAME[] = "state";
 
 class GarbageCollector;
-struct CompiledUnit;
 struct VM;
 
 // Frame metadata does not occupy value-stack slots. Arguments and locals stay
@@ -27,12 +26,11 @@ struct FrameInfo {
     int return_slot;
     int old_vararg_base;
     int old_vararg_count;
-    // Call argument counts originate from int, and bytecode function indexes
-    // are bounded by the Bx operand, so frame snapshots need only 32 bits.
-    std::uint32_t old_argument_count;
-    std::uint32_t old_function;
-    ClosureObject* old_closure;
-    CompiledUnit* old_unit;
+    // Call argument counts originate from int, so frames need only 32 bits.
+    std::uint32_t argument_count;
+    // The frame describes the active callee. Return metadata above describes
+    // how to restore its caller when this frame is removed.
+    ClosureObject* closure;
 };
 
 static_assert(std::is_trivial<FrameInfo>::value, "FrameInfo must remain trivial");
@@ -57,10 +55,6 @@ struct Thread final : ObjectInstance {
     StringValue error;
     int ip{0};
     Stack stack;
-    CompiledUnit* current_unit{nullptr};
-    std::size_t current_function{0};
-    ClosureObject* current_closure{nullptr};
-    std::size_t argument_count{0};
     int vararg_base{0};
     int vararg_count{0};
     int execution_depth{0};
@@ -80,6 +74,10 @@ struct Thread final : ObjectInstance {
     void set_state(ThreadState value);
 
     void set_error(std::string_view message);
+
+    ClosureObject* current_closure() const noexcept { return call_stack.empty() ? nullptr : call_stack.back().closure; }
+
+    std::size_t argument_count() const noexcept { return call_stack.empty() ? 0 : call_stack.back().argument_count; }
 
     void clear_error() noexcept { error = StringValue{}; }
 };

@@ -99,7 +99,7 @@ int builtin_array_create(VM& vm) {
     ArrayObject* array = dynamic_cast<ArrayObject*>(result.as_instance());
     assert(array != nullptr);
     Thread& thread = *vm.current_thread();
-    for (std::size_t i = 0; i < thread.argument_count; ++i) {
+    for (std::size_t i = 0; i < thread.argument_count(); ++i) {
         array->push(thread.stack.local(static_cast<int>(i)));
     }
     thread.stack.set_local(0, result);
@@ -190,7 +190,7 @@ int builtin_array_tostring(VM& vm) {
 
 int builtin_array_iterator_next(VM& vm) {
     Thread& thread = *vm.current_thread();
-    ClosureObject* closure = thread.current_closure;
+    ClosureObject* closure = thread.current_closure();
     if (closure == nullptr || !closure->is_c_function() || closure->upvalue_count != 2) {
         array_runtime_error(vm, "array iterator state is invalid");
         return 0;

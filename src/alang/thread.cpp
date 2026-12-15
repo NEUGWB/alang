@@ -9,14 +9,11 @@ void Thread::trace(GarbageCollector& collector) {
     ObjectInstance::trace(collector);
     collector.mark(error);
     collector.mark(closure);
-    collector.mark(current_unit);
-    collector.mark(current_closure);
     for (const Value& value : stack) {
         collector.mark(value);
     }
     for (const FrameInfo& frame : call_stack) {
-        collector.mark(frame.old_closure);
-        collector.mark(frame.old_unit);
+        collector.mark(frame.closure);
     }
     for (const auto& item : open_upvalues) {
         collector.mark(item.second);
@@ -99,7 +96,7 @@ int builtin_thread_run(VM& vm) {
         return 0;
     }
 
-    const std::size_t argument_count = caller.argument_count;
+    const std::size_t argument_count = caller.argument_count();
     if (thread->state == ThreadState::Suspended && argument_count != 1) {
         thread_runtime_error(vm, "resuming a suspended thread does not accept arguments");
         return 0;
