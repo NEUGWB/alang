@@ -134,13 +134,12 @@ private:
 
     template <typename T> void write_payload(const T& value) noexcept {
         static_assert(sizeof(T) <= PAYLOAD_SIZE, "value does not fit in payload");
-        std::memset(payload, 0, sizeof(payload));
         std::memcpy(payload, &value, sizeof(value));
     }
 
     template <typename T> T read_payload() const noexcept {
         static_assert(sizeof(T) <= PAYLOAD_SIZE, "value does not fit in payload");
-        T value{};
+        T value;
         std::memcpy(&value, payload, sizeof(value));
         return value;
     }
@@ -150,14 +149,14 @@ public:
     Value() = delete;
 
     // 整数
-    explicit Value(int64_t v) noexcept : payload{}, type(ValueType::Int) { write_payload(v); }
+    explicit Value(int64_t v) noexcept : type(ValueType::Int) { write_payload(v); }
     explicit Value(int32_t v) noexcept : Value(static_cast<int64_t>(v)) {}
 
     // 浮点
-    explicit Value(double v) noexcept : payload{}, type(ValueType::Float) { write_payload(v); }
+    explicit Value(double v) noexcept : type(ValueType::Float) { write_payload(v); }
 
     // 布尔
-    explicit Value(bool v) noexcept : payload{}, type(ValueType::Bool) {
+    explicit Value(bool v) noexcept : type(ValueType::Bool) {
         const std::uint8_t stored = v ? 1 : 0;
         write_payload(stored);
     }

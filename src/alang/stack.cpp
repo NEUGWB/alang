@@ -128,6 +128,27 @@ void Stack::write_unchecked(int index, const Value& value) noexcept {
     }
 }
 
+void Stack::write_int_unchecked(int index, std::int64_t value) noexcept {
+    if (index > top) {
+        const Value null_value = Value::null();
+        for (int i = top; i < index; ++i) {
+            store(i, null_value);
+        }
+    }
+    if (index < constructed) {
+        // Int operations only observe the first eight payload bytes. Keep the
+        // remaining bytes untouched instead of clearing the whole Value.
+        std::memcpy(slots[index].payload, &value, sizeof(value));
+        slots[index].type = ValueType::Int;
+    } else {
+        ::new (static_cast<void*>(slots + index)) Value(value);
+        ++constructed;
+    }
+    if (index >= top) {
+        top = index + 1;
+    }
+}
+
 void Stack::push(const Value& value) { set_at(top, value); }
 
 void Stack::truncate(int size) {

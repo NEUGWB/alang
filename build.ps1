@@ -24,6 +24,7 @@ param(
         "test-embed",
         "test-cli",
         "benchmark-fibonacci",
+        "benchmark-value-payload",
         "all-tests"
     )]
     [string]$Target,
@@ -195,6 +196,15 @@ function Build-BenchmarkFibonacci {
     Invoke-Native "cl.exe" $arguments
 }
 
+function Build-BenchmarkValuePayload {
+    $arguments = @(Get-CommonCompilerArguments -Release)
+    $arguments += @(
+        "/Febenchmark_value_payload.exe",
+        (Join-Path $projectRoot "benchmarks\benchmark_value_payload.cpp")
+    )
+    Invoke-Native "cl.exe" $arguments
+}
+
 Enter-Vs2022Environment
 New-Item -ItemType Directory -Force -Path $buildRoot | Out-Null
 
@@ -223,6 +233,7 @@ try {
         "test-embed" { Build-Test "embed" }
         "test-cli" { Build-Test "cli" }
         "benchmark-fibonacci" { Build-BenchmarkFibonacci }
+        "benchmark-value-payload" { Build-BenchmarkValuePayload }
         "all-tests" {
             Build-Test "value"
             Build-Test "vm"

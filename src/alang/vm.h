@@ -64,8 +64,10 @@ constexpr Instruction MASK_Ax = (1u << SIZE_Ax) - 1u;
 enum class Op : uint8_t {
     Move,             // iABC  A,B    : local[A] = local[B]
     LoadConst,        // iABx  A,Bx   : local[A] = constants[Bx]
+    LoadInt,          // iABx  A,Bx   : local[A] = int64(Bx)
     Add,              // iABC  A,B,C  : local[A] = local[B] + local[C]
     Sub,              // iABC  A,B,C  : local[A] = local[B] - local[C]
+    SubInt,           // iABC  A,B,C  : local[A] = local[B] - int64(C)
     Mul,              // iABC  A,B,C  : local[A] = local[B] * local[C]
     Div,              // iABC  A,B,C  : local[A] = local[B] / local[C]
     IDiv,             // iABC  A,B,C  : local[A] = local[B] // local[C]
@@ -89,6 +91,7 @@ enum class Op : uint8_t {
     Ne,               // iABC  A,B,C  : local[A] = local[B] != local[C]
     Lt,               // iABC  A,B,C  : local[A] = local[B] <  local[C]
     Le,               // iABC  A,B,C  : local[A] = local[B] <= local[C]
+    LeInt,            // iABC  A,B,C  : local[A] = local[B] <= int64(C)
     Gt,               // iABC  A,B,C  : local[A] = local[B] >  local[C]
     Ge,               // iABC  A,B,C  : local[A] = local[B] >= local[C]
     Jump,             // iAx   Ax     : jump to current function's instruction Ax
@@ -148,8 +151,10 @@ inline int GET_Ax(Instruction i) { return static_cast<int>(i & MASK_Ax); }
 // ---- 指令工厂（便于手写字节码） ----
 inline Instruction iMove(int dst, int src) { return makeABC(Op::Move, dst, src, 0); }
 inline Instruction iLoadConst(int dst, int kidx) { return makeABx(Op::LoadConst, dst, kidx); }
+inline Instruction iLoadInt(int dst, int value) { return makeABx(Op::LoadInt, dst, value); }
 inline Instruction iAdd(int dst, int lhs, int rhs) { return makeABC(Op::Add, dst, lhs, rhs); }
 inline Instruction iSub(int dst, int lhs, int rhs) { return makeABC(Op::Sub, dst, lhs, rhs); }
+inline Instruction iSubInt(int dst, int lhs, int rhs) { return makeABC(Op::SubInt, dst, lhs, rhs); }
 inline Instruction iMul(int dst, int lhs, int rhs) { return makeABC(Op::Mul, dst, lhs, rhs); }
 inline Instruction iDiv(int dst, int lhs, int rhs) { return makeABC(Op::Div, dst, lhs, rhs); }
 inline Instruction iIDiv(int dst, int lhs, int rhs) { return makeABC(Op::IDiv, dst, lhs, rhs); }
@@ -175,6 +180,7 @@ inline Instruction iEq(int dst, int lhs, int rhs) { return makeABC(Op::Eq, dst, 
 inline Instruction iNe(int dst, int lhs, int rhs) { return makeABC(Op::Ne, dst, lhs, rhs); }
 inline Instruction iLt(int dst, int lhs, int rhs) { return makeABC(Op::Lt, dst, lhs, rhs); }
 inline Instruction iLe(int dst, int lhs, int rhs) { return makeABC(Op::Le, dst, lhs, rhs); }
+inline Instruction iLeInt(int dst, int lhs, int rhs) { return makeABC(Op::LeInt, dst, lhs, rhs); }
 inline Instruction iGt(int dst, int lhs, int rhs) { return makeABC(Op::Gt, dst, lhs, rhs); }
 inline Instruction iGe(int dst, int lhs, int rhs) { return makeABC(Op::Ge, dst, lhs, rhs); }
 inline Instruction iJump(int target) { return makeAx(Op::Jump, target); }

@@ -457,6 +457,10 @@ static void test_target_registers_and_constant_reuse() {
     const int constants_chunk = constants_compiler.compile(Parser(R"(
 var integer1 = 1
 var integer2 = 1
+var immediate_sub = integer1 - 1
+var immediate_compare = integer1 <= 1
+var large_integer1 = 70000
+var large_integer2 = 70000
 var float1 = 1.5
 var float2 = 1.5
 var short1 = 'same'
@@ -469,24 +473,35 @@ return integer1 + integer2
 
     const FunctionPrototype& constants_function = compiled_unit(constants_vm, constants_chunk).function_prototypes[0];
     int null_constants = 0;
-    int integer_constants = 0;
+    int small_integer_constants = 0;
+    int large_integer_constants = 0;
     int float_constants = 0;
     int short_string_constants = 0;
     int long_string_constants = 0;
     for (const Value& constant : constants_function.constants) {
         null_constants += constant.is_null() ? 1 : 0;
-        integer_constants += constant.is_int() && constant.as_int() == 1 ? 1 : 0;
+        small_integer_constants += constant.is_int() && constant.as_int() == 1 ? 1 : 0;
+        large_integer_constants += constant.is_int() && constant.as_int() == 70000 ? 1 : 0;
         float_constants += constant.is_float() && constant.as_float() == 1.5 ? 1 : 0;
         short_string_constants += constant.is_string() && constant.as_string_view() == "same" ? 1 : 0;
         long_string_constants +=
             constant.is_string() && constant.as_string_view() == "a repeated string constant" ? 1 : 0;
     }
     assert(null_constants == 1);
-    assert(integer_constants == 1);
+    assert(small_integer_constants == 0);
+    assert(large_integer_constants == 1);
     assert(float_constants == 1);
     assert(short_string_constants == 1);
     assert(long_string_constants == 1);
     assert(constants_function.constants.size() == 5);
+    const std::size_t load_one_count =
+        static_cast<std::size_t>(std::count_if(constants_function.code.begin(), constants_function.code.end(),
+            [](Instruction instruction) { return GET_OP(instruction) == Op::LoadInt && GET_Bx(instruction) == 1; }));
+    assert(load_one_count == 2);
+    assert(std::count_if(constants_function.code.begin(), constants_function.code.end(),
+               [](Instruction instruction) { return GET_OP(instruction) == Op::SubInt; }) == 1);
+    assert(std::count_if(constants_function.code.begin(), constants_function.code.end(),
+               [](Instruction instruction) { return GET_OP(instruction) == Op::LeInt; }) == 1);
     // 一个堆字符串常量和 compile 产生的 chunk closure；重复长字符串不会额外分配。
     assert(constants_vm.gc.object_count() == permanent_objects + 3);
 

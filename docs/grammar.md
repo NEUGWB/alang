@@ -533,7 +533,7 @@ const int chunk = compiler.compile(program); // stack[chunk] 是 Function
 vm.call(chunk, argument_count);              // 参数紧跟 closure，通过 ... 读取
 ```
 
-顶层变量映射到 chunk 调用帧的 local 槽，表达式中间值使用后续 local 槽。Literal 进入当前函数自己的常量池；变量读取可以复用变量槽，表达式也可以直接生成到调用参数、返回值或最终赋值目标。每个函数编译上下文分别维护持久 local 顶部和当前临时顶部：具名 local 活到所在 scope 结束，临时值按表达式或语句生命周期回收。同一函数内类型和值均相同的常量复用同一个常量池索引；字符串按内容查找，只有首次出现时才创建短字符串值或 GC `StringObject`。成员名和 global 名也复用当前函数的普通字符串常量，不再维护独立的 member site 或 global 引用表。chunk 返回时顶层 local 与普通函数 local 一样被释放，只有显式返回值或被逃逸闭包捕获的值继续存活。输出不再有专用 AST 或 VM 指令；不接收结果的 `print(value)` 与其他调用语句一样生成 `GetGlobalConst`、`CallValue` 和 `AdjustResults(0)`。
+顶层变量映射到 chunk 调用帧的 local 槽，表达式中间值使用后续 local 槽。`0..65535` 范围内的整数 Literal 直接生成 `LoadInt A,Bx`，不写入或读取常量池；源码中的负数由单目负号和正整数 Literal 组成。右操作数在 `0..255` 内的减法和小于等于比较进一步融合为 `SubInt A,B,C` 和 `LeInt A,B,C`，不生成独立的 `LoadInt`。其他 Literal 进入当前函数自己的常量池。变量读取可以复用变量槽，表达式也可以直接生成到调用参数、返回值或最终赋值目标。每个函数编译上下文分别维护持久 local 顶部和当前临时顶部：具名 local 活到所在 scope 结束，临时值按表达式或语句生命周期回收。同一函数内类型和值均相同的常量复用同一个常量池索引；字符串按内容查找，只有首次出现时才创建短字符串值或 GC `StringObject`。成员名和 global 名也复用当前函数的普通字符串常量，不再维护独立的 member site 或 global 引用表。chunk 返回时顶层 local 与普通函数 local 一样被释放，只有显式返回值或被逃逸闭包捕获的值继续存活。输出不再有专用 AST 或 VM 指令；不接收结果的 `print(value)` 与其他调用语句一样生成 `GetGlobalConst`、`CallValue` 和 `AdjustResults(0)`。
 
 `Compiler` 可以复用：每次 `compile` 都建立新的根词法作用域和 `CompiledUnit`，并返回新 closure 的绝对栈位置。一个单元保存该 chunk 的函数原型和 Class 原型；每个函数原型再保存自己的字节码及局部索引表。编译与调用相互独立，closure 可以暂留在栈上或复制给其他变量，以后再执行。多个尚未调用的 chunk 可以同时留在栈上；`VM::call(function_slot, argument_count)` 可调用任意绝对栈位置，参数紧跟函数，但调用区间不必位于栈顶。调用完成后目标和参数被实际返回值替换，其后的其他值保持原有顺序。chunk 的 `arity` 为零且 `variadic` 为真，所以没有命名形参，全部实际参数通过顶层 `...` 读取；顶层 `return` 可以像普通函数一样返回一个或多个结果。
 

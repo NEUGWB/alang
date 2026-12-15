@@ -497,10 +497,14 @@ const char* op_name(Op op) {
             return "Move";
         case Op::LoadConst:
             return "LoadConst";
+        case Op::LoadInt:
+            return "LoadInt";
         case Op::Add:
             return "Add";
         case Op::Sub:
             return "Sub";
+        case Op::SubInt:
+            return "SubInt";
         case Op::Mul:
             return "Mul";
         case Op::Div:
@@ -547,6 +551,8 @@ const char* op_name(Op op) {
             return "Lt";
         case Op::Le:
             return "Le";
+        case Op::LeInt:
+            return "LeInt";
         case Op::Gt:
             return "Gt";
         case Op::Ge:
@@ -634,6 +640,9 @@ void dump_function(const FunctionPrototype& prototype, std::size_t function, std
             case Op::LoadConst:
                 std::fprintf(output, "r%d, K%d", a, bx);
                 break;
+            case Op::LoadInt:
+                std::fprintf(output, "r%d, %d", a, bx);
+                break;
             case Op::Add:
             case Op::Sub:
             case Op::Mul:
@@ -653,6 +662,10 @@ void dump_function(const FunctionPrototype& prototype, std::size_t function, std
             case Op::Gt:
             case Op::Ge:
                 std::fprintf(output, "r%d, r%d, r%d", a, b, c);
+                break;
+            case Op::SubInt:
+            case Op::LeInt:
+                std::fprintf(output, "r%d, r%d, %d", a, b, c);
                 break;
             case Op::Positive:
             case Op::Negative:
@@ -1983,6 +1996,13 @@ void VM::run_until(std::size_t call_depth) {
                 break;
             }
 
+            case Op::LoadInt: {
+                const int destination = GET_A(ins);
+                stack._set_local_int(destination, static_cast<std::int64_t>(GET_Bx(ins)));
+                ++ip;
+                break;
+            }
+
             case Op::Add:
                 if (!execute_arithmetic_instruction<Op::Add, arithmetic_add<std::int64_t>, arithmetic_add<double>>(
                         stack, ip, ins)) {
@@ -1996,6 +2016,20 @@ void VM::run_until(std::size_t call_depth) {
                     return;
                 }
                 break;
+
+            case Op::SubInt: {
+                const int destination = GET_A(ins);
+                const Value left = stack._local(GET_B(ins));
+                const Value right(static_cast<std::int64_t>(GET_C(ins)));
+                Value result = Value::null();
+                if (!arithmetic_impl<Op::Sub, arithmetic_subtract<std::int64_t>, arithmetic_subtract<double>>(left,
+                        right, result)) {
+                    return;
+                }
+                stack._set_local(destination, result);
+                ++ip;
+                break;
+            }
 
             case Op::Mul:
                 if (!execute_arithmetic_instruction<Op::Mul, arithmetic_multiply<std::int64_t>,
@@ -2349,6 +2383,19 @@ void VM::run_until(std::size_t call_depth) {
                     return;
                 }
                 break;
+
+            case Op::LeInt: {
+                const int destination = GET_A(ins);
+                const Value left = stack._local(GET_B(ins));
+                const Value right(static_cast<std::int64_t>(GET_C(ins)));
+                Value result = Value::null();
+                if (!compare_impl<Op::Le>(left, right, result)) {
+                    return;
+                }
+                stack._set_local(destination, result);
+                ++ip;
+                break;
+            }
 
             case Op::Gt:
                 if (!execute_comparison_instruction<Op::Gt>(stack, ip, ins)) {

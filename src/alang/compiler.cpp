@@ -17,6 +17,10 @@ private:
     std::size_t previous;
 };
 
+template <typename T> void append_constant_key(std::string& key, const T& value) {
+    key.append(reinterpret_cast<const char*>(&value), sizeof(value));
+}
+
 std::string constant_key(const Value& value) {
     std::string key;
     if (value.is_string()) {
@@ -28,9 +32,39 @@ std::string constant_key(const Value& value) {
         }
         return key;
     }
-    key.reserve(1 + Value::PAYLOAD_SIZE);
+    key.reserve(1 + sizeof(std::uint64_t));
     key.push_back(static_cast<char>(value.type));
-    key.append(value.payload, Value::PAYLOAD_SIZE);
+    switch (value.type) {
+        case ValueType::Null:
+            break;
+        case ValueType::Bool: {
+            const bool payload = value.as_bool();
+            append_constant_key(key, payload);
+            break;
+        }
+        case ValueType::Int: {
+            const std::int64_t payload = value.as_int();
+            append_constant_key(key, payload);
+            break;
+        }
+        case ValueType::Float: {
+            const double payload = value.as_float();
+            append_constant_key(key, payload);
+            break;
+        }
+        case ValueType::Function:
+        case ValueType::CFunction:
+        case ValueType::String:
+        case ValueType::Bytes:
+        case ValueType::Class:
+        case ValueType::Object: {
+            const Object* payload = value.as_object();
+            append_constant_key(key, payload);
+            break;
+        }
+        case ValueType::ShortString:
+            break;
+    }
     return key;
 }
 
@@ -442,6 +476,15 @@ int Compiler::compile_expr_raw(const Expr& expression, int destination) {
 }
 
 int Compiler::compile_literal(const LiteralExpr& expression, int destination) {
+    const int result = destination >= 0 ? destination : allocate_register();
+    if (std::holds_alternative<std::int64_t>(expression.value)) {
+        const std::int64_t integer = std::get<std::int64_t>(expression.value);
+        if (integer >= 0 && integer <= MASK_Bx) {
+            emit(iLoadInt(result, static_cast<int>(integer)));
+            return result;
+        }
+    }
+
     Value value = Value::null();
     int constant = -1;
     if (std::holds_alternative<bool>(expression.value)) {
@@ -456,7 +499,6 @@ int Compiler::compile_literal(const LiteralExpr& expression, int destination) {
     if (constant < 0) {
         constant = add_constant(value);
     }
-    const int result = destination >= 0 ? destination : allocate_register();
     emit(iLoadConst(result, constant));
     return result;
 }
@@ -525,6 +567,21 @@ int Compiler::compile_binary(const BinaryExpr& expression, int destination) {
         const int snapshot = allocate_register();
         emit(iMove(snapshot, left));
         left = snapshot;
+    }
+    if (expression.right->type == ExprType::Literal) {
+        const LiteralExpr& literal = static_cast<const LiteralExpr&>(*expression.right);
+        if (std::holds_alternative<std::int64_t>(literal.value)) {
+            const std::int64_t immediate = std::get<std::int64_t>(literal.value);
+            if (immediate >= 0 && immediate <= MASK_C && (expression.op == "-" || expression.op == "<=")) {
+                int result = destination;
+                if (result < 0) {
+                    result = left >= result_base ? left : allocate_register();
+                }
+                emit(expression.op == "-" ? iSubInt(result, left, static_cast<int>(immediate))
+                                          : iLeInt(result, left, static_cast<int>(immediate)));
+                return result;
+            }
+        }
     }
     int right = -1;
     if (destination >= active_context->local_register_top && destination != left) {
