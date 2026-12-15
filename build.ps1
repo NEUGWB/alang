@@ -24,6 +24,7 @@ param(
         "test-embed",
         "test-cli",
         "benchmark-fibonacci",
+        "benchmark-fibonacci-immediates",
         "benchmark-value-payload",
         "all-tests"
     )]
@@ -196,6 +197,17 @@ function Build-BenchmarkFibonacci {
     Invoke-Native "cl.exe" $arguments
 }
 
+function Build-BenchmarkFibonacciImmediates {
+    Build-Library -Release
+    $arguments = @(Get-CommonCompilerArguments -Release)
+    $arguments += @(
+        "/Febenchmark_fibonacci_immediates.exe",
+        (Join-Path $projectRoot "benchmarks\benchmark_fibonacci_immediates.cpp"),
+        "alang_release.lib"
+    )
+    Invoke-Native "cl.exe" $arguments
+}
+
 function Build-BenchmarkValuePayload {
     $arguments = @(Get-CommonCompilerArguments -Release)
     $arguments += @(
@@ -233,6 +245,7 @@ try {
         "test-embed" { Build-Test "embed" }
         "test-cli" { Build-Test "cli" }
         "benchmark-fibonacci" { Build-BenchmarkFibonacci }
+        "benchmark-fibonacci-immediates" { Build-BenchmarkFibonacciImmediates }
         "benchmark-value-payload" { Build-BenchmarkValuePayload }
         "all-tests" {
             Build-Test "value"

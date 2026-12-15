@@ -568,21 +568,6 @@ int Compiler::compile_binary(const BinaryExpr& expression, int destination) {
         emit(iMove(snapshot, left));
         left = snapshot;
     }
-    if (expression.right->type == ExprType::Literal) {
-        const LiteralExpr& literal = static_cast<const LiteralExpr&>(*expression.right);
-        if (std::holds_alternative<std::int64_t>(literal.value)) {
-            const std::int64_t immediate = std::get<std::int64_t>(literal.value);
-            if (immediate >= 0 && immediate <= MASK_C && (expression.op == "-" || expression.op == "<=")) {
-                int result = destination;
-                if (result < 0) {
-                    result = left >= result_base ? left : allocate_register();
-                }
-                emit(expression.op == "-" ? iSubInt(result, left, static_cast<int>(immediate))
-                                          : iLeInt(result, left, static_cast<int>(immediate)));
-                return result;
-            }
-        }
-    }
     int right = -1;
     if (destination >= active_context->local_register_top && destination != left) {
         compile_expr_into(*expression.right, destination);

@@ -131,16 +131,11 @@ static void test_instruction_layout() {
     VM immediate_vm;
     immediate_vm.code = {
         positive_int,
-        iLoadInt(0, 10),
-        iSubInt(1, 0, 3),
-        iLeInt(2, 1, 7),
         iHalt(),
     };
     immediate_vm.run();
     assert(immediate_vm.current_thread()->error.empty());
     assert(immediate_vm.current_thread()->stack.local(0x12).as_int() == MASK_Bx);
-    assert(immediate_vm.current_thread()->stack.local(1).as_int() == 7);
-    assert(immediate_vm.current_thread()->stack.local(2).as_bool());
 }
 
 // 场景 1：add(a, b) -> a+b，2 个参数，1 个返回值

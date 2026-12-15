@@ -497,11 +497,11 @@ return integer1 + integer2
     const std::size_t load_one_count =
         static_cast<std::size_t>(std::count_if(constants_function.code.begin(), constants_function.code.end(),
             [](Instruction instruction) { return GET_OP(instruction) == Op::LoadInt && GET_Bx(instruction) == 1; }));
-    assert(load_one_count == 2);
+    assert(load_one_count == 4);
     assert(std::count_if(constants_function.code.begin(), constants_function.code.end(),
-               [](Instruction instruction) { return GET_OP(instruction) == Op::SubInt; }) == 1);
+               [](Instruction instruction) { return GET_OP(instruction) == Op::Sub; }) == 1);
     assert(std::count_if(constants_function.code.begin(), constants_function.code.end(),
-               [](Instruction instruction) { return GET_OP(instruction) == Op::LeInt; }) == 1);
+               [](Instruction instruction) { return GET_OP(instruction) == Op::Le; }) == 1);
     // 一个堆字符串常量和 compile 产生的 chunk closure；重复长字符串不会额外分配。
     assert(constants_vm.gc.object_count() == permanent_objects + 3);
 
