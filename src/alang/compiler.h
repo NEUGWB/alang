@@ -119,8 +119,7 @@ private:
         } catch (const CompileError& error) {
             active_context = nullptr;
             active_unit = nullptr;
-            throw CompileError(std::string(source_name) + ":" + std::to_string(last_source_line) + ": " +
-                               error.what());
+            throw CompileError(std::string(source_name) + ":" + std::to_string(last_source_line) + ": " + error.what());
         } catch (...) {
             active_context = nullptr;
             active_unit = nullptr;

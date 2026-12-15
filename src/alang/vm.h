@@ -82,7 +82,8 @@ enum class Op : uint8_t {
     Not,              // iABC  A,B    : local[A] = !local[B]
     GetMember,        // iABC  A,B,C  : local[A] = local[B].member_sites[C]
     SetMember,        // iABC  A,B,C  : local[A].member_sites[C] = local[B]
-    CallMember,       // iABC  A,B,C  : 调用字段函数或方法；local[A] 是 receiver/返回槽
+    CallMember,       // iABC  A,B,C  : 调用字段函数或方法，保留实际返回值数量
+    CallMemberVararg, // iABC A,B,C : 展开 ...，保留实际返回值数量
     Eq,               // iABC  A,B,C  : local[A] = local[B] == local[C]
     Ne,               // iABC  A,B,C  : local[A] = local[B] != local[C]
     Lt,               // iABC  A,B,C  : local[A] = local[B] <  local[C]
@@ -102,9 +103,8 @@ enum class Op : uint8_t {
     GetGlobal,        // iABx  A,Bx   : local[A] = globals[global_names[Bx]]
     GetVararg,        // iABC  A,B    : local[A] = varargs[B]，越界补 null
     Call,             // iABx  A,Bx   : call a block in the current function, A = argument count
-    CallValue,        // iABC  A,B,C  : 调用 local[B]，参数在 local[A..A+C)，结果返回 local[A]
-    CallValueVararg,  // iABC A,B,C : 在 C 个固定参数后展开 ... 并调用 local[B]
-    CallMemberVararg, // iABC A,B,C : 在成员调用的固定参数后展开 ...
+    CallValue,        // iABC A,B,C : 调用 local[B]，保留实际返回值数量
+    CallValueVararg,  // iABC A,B,C : 在 C 个固定参数后展开 ...，保留实际返回值数量
     PrepareIterator,  // iABC A,B   : cache iterator local[A]'s callable in B
     CallIterator,     // iABC A,B,C : call cached local[C] for iterator local[B], return at local[A]
     TestNoResults,    // iABC A     : zero results execute next Jump, otherwise skip it
@@ -167,6 +167,9 @@ inline Instruction iSetMember(int receiver, int src, int site) { return makeABC(
 inline Instruction iCallMember(int base, int receiver, int site) {
     return makeABC(Op::CallMember, base, receiver, site);
 }
+inline Instruction iCallMemberVararg(int base, int receiver, int site) {
+    return makeABC(Op::CallMemberVararg, base, receiver, site);
+}
 inline Instruction iEq(int dst, int lhs, int rhs) { return makeABC(Op::Eq, dst, lhs, rhs); }
 inline Instruction iNe(int dst, int lhs, int rhs) { return makeABC(Op::Ne, dst, lhs, rhs); }
 inline Instruction iLt(int dst, int lhs, int rhs) { return makeABC(Op::Lt, dst, lhs, rhs); }
@@ -193,9 +196,6 @@ inline Instruction iCallValue(int base, int function, int nargs) {
 }
 inline Instruction iCallValueVararg(int base, int function, int fixed_count) {
     return makeABC(Op::CallValueVararg, base, function, fixed_count);
-}
-inline Instruction iCallMemberVararg(int base, int receiver, int site) {
-    return makeABC(Op::CallMemberVararg, base, receiver, site);
 }
 inline Instruction iPrepareIterator(int iterator, int callable) {
     return makeABC(Op::PrepareIterator, iterator, callable, 0);

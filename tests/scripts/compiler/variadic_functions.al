@@ -40,3 +40,15 @@ var anonymous = fun(...) {
 var j, k = anonymous(12, 13)
 print(j)
 print(k)
+
+fun tagged(...) {
+    return 'tag', ...
+}
+var tag, l, m, n = tagged(14, 15, 16)
+print(tag)
+print(l)
+print(m)
+print(n)
+var first_only = tagged(17, 18)
+print(first_only)
+tagged(19, 20)

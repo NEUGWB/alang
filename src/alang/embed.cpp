@@ -97,7 +97,7 @@ Handle Runtime::c_function(CFunction function, std::size_t arity) {
 Handle Runtime::compile(std::string_view source) {
     Thread& thread = *state->vm.current_thread();
     if (!thread.call_stack.empty() || thread.current_closure != nullptr || thread.argument_count != 0 ||
-        !thread.varargs.empty() || thread.stack.fp != 0) {
+        thread.vararg_count != 0 || thread.stack.fp != 0) {
         throw std::logic_error("runtime is already executing a call");
     }
     const int stack_size = thread.stack.size();
@@ -134,7 +134,7 @@ CallResult Runtime::call(const Handle& function, const std::vector<Handle>& argu
     VM& machine = state->vm;
     Thread& thread = *machine.current_thread();
     if (!thread.call_stack.empty() || thread.current_closure != nullptr || thread.argument_count != 0 ||
-        !thread.varargs.empty() || thread.stack.fp != 0) {
+        thread.vararg_count != 0 || thread.stack.fp != 0) {
         return failure("runtime is already executing a call");
     }
     thread.clear_error();

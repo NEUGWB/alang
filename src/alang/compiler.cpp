@@ -121,7 +121,12 @@ void Compiler::compile_statement(const Statement& statement) {
             compile_yield(static_cast<const YieldStatement&>(statement));
             break;
         case StatementType::Expression:
-            (void)compile_expr(*static_cast<const ExpressionStatement&>(statement).expression);
+            if (const Expr& expression = *static_cast<const ExpressionStatement&>(statement).expression;
+                expression.type == ExprType::Call) {
+                (void)compile_call(static_cast<const CallExpr&>(expression), 0);
+            } else {
+                (void)compile_expr(expression);
+            }
             break;
         default:
             throw CompileError("unknown statement type");
@@ -733,7 +738,11 @@ std::vector<int> Compiler::compile_value_list(const std::vector<std::unique_ptr<
         } else {
             const int value_base = active_context->next_register;
             if (remaining == 0) {
-                (void)compile_expr(expression);
+                if (expression.type == ExprType::Call) {
+                    (void)compile_call(static_cast<const CallExpr&>(expression), 0);
+                } else {
+                    (void)compile_expr(expression);
+                }
                 restore_register_top(value_base);
                 continue;
             }

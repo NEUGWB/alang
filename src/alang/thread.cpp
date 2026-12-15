@@ -14,15 +14,9 @@ void Thread::trace(GarbageCollector& collector) {
     for (const Value& value : stack) {
         collector.mark(value);
     }
-    for (const Value& value : varargs) {
-        collector.mark(value);
-    }
     for (const FrameInfo& frame : call_stack) {
         collector.mark(frame.old_closure);
         collector.mark(frame.old_unit);
-        for (const Value& value : frame.old_varargs) {
-            collector.mark(value);
-        }
     }
     for (const auto& item : open_upvalues) {
         collector.mark(item.second);
@@ -34,7 +28,9 @@ void Thread::set_state(ThreadState value) {
     set_field(StringValue::from_short(THREAD_STATE_FIELD_NAME), Value(static_cast<std::int64_t>(value)));
 }
 
-void Thread::set_error(std::string_view message) { error = owner->make_string_value(owner->format_runtime_error(*this, message)); }
+void Thread::set_error(std::string_view message) {
+    error = owner->make_string_value(owner->format_runtime_error(*this, message));
+}
 
 namespace {
 

@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -24,12 +25,19 @@ struct FrameInfo {
     int ret_ip;
     int old_fp;
     int return_slot;
+    int old_vararg_base;
+    int old_vararg_count;
+    // Call argument counts originate from int, and bytecode function indexes
+    // are bounded by the Bx operand, so frame snapshots need only 32 bits.
+    std::uint32_t old_argument_count;
+    std::uint32_t old_function;
     ClosureObject* old_closure;
-    std::size_t old_argument_count{0};
-    std::vector<Value> old_varargs;
-    CompiledUnit* old_unit{nullptr};
-    std::size_t old_function{0};
+    CompiledUnit* old_unit;
 };
+
+static_assert(std::is_trivial<FrameInfo>::value, "FrameInfo must remain trivial");
+static_assert(std::is_standard_layout<FrameInfo>::value, "FrameInfo must use standard layout");
+static_assert(std::is_trivially_copyable<FrameInfo>::value, "FrameInfo must remain trivially copyable");
 
 enum class ThreadState : std::uint8_t {
     Ready,
@@ -53,7 +61,8 @@ struct Thread final : ObjectInstance {
     std::size_t current_function{0};
     ClosureObject* current_closure{nullptr};
     std::size_t argument_count{0};
-    std::vector<Value> varargs;
+    int vararg_base{0};
+    int vararg_count{0};
     int execution_depth{0};
     int result_count{0};
     int yield_source{0};

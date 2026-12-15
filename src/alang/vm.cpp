@@ -631,7 +631,7 @@ void dump_function(const FunctionPrototype& prototype, std::size_t function, std
         const int bx = GET_Bx(instruction);
         const int ax = GET_Ax(instruction);
         const unsigned line = pc < prototype.lines.size() ? prototype.lines[pc] : 0;
-        std::fprintf(output, "%04zu  %08X  line=%-5u %-13s ", pc, static_cast<unsigned>(instruction), line,
+        std::fprintf(output, "%04zu  %08X  line=%-5u %-17s ", pc, static_cast<unsigned>(instruction), line,
             op_name(op));
 
         switch (op) {
@@ -711,8 +711,10 @@ void dump_function(const FunctionPrototype& prototype, std::size_t function, std
                 std::fprintf(output, "nargs=%d, target=%d", a, bx);
                 break;
             case Op::CallValue:
-            case Op::CallValueVararg:
                 std::fprintf(output, "base=r%d, function=r%d, nargs=%d", a, b, c);
+                break;
+            case Op::CallValueVararg:
+                std::fprintf(output, "base=r%d, function=r%d, fixed=%d", a, b, c);
                 break;
             case Op::PrepareIterator:
                 std::fprintf(output, "iterator=r%d, callable=r%d", a, b);
@@ -1043,7 +1045,6 @@ bool VM::begin_code_call(Thread& thread, int base, int return_slot, int nargs, C
     std::size_t& current_function = thread.current_function;
     ClosureObject*& current_closure = thread.current_closure;
     std::size_t& argument_count = thread.argument_count;
-    auto& varargs = thread.varargs;
     const FunctionPrototype& prototype = closure->unit->function_prototypes[closure->function];
     const std::size_t arity = closure->arity;
 
@@ -1051,30 +1052,38 @@ bool VM::begin_code_call(Thread& thread, int base, int return_slot, int nargs, C
     // 普通函数和 Class 方法共用 ClosureObject。
     const int caller_fp = stack.fp;
     const int frame_base = caller_fp + base;
+    int next_fp = frame_base;
+    int next_vararg_base = 0;
+    int next_vararg_count = 0;
+    int actual_fixed_count = nargs;
+    if (closure->variadic) {
+        actual_fixed_count = std::min(nargs, static_cast<int>(arity));
+        next_vararg_count = nargs - actual_fixed_count;
+        next_vararg_base = frame_base;
+        if (actual_fixed_count != 0 && next_vararg_count != 0) {
+            std::rotate(stack.begin() + frame_base, stack.begin() + frame_base + actual_fixed_count,
+                stack.begin() + frame_base + nargs);
+        }
+        next_fp += next_vararg_count;
+    }
     const std::size_t declared_stack_size = prototype.stack_size;
-    const int frame_slots = std::max(nargs, static_cast<int>(declared_stack_size));
+    const int frame_slots = std::max(static_cast<int>(arity), static_cast<int>(declared_stack_size));
     // Reserve the complete register window once. Slots become part of top only
     // when an instruction writes them, so GC never observes uninitialized Values.
-    stack.reserve(frame_base + frame_slots);
-    std::vector<Value> next_varargs;
-    if (closure != nullptr && closure->variadic) {
-        const int first_vararg = std::min<int>(nargs, static_cast<int>(arity));
-        next_varargs.reserve(static_cast<std::size_t>(nargs - first_vararg));
-        for (int i = first_vararg; i < nargs; ++i) {
-            next_varargs.push_back(stack.at(frame_base + i));
-        }
+    stack.reserve(next_fp + frame_slots);
+    for (std::size_t i = static_cast<std::size_t>(actual_fixed_count); i < arity; ++i) {
+        stack.set_at(next_fp + static_cast<int>(i), Value::null());
     }
-    for (std::size_t i = static_cast<std::size_t>(nargs); i < arity; ++i) {
-        stack.set_at(frame_base + static_cast<int>(i), Value::null());
-    }
-    call_stack.push_back({ip + 1, caller_fp, caller_fp + return_slot, current_closure, argument_count,
-        std::move(varargs), current_unit, current_function});
-    stack.fp = frame_base;
+    call_stack.push_back({ip + 1, caller_fp, caller_fp + return_slot, thread.vararg_base, thread.vararg_count,
+        static_cast<std::uint32_t>(argument_count), static_cast<std::uint32_t>(current_function), current_closure,
+        current_unit});
+    stack.fp = next_fp;
     current_closure = closure;
     current_unit = closure->unit;
     current_function = closure->function;
     argument_count = static_cast<std::size_t>(nargs);
-    varargs = std::move(next_varargs);
+    thread.vararg_base = next_vararg_base;
+    thread.vararg_count = next_vararg_count;
     ip = static_cast<int>(closure->entry);
     return true;
 }
@@ -1144,7 +1153,6 @@ bool VM::begin_closure_call(Thread& thread, int base, int return_slot, ClosureOb
 
 bool VM::begin_value_call(Thread& thread, int base, int return_slot, const Value& callee, int nargs) {
     ErrorSink error(thread);
-    int& ip = thread.ip;
     if (callee.is_function()) {
         return begin_closure_call(thread, base, return_slot, callee.as_closure(), nargs);
     }
@@ -1159,7 +1167,7 @@ bool VM::begin_value_call(Thread& thread, int base, int return_slot, const Value
         if (field != nullptr) {
             const Value call_target = *field;
             if (!call_target.is_function()) {
-                error = "ip=" + std::to_string(ip) + ": '__call' field must be function";
+                error = "ip=" + std::to_string(thread.ip) + ": '__call' field must be function";
                 return false;
             }
 
@@ -1173,7 +1181,7 @@ bool VM::begin_value_call(Thread& thread, int base, int return_slot, const Value
     }
 
     char buf[128];
-    std::snprintf(buf, sizeof(buf), "ip=%d: call target must be function", ip);
+    std::snprintf(buf, sizeof(buf), "ip=%d: call target must be function", thread.ip);
     error = buf;
     return false;
 }
@@ -1192,80 +1200,65 @@ void VM::move_stack_values(Thread& thread, int source, int destination, int coun
 }
 
 void VM::finish_code_return(Thread& thread, int source, int count) {
-    auto& call_stack = thread.call_stack;
-    int& ip = thread.ip;
-    Stack& stack = thread.stack;
-    CompiledUnit*& current_unit = thread.current_unit;
-    std::size_t& current_function = thread.current_function;
-    ClosureObject*& current_closure = thread.current_closure;
-    std::size_t& argument_count = thread.argument_count;
-    auto& varargs = thread.varargs;
-    const int source_start = stack.fp + source;
-    FrameInfo frame = std::move(call_stack.back());
-    move_stack_values(thread, source_start, frame.return_slot, count);
-    stack.truncate(frame.return_slot + count);
+    const FrameInfo frame = thread.call_stack.back();
+    move_stack_values(thread, thread.stack.fp + source, frame.return_slot, count);
+    thread.stack.truncate(frame.return_slot + count);
 
-    call_stack.pop_back();
-    stack.fp = frame.old_fp;
-    current_closure = frame.old_closure;
-    current_unit = frame.old_unit;
-    current_function = frame.old_function;
-    argument_count = frame.old_argument_count;
-    varargs = std::move(frame.old_varargs);
-    ip = frame.ret_ip;
+    thread.call_stack.pop_back();
+    thread.stack.fp = frame.old_fp;
+    thread.current_closure = frame.old_closure;
+    thread.current_unit = frame.old_unit;
+    thread.current_function = frame.old_function;
+    thread.argument_count = frame.old_argument_count;
+    thread.vararg_base = frame.old_vararg_base;
+    thread.vararg_count = frame.old_vararg_count;
+    thread.ip = frame.ret_ip;
 }
 
 void VM::finish_code_vararg_return(Thread& thread, int source, int fixed_count) {
-    auto& call_stack = thread.call_stack;
-    int& ip = thread.ip;
-    Stack& stack = thread.stack;
-    CompiledUnit*& current_unit = thread.current_unit;
-    std::size_t& current_function = thread.current_function;
-    ClosureObject*& current_closure = thread.current_closure;
-    std::size_t& argument_count = thread.argument_count;
-    auto& varargs = thread.varargs;
-    const int source_start = stack.fp + source;
-    FrameInfo frame = std::move(call_stack.back());
-    move_stack_values(thread, source_start, frame.return_slot, fixed_count);
-    for (std::size_t i = 0; i < varargs.size(); ++i) {
-        stack.set_at(frame.return_slot + fixed_count + static_cast<int>(i), varargs[i]);
+    const FrameInfo frame = thread.call_stack.back();
+    if (fixed_count == 0) {
+        move_stack_values(thread, thread.vararg_base, frame.return_slot, thread.vararg_count);
+        thread.stack.truncate(frame.return_slot + thread.vararg_count);
+    } else {
+        // Fixed results live above the vararg range, while the final order is
+        // [fixed results, varargs]. Save fixed results in temporary stack slots
+        // so rearranging either overlapping range cannot destroy the other.
+        const int temporary = thread.stack.size();
+        thread.stack.reserve(temporary + fixed_count);
+        move_stack_values(thread, thread.stack.fp + source, temporary, fixed_count);
+        move_stack_values(thread, thread.vararg_base, frame.return_slot + fixed_count, thread.vararg_count);
+        move_stack_values(thread, temporary, frame.return_slot, fixed_count);
+        thread.stack.truncate(frame.return_slot + fixed_count + thread.vararg_count);
     }
-    const int result_count = fixed_count + static_cast<int>(varargs.size());
-    stack.truncate(frame.return_slot + result_count);
 
-    call_stack.pop_back();
-    stack.fp = frame.old_fp;
-    current_closure = frame.old_closure;
-    current_unit = frame.old_unit;
-    current_function = frame.old_function;
-    argument_count = frame.old_argument_count;
-    varargs = std::move(frame.old_varargs);
-    ip = frame.ret_ip;
+    thread.call_stack.pop_back();
+    thread.stack.fp = frame.old_fp;
+    thread.current_closure = frame.old_closure;
+    thread.current_unit = frame.old_unit;
+    thread.current_function = frame.old_function;
+    thread.argument_count = frame.old_argument_count;
+    thread.vararg_base = frame.old_vararg_base;
+    thread.vararg_count = frame.old_vararg_count;
+    thread.ip = frame.ret_ip;
 }
 
 void VM::unwind_calls(std::size_t call_depth) {
-    auto& call_stack = active_thread->call_stack;
-    int& ip = active_thread->ip;
-    Stack& stack = active_thread->stack;
-    CompiledUnit*& current_unit = active_thread->current_unit;
-    std::size_t& current_function = active_thread->current_function;
-    ClosureObject*& current_closure = active_thread->current_closure;
-    std::size_t& argument_count = active_thread->argument_count;
-    auto& varargs = active_thread->varargs;
-    while (call_stack.size() > call_depth) {
-        const int frame_base = stack.fp;
-        FrameInfo frame = std::move(call_stack.back());
+    while (active_thread->call_stack.size() > call_depth) {
+        const int frame_base = active_thread->stack.fp;
+        const FrameInfo frame = active_thread->call_stack.back();
         // 唯一不由 CloseUpvalues 字节码触发的关闭路径：运行时错误会直接丢弃调用帧，
         // 因而必须在异常展开期间强制关闭仍指向该帧的 open upvalue。
         close_upvalues(static_cast<std::size_t>(frame_base));
-        call_stack.pop_back();
-        stack.fp = frame.old_fp;
-        current_closure = frame.old_closure;
-        current_unit = frame.old_unit;
-        current_function = frame.old_function;
-        argument_count = frame.old_argument_count;
-        varargs = std::move(frame.old_varargs);
-        ip = frame.ret_ip;
+        active_thread->call_stack.pop_back();
+        active_thread->stack.fp = frame.old_fp;
+        active_thread->current_closure = frame.old_closure;
+        active_thread->current_unit = frame.old_unit;
+        active_thread->current_function = frame.old_function;
+        active_thread->argument_count = frame.old_argument_count;
+        active_thread->vararg_base = frame.old_vararg_base;
+        active_thread->vararg_count = frame.old_vararg_count;
+        active_thread->ip = frame.ret_ip;
     }
 }
 
@@ -1296,8 +1289,8 @@ bool VM::call(int function_slot, int nargs) {
     Stack& stack = active_thread->stack;
     ClosureObject*& current_closure = active_thread->current_closure;
     std::size_t& argument_count = active_thread->argument_count;
-    auto& varargs = active_thread->varargs;
-    if (!call_stack.empty() || current_closure != nullptr || argument_count != 0 || !varargs.empty() || stack.fp != 0) {
+    if (!call_stack.empty() || current_closure != nullptr || argument_count != 0 || active_thread->vararg_count != 0 ||
+        stack.fp != 0) {
         error = "VM is already executing a call";
         return false;
     }
@@ -1334,7 +1327,7 @@ bool VM::call(int function_slot, int nargs) {
     }
     run_until(0);
     if (error.empty() && (!call_stack.empty() || current_closure != nullptr || argument_count != 0 ||
-                             !varargs.empty() || stack.fp != 0)) {
+                             active_thread->vararg_count != 0 || stack.fp != 0)) {
         error = "host-called function ended without returning";
     }
     if (!error.empty()) {
@@ -1862,11 +1855,11 @@ bool VM::run(Thread* thread, int& result_count) {
         } else if (thread->state == ThreadState::Suspended) {
             result_count = thread->yield_fixed_count;
             if (thread->yield_varargs) {
-                result_count += static_cast<int>(thread->varargs.size());
+                result_count += thread->vararg_count;
             }
             succeeded = true;
         } else if (thread->call_stack.empty() && thread->current_closure == nullptr && thread->argument_count == 0 &&
-                   thread->varargs.empty() && thread->stack.fp == 0) {
+                   thread->vararg_count == 0 && thread->stack.fp == 0) {
             thread->set_state(ThreadState::Dead);
             thread->closure = nullptr;
             result_count = thread->stack.size();
@@ -1900,8 +1893,8 @@ bool VM::run(Thread* thread, int& result_count) {
                     caller->stack.push(thread->stack.at(thread->yield_source + i));
                 }
                 if (thread->yield_varargs) {
-                    for (const Value& result : thread->varargs) {
-                        caller->stack.push(result);
+                    for (int i = 0; i < thread->vararg_count; ++i) {
+                        caller->stack.push(thread->stack.at(thread->vararg_base + i));
                     }
                 }
             } else {
@@ -1947,7 +1940,8 @@ void VM::run_until(std::size_t call_depth) {
     std::size_t& current_function = active_thread->current_function;
     ClosureObject*& current_closure = active_thread->current_closure;
     std::size_t& argument_count = active_thread->argument_count;
-    auto& varargs = active_thread->varargs;
+    int& vararg_base = active_thread->vararg_base;
+    int& vararg_count = active_thread->vararg_count;
     if (call_depth != std::numeric_limits<std::size_t>::max() && call_stack.size() <= call_depth) {
         return;
     }
@@ -2195,6 +2189,8 @@ void VM::run_until(std::size_t call_depth) {
 
             case Op::CallMember:
             case Op::CallMemberVararg: {
+                const Op call_op = GET_OP(ins);
+                const bool expands_varargs = call_op == Op::CallMemberVararg;
                 const int base = GET_A(ins);
                 const int receiver_index = GET_B(ins);
                 const int site_index = GET_C(ins);
@@ -2202,16 +2198,16 @@ void VM::run_until(std::size_t call_depth) {
                 const MemberSite& site = member_pool[site_index];
 
                 std::size_t explicit_count = site.argument_count;
-                if (GET_OP(ins) == Op::CallMemberVararg) {
-                    if (varargs.size() > MASK_C - explicit_count) {
+                if (expands_varargs) {
+                    if (static_cast<std::size_t>(vararg_count) > MASK_C - explicit_count) {
                         error = "ip=" + std::to_string(ip) + ": too many expanded member arguments";
                         return;
                     }
-                    stack.reserve(stack.fp + base + 1 + static_cast<int>(explicit_count + varargs.size()));
-                    for (std::size_t i = 0; i < varargs.size(); ++i) {
-                        stack._set_local(base + 1 + static_cast<int>(explicit_count + i), varargs[i]);
+                    stack.reserve(stack.fp + base + 1 + static_cast<int>(explicit_count) + vararg_count);
+                    for (int i = 0; i < vararg_count; ++i) {
+                        stack._set_local(base + 1 + static_cast<int>(explicit_count) + i, stack._at(vararg_base + i));
                     }
-                    explicit_count += varargs.size();
+                    explicit_count += static_cast<std::size_t>(vararg_count);
                 }
 
                 // base 保存 receiver/返回值，显式参数位于 base+1 ... base+n。
@@ -2502,9 +2498,7 @@ void VM::run_until(std::size_t call_depth) {
             case Op::GetVararg: {
                 const int destination = GET_A(ins);
                 const int index = GET_B(ins);
-                const Value value = static_cast<std::size_t>(index) < varargs.size()
-                                        ? varargs[static_cast<std::size_t>(index)]
-                                        : Value::null();
+                const Value value = index < vararg_count ? stack._at(vararg_base + index) : Value::null();
                 stack._set_local(destination, value);
                 ++ip;
                 break;
@@ -2516,12 +2510,14 @@ void VM::run_until(std::size_t call_depth) {
                 // 参数已由调用者压在栈顶：stack[sp-nargs .. sp-1]
                 // 保存帧元信息到 call_stack，参数成为被调函数的 local[0..nargs-1]
                 const int frame_base = stack.size() - nargs;
-                call_stack.push_back({ip + 1, stack.fp, frame_base, current_closure, argument_count, std::move(varargs),
-                    current_unit, current_function});
+                call_stack.push_back({ip + 1, stack.fp, frame_base, vararg_base, vararg_count,
+                    static_cast<std::uint32_t>(argument_count), static_cast<std::uint32_t>(current_function),
+                    current_closure, current_unit});
                 stack.fp = frame_base;
                 current_closure = nullptr;
                 argument_count = static_cast<std::size_t>(nargs);
-                varargs.clear();
+                vararg_base = 0;
+                vararg_count = 0;
                 ip = target;
                 break;
             }
@@ -2531,13 +2527,10 @@ void VM::run_until(std::size_t call_depth) {
                 const int function_register = GET_B(ins);
                 const int nargs = GET_C(ins);
                 const Value& callee = stack._local(function_register);
-                if (!begin_value_call(thread, base, base, callee, nargs))
+                if (!begin_value_call(thread, base, base, callee, nargs)) {
                     return;
-                if (current_unit != active_unit || current_function != active_function_index) {
-                    active_unit = current_unit;
-                    active_function_index = current_function;
-                    active_prototype = &active_unit->function_prototypes[active_function_index];
                 }
+                refresh_active_function();
                 break;
             }
 
@@ -2545,18 +2538,19 @@ void VM::run_until(std::size_t call_depth) {
                 const int base = GET_A(ins);
                 const int function_register = GET_B(ins);
                 const int fixed_count = GET_C(ins);
-                if (varargs.size() > MASK_C - static_cast<std::size_t>(fixed_count)) {
+                if (vararg_count > static_cast<int>(MASK_C) - fixed_count) {
                     error = "ip=" + std::to_string(ip) + ": too many expanded function arguments";
                     return;
                 }
                 const Value callee = stack._local(function_register);
-                stack.reserve(stack.fp + base + fixed_count + static_cast<int>(varargs.size()));
-                for (std::size_t i = 0; i < varargs.size(); ++i) {
-                    stack._set_local(base + fixed_count + static_cast<int>(i), varargs[i]);
+                stack.reserve(stack.fp + base + fixed_count + vararg_count);
+                for (int i = 0; i < vararg_count; ++i) {
+                    stack._set_local(base + fixed_count + i, stack._at(vararg_base + i));
                 }
-                const int nargs = fixed_count + static_cast<int>(varargs.size());
-                if (!begin_value_call(thread, base, base, callee, nargs))
+                const int nargs = fixed_count + vararg_count;
+                if (!begin_value_call(thread, base, base, callee, nargs)) {
                     return;
+                }
                 refresh_active_function();
                 break;
             }
@@ -2667,12 +2661,7 @@ void VM::run_until(std::size_t call_depth) {
 
                 // 返回值已在当前栈帧中；按重叠方向直接搬到调用者的返回槽。
                 finish_code_return(thread, source, count);
-                if (current_unit != nullptr &&
-                    (current_unit != active_unit || current_function != active_function_index)) {
-                    active_unit = current_unit;
-                    active_function_index = current_function;
-                    active_prototype = &active_unit->function_prototypes[active_function_index];
-                }
+                refresh_active_function();
                 break;
             }
 

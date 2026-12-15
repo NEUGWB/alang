@@ -623,11 +623,13 @@ static void test_variadic_functions_and_forwarding() {
 
     assert(vm.current_thread()->error.empty());
     const std::vector<std::string> expected = {
-        "1", "2", "null", // declaration captures ... and pads the missing value
-        "3", "4",         // assignment captures ... and ignores the extra value
-        "6", "7", "null", // forwarding to an ordinary function pads missing arguments
-        "8", "9", "10",   // forwarding to an ordinary function hides extra arguments
-        "12", "13",       // anonymous variadic functions share the same ABI
+        "1", "2", "null",        // declaration captures ... and pads the missing value
+        "3", "4",                // assignment captures ... and ignores the extra value
+        "6", "7", "null",        // forwarding to an ordinary function pads missing arguments
+        "8", "9", "10",          // forwarding to an ordinary function hides extra arguments
+        "12", "13",              // anonymous variadic functions share the same ABI
+        "tag", "14", "15", "16", // fixed return values precede the stack-backed varargs
+        "tag",                   // one-result adjustment keeps only the first fixed result
     };
     assert(output.lines() == expected);
 }
@@ -674,6 +676,75 @@ static void test_function_implicit_return_and_call_statement() {
         "null",
     };
     assert(output.lines() == expected);
+}
+
+static void test_call_and_return_result_adjustment() {
+    VM vm;
+    Compiler compiler(vm);
+    const int chunk = compiler.compile(Parser(R"(
+fun none() { return }
+fun one() { return 7 }
+fun pair() { return 8, 9 }
+fun forward_value(...) { return one(...) }
+fun forward_member(...) {
+    var object = ...
+    return object.invoke(...)
+}
+one()
+var a = none()
+var b = one()
+var c = pair()
+var d, e = one()
+return a, b, c, d, e
+)")
+            .parse_program());
+
+    bool found_value_call = false;
+    bool found_value_vararg = false;
+    bool found_member_vararg = false;
+    bool found_zero_result_call = false;
+    bool found_one_result_call = false;
+    bool found_multiple_result_call = false;
+    bool found_zero_return = false;
+    bool found_one_return = false;
+    for (const FunctionPrototype& prototype : compiled_unit(vm, chunk).function_prototypes) {
+        for (std::size_t i = 0; i < prototype.code.size(); ++i) {
+            const Op op = GET_OP(prototype.code[i]);
+            if (op == Op::CallValue || op == Op::CallValueVararg || op == Op::CallMember ||
+                op == Op::CallMemberVararg) {
+                found_value_call = found_value_call || op == Op::CallValue;
+                found_value_vararg = found_value_vararg || op == Op::CallValueVararg;
+                found_member_vararg = found_member_vararg || op == Op::CallMemberVararg;
+                assert(i + 1 < prototype.code.size());
+                assert(GET_OP(prototype.code[i + 1]) == Op::AdjustResults);
+                assert(GET_A(prototype.code[i]) == GET_A(prototype.code[i + 1]));
+                const int result_count = GET_B(prototype.code[i + 1]);
+                found_zero_result_call = found_zero_result_call || result_count == 0;
+                found_one_result_call = found_one_result_call || result_count == 1;
+                found_multiple_result_call = found_multiple_result_call || result_count > 1;
+            }
+            if (op == Op::ReturnValue) {
+                found_zero_return = found_zero_return || GET_B(prototype.code[i]) == 0;
+                found_one_return = found_one_return || GET_B(prototype.code[i]) == 1;
+            }
+        }
+    }
+    assert(found_value_call);
+    assert(found_value_vararg);
+    assert(found_member_vararg);
+    assert(found_zero_result_call);
+    assert(found_one_result_call);
+    assert(found_multiple_result_call);
+    assert(found_zero_return);
+    assert(found_one_return);
+
+    assert(vm.call(chunk));
+    assert(vm.current_thread()->error.empty());
+    assert(vm.current_thread()->stack.at(chunk).is_null());
+    assert(vm.current_thread()->stack.at(chunk + 1).as_int() == 7);
+    assert(vm.current_thread()->stack.at(chunk + 2).as_int() == 8);
+    assert(vm.current_thread()->stack.at(chunk + 3).as_int() == 7);
+    assert(vm.current_thread()->stack.at(chunk + 4).is_null());
 }
 
 static void test_anonymous_functions() {
@@ -804,7 +875,7 @@ static void test_class_and_object_runtime() {
     std::size_t member_call_count = 0;
     for (const FunctionPrototype& prototype : compiled_unit(vm, class_slot).function_prototypes) {
         for (const Instruction instruction : prototype.code) {
-            if (GET_OP(instruction) != Op::CallMember)
+            if (GET_OP(instruction) != Op::CallMember && GET_OP(instruction) != Op::CallMemberVararg)
                 continue;
             ++member_call_count;
             // 新的成员调用 ABI 在编译期把 receiver 放入 base，显式参数从
@@ -1501,6 +1572,7 @@ int main() {
     test_variadic_c_functions_and_methods();
     test_recursive_function();
     test_function_implicit_return_and_call_statement();
+    test_call_and_return_result_adjustment();
     test_anonymous_functions();
     test_multiple_assignment_and_returns();
     test_multiple_variable_declaration();
