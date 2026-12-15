@@ -22,6 +22,7 @@ struct UpvalueObject;
 struct ClassObject;
 struct ObjectInstance;
 class StringValue;
+template <typename T, int MinimumCapacity> class SlotBuffer;
 
 using CFunction = int (*)(VM& vm);
 
@@ -129,6 +130,7 @@ struct Value {
 
 private:
     friend class Stack;
+    template <typename T, int MinimumCapacity> friend class SlotBuffer;
 
     // Stack allocates uninitialized Value arrays and only exposes slots below
     // its logical top. Keeping this constructor private prevents other code

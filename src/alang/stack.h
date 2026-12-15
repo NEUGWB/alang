@@ -1,8 +1,7 @@
 #pragma once
 
+#include "alang/slot_buffer.h"
 #include "alang/value.h"
-
-#include <iterator>
 
 namespace alang {
 
@@ -10,18 +9,19 @@ namespace alang {
 // capacity. Value is trivially copyable and destructible, so changing top does
 // not construct, clear, or destroy slots.
 class Stack {
+    using Storage = SlotBuffer<Value, 256>;
+
 public:
-    using iterator = Value*;
-    using const_iterator = const Value*;
-    using reverse_iterator = std::reverse_iterator<iterator>;
-    using const_reverse_iterator = std::reverse_iterator<const_iterator>;
+    using iterator = Storage::iterator;
+    using const_iterator = Storage::const_iterator;
+    using reverse_iterator = Storage::reverse_iterator;
+    using const_reverse_iterator = Storage::const_reverse_iterator;
 
     int fp{0};
 
     Stack() = default;
     Stack(const Stack&) = delete;
     Stack& operator=(const Stack&) = delete;
-    ~Stack();
 
     // Ensure allocation for index without changing top or initializing it.
     void ensure(int index);
@@ -38,35 +38,29 @@ public:
     void set_at(int index, const Value& value);
     void push(const Value& value);
 
-    int size() const noexcept { return top; }
-    int capacity() const noexcept { return allocated; }
-    bool empty() const noexcept { return top == 0; }
+    int size() const noexcept { return storage.size(); }
+    int capacity() const noexcept { return storage.capacity(); }
+    bool empty() const noexcept { return storage.empty(); }
 
     // Logical shrinking only moves top. Capacity is retained for later calls.
     void truncate(int size);
     void erase(int first, int last);
 
-    // Called after GC when a stack is substantially over-allocated. Failure
-    // to obtain a smaller buffer simply leaves the current allocation intact.
-    void shrink_if_sparse() noexcept;
-
-    iterator begin() noexcept { return slots; }
-    const_iterator begin() const noexcept { return slots; }
-    const_iterator cbegin() const noexcept { return slots; }
-    iterator end() noexcept { return top == 0 ? slots : slots + top; }
-    const_iterator end() const noexcept { return top == 0 ? slots : slots + top; }
-    const_iterator cend() const noexcept { return top == 0 ? slots : slots + top; }
-    reverse_iterator rbegin() noexcept { return reverse_iterator(end()); }
-    const_reverse_iterator rbegin() const noexcept { return const_reverse_iterator(end()); }
-    reverse_iterator rend() noexcept { return reverse_iterator(begin()); }
-    const_reverse_iterator rend() const noexcept { return const_reverse_iterator(begin()); }
+    iterator begin() noexcept { return storage.begin(); }
+    const_iterator begin() const noexcept { return storage.begin(); }
+    const_iterator cbegin() const noexcept { return storage.cbegin(); }
+    iterator end() noexcept { return storage.end(); }
+    const_iterator end() const noexcept { return storage.end(); }
+    const_iterator cend() const noexcept { return storage.cend(); }
+    reverse_iterator rbegin() noexcept { return storage.rbegin(); }
+    const_reverse_iterator rbegin() const noexcept { return storage.rbegin(); }
+    reverse_iterator rend() noexcept { return storage.rend(); }
+    const_reverse_iterator rend() const noexcept { return storage.rend(); }
 
 private:
     friend struct VM;
 
-    Value* slots{nullptr};
-    int top{0};
-    int allocated{0};
+    Storage storage;
 
     int absolute_local_index(int index) const;
     void initialize_null(int first, int last) noexcept;
@@ -77,8 +71,8 @@ private:
     // intentionally unchecked. Extensions use the checked public interface.
     Value& _local(int index) noexcept { return _at(fp + index); }
     const Value& _local(int index) const noexcept { return _at(fp + index); }
-    Value& _at(int index) noexcept { return slots[index]; }
-    const Value& _at(int index) const noexcept { return slots[index]; }
+    Value& _at(int index) noexcept { return storage.data()[index]; }
+    const Value& _at(int index) const noexcept { return storage.data()[index]; }
     void _set_local(int index, const Value& value) noexcept { _set_at(fp + index, value); }
     void _set_local_int(int index, std::int64_t value) noexcept { write_int_unchecked(fp + index, value); }
     void _set_at(int index, const Value& value) noexcept { write_unchecked(index, value); }

@@ -47,8 +47,8 @@ public:
     // Allocate an Object together with fixed-size trailing storage. T must
     // provide operator new(size_t, size_t) and the matching delete overloads.
     template <typename T, typename... Args>
-    typename std::enable_if<std::is_base_of<Object, T>::value, T*>::type allocate_extra(
-        std::size_t extra_size, Args&&... args) {
+    typename std::enable_if<std::is_base_of<Object, T>::value, T*>::type allocate_extra(std::size_t extra_size,
+        Args&&... args) {
         if (extra_size > std::numeric_limits<std::size_t>::max() - sizeof(T)) {
             throw std::bad_array_new_length();
         }
@@ -98,8 +98,6 @@ private:
     void trace_roots();
     void trace_references();
     void sweep();
-    void compact_stacks() noexcept;
-
     VM& vm;
     std::vector<Object*> objects;
     std::vector<Object*> gray;

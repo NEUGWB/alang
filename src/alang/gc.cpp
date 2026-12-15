@@ -41,7 +41,6 @@ void GarbageCollector::collect() {
         trace_roots();
         trace_references();
         sweep();
-        compact_stacks();
         is_collecting = false;
     } catch (...) {
         for (Object* object : objects) {
@@ -131,19 +130,6 @@ void GarbageCollector::sweep() {
         return true;
     });
     objects.erase(first_dead, objects.end());
-}
-
-void GarbageCollector::compact_stacks() noexcept {
-    for (Object* object : objects) {
-        if (Thread* thread = dynamic_cast<Thread*>(object)) {
-            // A running CFunction may keep short-lived references to argument
-            // slots. Never relocate a stack while any call frame is active;
-            // idle stacks can be compacted without invalidating such views.
-            if (thread->execution_depth == 0 && thread->call_stack.empty() && thread->stack.fp == 0) {
-                thread->stack.shrink_if_sparse();
-            }
-        }
-    }
 }
 
 } // namespace alang

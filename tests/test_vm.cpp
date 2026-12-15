@@ -20,6 +20,30 @@ static int c_collect_with_active_stack(VM& vm) {
     return 0;
 }
 
+static void test_slot_buffer_storage() {
+    SlotBuffer<int, 2> slots;
+    assert(slots.empty());
+    assert(slots.capacity() == 0);
+
+    slots.push_back(10);
+    slots.push_back(20);
+    const int capacity = slots.capacity();
+    slots.push_back(slots[0]);
+    assert(slots.capacity() > capacity);
+    assert(slots.size() == 3);
+    assert(slots[0] == 10);
+    assert(slots[1] == 20);
+    assert(slots[2] == 10);
+
+    slots.pop_back();
+    assert(slots.back() == 20);
+    slots.erase(0, 1);
+    assert(slots.size() == 1);
+    assert(slots[0] == 20);
+    slots.truncate(0);
+    assert(slots.empty());
+}
+
 static void test_stack_storage() {
     Stack stack;
     stack.ensure(127);
@@ -69,7 +93,7 @@ static void test_stack_storage() {
     assert(vm.call(0));
     assert(vm_stack.capacity() == reserved);
     vm.gc.collect();
-    assert(vm_stack.capacity() < reserved);
+    assert(vm_stack.capacity() == reserved);
 }
 
 static int c_increment_pair(VM& vm) {
@@ -703,6 +727,7 @@ static void test_thread_object_is_owned_by_reachable_value() {
 }
 
 int main() {
+    test_slot_buffer_storage();
     test_stack_storage();
     test_instruction_layout();
     test_call_add();

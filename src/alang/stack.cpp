@@ -1,26 +1,9 @@
 #include "alang/stack.h"
 
-#include <algorithm>
 #include <cstring>
 #include <limits>
-#include <new>
-#include <stdexcept>
-#include <type_traits>
 
 namespace alang {
-
-namespace {
-
-constexpr int MINIMUM_STACK_CAPACITY = 256;
-
-static_assert(std::is_trivially_copyable<Value>::value, "Stack requires Value to be trivially copyable");
-static_assert(std::is_trivially_destructible<Value>::value, "Stack requires Value to be trivially destructible");
-static_assert(std::is_nothrow_copy_constructible<Value>::value, "Stack requires no-throw Value copies");
-static_assert(std::is_nothrow_copy_assignable<Value>::value, "Stack requires no-throw Value assignment");
-
-} // namespace
-
-Stack::~Stack() { delete[] slots; }
 
 void Stack::ensure(int index) {
     if (index < 0) {
@@ -36,28 +19,7 @@ void Stack::reserve(int required_capacity) {
     if (required_capacity < 0) {
         throw std::out_of_range("negative stack capacity");
     }
-    if (required_capacity <= allocated) {
-        return;
-    }
-
-    int next = allocated == 0 ? MINIMUM_STACK_CAPACITY : allocated;
-    while (next < required_capacity) {
-        if (next > std::numeric_limits<int>::max() / 2) {
-            next = required_capacity;
-            break;
-        }
-        next *= 2;
-    }
-
-    // Value's trivial default constructor establishes object lifetimes without
-    // initializing capacity beyond the logical top.
-    Value* replacement = new Value[static_cast<std::size_t>(next)];
-    if (top != 0) {
-        std::memcpy(replacement, slots, static_cast<std::size_t>(top) * sizeof(Value));
-    }
-    delete[] slots;
-    slots = replacement;
-    allocated = next;
+    storage.reserve(required_capacity);
 }
 
 int Stack::absolute_local_index(int index) const {
@@ -72,17 +34,17 @@ Value& Stack::local(int index) { return at(absolute_local_index(index)); }
 const Value& Stack::local(int index) const { return at(absolute_local_index(index)); }
 
 Value& Stack::at(int index) {
-    if (index < 0 || index >= top) {
+    if (index < 0 || index >= size()) {
         throw std::out_of_range("stack index is above top");
     }
-    return slots[index];
+    return storage.data()[index];
 }
 
 const Value& Stack::at(int index) const {
-    if (index < 0 || index >= top) {
+    if (index < 0 || index >= size()) {
         throw std::out_of_range("stack index is above top");
     }
-    return slots[index];
+    return storage.data()[index];
 }
 
 void Stack::set_local(int index, const Value& value) { set_at(absolute_local_index(index), value); }
@@ -94,77 +56,48 @@ void Stack::set_at(int index, const Value& value) {
     // value may refer to a stack slot invalidated by reserve().
     const Value copy = value;
     ensure(index);
-    if (index > top) {
-        initialize_null(top, index);
+    if (index > size()) {
+        initialize_null(size(), index);
     }
-    if (index >= top) {
-        top = index + 1;
+    if (index >= size()) {
+        storage.set_size_unchecked(index + 1);
     }
     write_unchecked(index, copy);
 }
 
 void Stack::initialize_null(int first, int last) noexcept {
     for (int index = first; index < last; ++index) {
-        slots[index].type = ValueType::Null;
+        storage.data()[index].type = ValueType::Null;
     }
 }
 
-void Stack::write_unchecked(int index, const Value& value) noexcept { slots[index] = value; }
+void Stack::write_unchecked(int index, const Value& value) noexcept { storage.data()[index] = value; }
 
 void Stack::write_int_unchecked(int index, std::int64_t value) noexcept {
-    std::memcpy(slots[index].payload, &value, sizeof(value));
-    slots[index].type = ValueType::Int;
+    std::memcpy(storage.data()[index].payload, &value, sizeof(value));
+    storage.data()[index].type = ValueType::Int;
 }
 
-void Stack::push(const Value& value) { set_at(top, value); }
+void Stack::push(const Value& value) { set_at(size(), value); }
 
 void Stack::truncate(int size) {
-    if (size < 0 || size > top) {
-        throw std::out_of_range("invalid stack top");
-    }
-    top = size;
-    if (fp > top) {
-        fp = top;
+    storage.truncate(size);
+    if (fp > size) {
+        fp = size;
     }
 }
 
 void Stack::erase(int first, int last) {
-    if (first < 0 || first > last || last > top) {
-        throw std::out_of_range("invalid stack erase range");
+    storage.erase(first, last);
+    if (fp > size()) {
+        fp = size();
     }
-    const int removed = last - first;
-    if (removed == 0) {
-        return;
-    }
-    std::memmove(slots + first, slots + last, static_cast<std::size_t>(top - last) * sizeof(Value));
-    top -= removed;
-    if (fp > top) {
-        fp = top;
-    }
-}
-
-void Stack::shrink_if_sparse() noexcept {
-    if (allocated <= MINIMUM_STACK_CAPACITY || top > allocated / 4) {
-        return;
-    }
-
-    const int target = std::max(MINIMUM_STACK_CAPACITY, top > std::numeric_limits<int>::max() / 2 ? top : top * 2);
-    Value* replacement = new (std::nothrow) Value[static_cast<std::size_t>(target)];
-    if (replacement == nullptr) {
-        return;
-    }
-    if (top != 0) {
-        std::memcpy(replacement, slots, static_cast<std::size_t>(top) * sizeof(Value));
-    }
-    delete[] slots;
-    slots = replacement;
-    allocated = target;
 }
 
 void Stack::_set_top(int size) noexcept {
-    top = size;
-    if (fp > top) {
-        fp = top;
+    storage.set_size_unchecked(size);
+    if (fp > size) {
+        fp = size;
     }
 }
 

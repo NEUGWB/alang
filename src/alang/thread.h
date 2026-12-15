@@ -1,5 +1,6 @@
 #pragma once
 
+#include "alang/slot_buffer.h"
 #include "alang/stack.h"
 #include "alang/value.h"
 
@@ -8,7 +9,6 @@
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
-#include <vector>
 
 namespace alang {
 
@@ -50,7 +50,7 @@ struct Thread final : ObjectInstance {
     VM* owner;
     ClosureObject* closure;
     ThreadState state;
-    std::vector<FrameInfo> call_stack;
+    SlotBuffer<FrameInfo, 16> call_stack;
     std::unordered_map<std::size_t, UpvalueObject*> open_upvalues;
     StringValue error;
     int ip{0};
