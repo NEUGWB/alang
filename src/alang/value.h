@@ -475,12 +475,52 @@ Value string_size_member(VM& vm, const Value& receiver, const char*& out_error);
 Value string_sub_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
     const char*& out_error);
 
+Value string_find_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
+    const char*& out_error);
+
+Value string_rfind_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
+    const char*& out_error);
+
+Value string_replace_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
+    const char*& out_error);
+
+Value string_split_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
+    const char*& out_error);
+
+Value string_starts_with_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
+    const char*& out_error);
+
+Value string_ends_with_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
+    const char*& out_error);
+
+Value string_lower_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
+    const char*& out_error);
+
+Value string_upper_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
+    const char*& out_error);
+
+Value string_trim_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
+    const char*& out_error);
+
+Value string_to_number_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
+    const char*& out_error);
+
 inline constexpr FieldDefinition STRING_FIELDS[] = {
     {"size", string_size_member},
 };
 
 inline constexpr MethodDefinition STRING_METHODS[] = {
     {"sub", string_sub_member},
+    {"find", string_find_member},
+    {"rfind", string_rfind_member},
+    {"replace", string_replace_member},
+    {"split", string_split_member},
+    {"starts_with", string_starts_with_member},
+    {"ends_with", string_ends_with_member},
+    {"lower", string_lower_member},
+    {"upper", string_upper_member},
+    {"trim", string_trim_member},
+    {"to_number", string_to_number_member},
 };
 
 inline constexpr MemberDefinition STRING_MEMBERS = {

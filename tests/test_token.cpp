@@ -169,7 +169,7 @@ static void test_newlines() {
 }
 
 static void test_all_operators() {
-    constexpr std::array<std::string_view, 57> expected = {{
+    constexpr std::array<std::string_view, 56> expected = {{
         "...",
         "<<=",
         ">>=",
@@ -201,7 +201,6 @@ static void test_all_operators() {
         "??",
         "?.",
         "**",
-        "..",
         "//",
         "+",
         "-",
@@ -229,7 +228,7 @@ static void test_all_operators() {
         "@",
     }};
     constexpr std::string_view source = "... <<= >>= **= ??= &&= ||= ::= == != <= >= && || ++ -- += -= "
-                                        "*= /= %= -> => :: << >> &= |= ?? ?. ** .. // + - * / % = < > ! "
+                                        "*= /= %= -> => :: << >> &= |= ?? ?. ** // + - * / % = < > ! "
                                         "& | ~ ? : . , ; ( ) [ ] { } @";
 
     TokenStream tokens(source);

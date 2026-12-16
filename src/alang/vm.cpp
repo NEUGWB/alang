@@ -2,6 +2,7 @@
 
 #include "alang/compiler.h"
 #include "alang/loader.h"
+#include "alang/string.h"
 
 #include <algorithm>
 #include <cassert>
@@ -529,8 +530,6 @@ const char* op_name(Op op) {
             return "Shl";
         case Op::Shr:
             return "Shr";
-        case Op::Concat:
-            return "Concat";
         case Op::Positive:
             return "Positive";
         case Op::Negative:
@@ -658,7 +657,6 @@ void dump_function(const FunctionPrototype& prototype, std::size_t function, std
             case Op::BitXor:
             case Op::Shl:
             case Op::Shr:
-            case Op::Concat:
             case Op::Eq:
             case Op::Ne:
             case Op::Lt:
@@ -839,6 +837,7 @@ VM::VM()
     define_global(VERSION_GLOBAL_NAME, make_string(version_string()));
     define_global(PRINT_GLOBAL_NAME, make_c_function(builtin_print, 1));
     register_loaders(*this);
+    register_string(*this);
     register_thread(*this);
 }
 
@@ -1389,6 +1388,49 @@ bool VM::call_from_c_function(int function_slot, int nargs, int& result_count) {
 
     result_count = stack.size() - function_slot;
     return true;
+}
+
+bool VM::prepare_iterator(const Value& iterable, Value& iterator, Value& callable) {
+    ErrorSink error(*active_thread);
+    const int caller_ip = active_thread->ip;
+    iterator = iterable;
+    callable = Value::null();
+    bool used_factory = false;
+
+    if (iterator.is_instance()) {
+        const Value* iter_field = find_object_field(iterator, ITER_METAMETHOD_NAME);
+        if (iter_field != nullptr) {
+            const Value factory = *iter_field;
+            const Value source = iterator;
+            if (!invoke_metamethod(factory, ITER_METAMETHOD_NAME, "iterator factory", &source, 1, iterator)) {
+                return false;
+            }
+            used_factory = true;
+        }
+    }
+
+    if (iterator.is_function()) {
+        callable = iterator;
+        return true;
+    }
+    if (iterator.is_instance()) {
+        const Value* call_field = find_object_field(iterator, CALL_METAMETHOD_NAME);
+        if (call_field == nullptr) {
+            error = "ip=" + std::to_string(caller_ip) + ": iterator object has no '__call' field";
+            return false;
+        }
+        if (!call_field->is_function()) {
+            error = "ip=" + std::to_string(caller_ip) + ": iterator '__call' field must be function";
+            return false;
+        }
+        callable = *call_field;
+        return true;
+    }
+
+    error = "ip=" + std::to_string(caller_ip) +
+            (used_factory ? ": iterator '__iter' must return function or callable object"
+                          : ": iterator must be function or callable object");
+    return false;
 }
 
 bool VM::invoke_metamethod(const Value& callable, const char* metamethod_name, std::string_view operation_kind,
@@ -2077,26 +2119,6 @@ void VM::run_until(std::size_t call_depth) {
                 }
                 break;
 
-            case Op::Concat: {
-                const int a = GET_A(ins);
-                const Value& left = stack._local(GET_B(ins));
-                const Value& right = stack._local(GET_C(ins));
-                if (!left.is_string() || !right.is_string()) {
-                    char buf[128];
-                    std::snprintf(buf, sizeof(buf), "ip=%d: concatenation operand must be string", ip);
-                    error = buf;
-                    return;
-                }
-                std::string joined;
-                joined.reserve(left.as_string_view().size() + right.as_string_view().size());
-                joined.append(left.as_string_view());
-                joined.append(right.as_string_view());
-                Value result = make_string(joined);
-                stack._set_local(a, result);
-                ++ip;
-                break;
-            }
-
             case Op::Positive:
                 if (!execute_unary_instruction<Op::Positive>(stack, ip, ins)) {
                     return;
@@ -2594,44 +2616,14 @@ void VM::run_until(std::size_t call_depth) {
             case Op::PrepareIterator: {
                 const int iterator_register = GET_A(ins);
                 const int callable_register = GET_B(ins);
-                Value iterator = stack._local(iterator_register);
+                const Value iterable = stack._local(iterator_register);
+                Value iterator = Value::null();
                 Value callable = Value::null();
-                bool used_factory = false;
-
-                if (iterator.is_instance()) {
-                    const Value* iter_field = find_object_field(iterator, ITER_METAMETHOD_NAME);
-                    if (iter_field != nullptr) {
-                        const Value factory = *iter_field;
-                        const Value iterable = iterator;
-                        if (!invoke_metamethod(factory, ITER_METAMETHOD_NAME, "iterator factory", &iterable, 1,
-                                iterator)) {
-                            return;
-                        }
-                        stack._set_local(iterator_register, iterator);
-                        used_factory = true;
-                    }
-                }
-
-                if (iterator.is_function()) {
-                    callable = iterator;
-                } else if (iterator.is_instance()) {
-                    const Value* call_field = find_object_field(iterator, CALL_METAMETHOD_NAME);
-                    if (call_field == nullptr) {
-                        error = "ip=" + std::to_string(ip) + ": iterator object has no '__call' field";
-                        return;
-                    }
-                    if (!call_field->is_function()) {
-                        error = "ip=" + std::to_string(ip) + ": iterator '__call' field must be function";
-                        return;
-                    }
-                    callable = *call_field;
-                } else {
-                    error = "ip=" + std::to_string(ip) +
-                            (used_factory ? ": iterator '__iter' must return function or callable object"
-                                          : ": iterator must be function or callable object");
+                if (!prepare_iterator(iterable, iterator, callable)) {
                     return;
                 }
 
+                stack._set_local(iterator_register, iterator);
                 stack._set_local(callable_register, callable);
                 ++ip;
                 break;

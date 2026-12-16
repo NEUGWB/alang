@@ -1,6 +1,6 @@
 # alang
 
-alang 是一个使用 C++17 实现的实验性动态脚本语言。目前包含表达式与控制流、callable iterator 的 `for ... in ...`、词法作用域、闭包、多返回值与变参、Class/Object 和单继承、CFunction、追踪式 GC，以及支持 `yield` 的有栈 Thread。
+alang 是一个使用 C++17 实现的实验性动态脚本语言。目前包含表达式与控制流、字符串库、callable iterator 的 `for ... in ...`、词法作用域、闭包、多返回值与变参、Class/Object 和单继承、CFunction、追踪式 GC，以及支持 `yield` 的有栈 Thread。
 
 ## 构建与运行
 

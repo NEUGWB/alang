@@ -33,7 +33,6 @@ inline constexpr BinaryPriority BINARY_PRIORITIES[] = {
     {"~", 5, 5},
     {"<<", 7, 7},
     {">>", 7, 7},
-    {"..", 9, 8},
     {"==", 3, 3},
     {"<", 3, 3},
     {"<=", 3, 3},

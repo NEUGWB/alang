@@ -11,9 +11,9 @@ fun generate(remaining, prefix) {
             rest = remaining.sub(0, index - 1)
         }
         if (index + 1 < remaining.size) {
-            rest = rest .. remaining.sub(index + 1)
+            rest = string.concat(rest, remaining.sub(index + 1))
         }
-        generate(rest, prefix .. remaining.sub(index, index))
+        generate(rest, string.concat(prefix, remaining.sub(index, index)))
         index = index + 1
     }
 }

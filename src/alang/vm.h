@@ -76,7 +76,6 @@ enum class Op : uint8_t {
     BitXor,           // iABC  A,B,C  : local[A] = local[B] ~ local[C]
     Shl,              // iABC  A,B,C  : local[A] = local[B] << local[C]
     Shr,              // iABC  A,B,C  : local[A] = local[B] >> local[C]
-    Concat,           // iABC  A,B,C  : local[A] = local[B] .. local[C]
     Positive,         // iABC  A,B    : local[A] = +local[B]
     Negative,         // iABC  A,B    : local[A] = -local[B]
     BitNot,           // iABC  A,B    : local[A] = ~local[B]
@@ -161,7 +160,6 @@ inline Instruction iBitOr(int dst, int lhs, int rhs) { return makeABC(Op::BitOr,
 inline Instruction iBitXor(int dst, int lhs, int rhs) { return makeABC(Op::BitXor, dst, lhs, rhs); }
 inline Instruction iShl(int dst, int lhs, int rhs) { return makeABC(Op::Shl, dst, lhs, rhs); }
 inline Instruction iShr(int dst, int lhs, int rhs) { return makeABC(Op::Shr, dst, lhs, rhs); }
-inline Instruction iConcat(int dst, int lhs, int rhs) { return makeABC(Op::Concat, dst, lhs, rhs); }
 inline Instruction iPositive(int dst, int src) { return makeABC(Op::Positive, dst, src, 0); }
 inline Instruction iNegative(int dst, int src) { return makeABC(Op::Negative, dst, src, 0); }
 inline Instruction iBitNot(int dst, int src) { return makeABC(Op::BitNot, dst, src, 0); }
@@ -439,6 +437,11 @@ public:
     // Called only by a running CFunction. The callable and its arguments must form the top stack range.
     // On success that range is replaced by every actual return value.
     bool call_from_c_function(int function_slot, int nargs, int& result_count);
+
+    // Resolve the same callable iterator protocol used by `for ... in ...`.
+    // `iterator` retains the state value and `callable` is the closure invoked
+    // for each step. Iterator factories are called synchronously.
+    bool prepare_iterator(const Value& iterable, Value& iterator, Value& callable);
 
     // Evaluate a comparison using Object binary metamethods when present, then
     // fall back to the built-in numeric, string, and identity comparison rules.

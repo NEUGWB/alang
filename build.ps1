@@ -49,6 +49,7 @@ $librarySources = @(
     "stack.cpp",
     "vm.cpp",
     "array.cpp",
+    "string.cpp",
     "loader.cpp",
     "embed.cpp"
 )

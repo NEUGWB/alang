@@ -608,8 +608,6 @@ int Compiler::compile_binary(const BinaryExpr& expression, int destination) {
         emit(iShl(result, left, right));
     else if (op == ">>")
         emit(iShr(result, left, right));
-    else if (op == "..")
-        emit(iConcat(result, left, right));
     else if (op == "==")
         emit(iEq(result, left, right));
     else if (op == "!=")

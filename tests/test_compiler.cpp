@@ -879,6 +879,54 @@ static void test_string_members() {
     assert(output.lines() == expected);
 }
 
+static void test_string_library() {
+    VM vm;
+    StdoutCapture output;
+    assert(dofile(vm, "compiler/string_library.al"));
+
+    assert(vm.current_thread()->error.empty());
+    const std::vector<std::string> expected = {
+        "",
+        "hello world",
+        "a-b-c",
+        "",
+        "script/iterator",
+        "script:iterator",
+        "1 + 2 = 3",
+        "{right} left",
+        "null",
+        "true",
+        "42",
+        "same",
+        "2",
+        "4",
+        "null",
+        "4",
+        "2",
+        "4",
+        "baXX",
+        "baXna",
+        "-a-b",
+        "true",
+        "false",
+        "true",
+        "false",
+        "[one, two, three]",
+        "[a, , b, ]",
+        "direct",
+        "iteration",
+        "abc xyz",
+        "ABC XYZ",
+        "trimmed",
+        "43",
+        "-9223",
+        "12.5",
+        "null",
+        "null",
+    };
+    assert(output.lines() == expected);
+}
+
 static void test_class_and_object_runtime() {
     VM vm;
     StdoutCapture output;
@@ -1634,6 +1682,7 @@ int main() {
     test_multiple_variable_declaration();
     test_lua_style_closures_and_multilevel_upvalues();
     test_string_members();
+    test_string_library();
     test_class_and_object_runtime();
     test_member_call_argument_encoding();
     test_class_inheritance();
@@ -1707,6 +1756,12 @@ int main() {
         "string.sub expects 1 or 2 arguments");
     assert_function_runtime_error("compiler/runtime_errors/sub_invalid_start.al", "string.sub indices must be int");
     assert_function_runtime_error("compiler/runtime_errors/sub_invalid_end.al", "string.sub indices must be int");
+    assert_function_runtime_error("compiler/runtime_errors/string_concat_non_string.al",
+        "string.concat arguments must be string");
+    assert_array_runtime_error("compiler/runtime_errors/string_join_non_string.al",
+        "string.join iterable values must be string");
+    assert_array_runtime_error("compiler/runtime_errors/string_split_empty_separator.al",
+        "string.split separator cannot be empty");
     assert_function_runtime_error("compiler/runtime_errors/new_non_class.al", "new expects class value, got int");
     assert_function_runtime_error("compiler/runtime_errors/extend_non_class.al",
         "extends expects class value, got int");

@@ -168,7 +168,7 @@ EscapedQuote = "\\'" ;
 ... <<= >>= **= ??= &&= ||= ::=
 == != <= >= && || ++ -- += -=
 *= /= %= -> => :: << >> &= |=
-?? ?. ** .. //
+?? ?. ** //
 + - * / % = < > ! & | ~ ? : . , ;
 ( ) [ ] { } @
 ```
@@ -214,7 +214,7 @@ Subexpr        = UnaryOp, Subexpr
                | Postfix, { BinaryOp, Subexpr } ;
 UnaryOp        = "+" | "-" | "~" | "!" ;
 BinaryOp       = "+" | "-" | "*" | "/" | "//" | "%"
-               | "&" | "|" | "~" | "<<" | ">>" | ".."
+               | "&" | "|" | "~" | "<<" | ">>"
                | "==" | "!=" | "<" | "<=" | ">" | ">="
                | "and" | "or" ;
 Postfix        = Primary, { MemberAccess | CallArguments } ;
@@ -244,7 +244,6 @@ Literal        = Number | String | "null" | "true" | "false" ;
 | 一元 | `+ - ~ !` | 前缀 | `UNARY_PRIORITY = 12` |
 | 11 | `* / // %` | 左 | `(11, 11)` |
 | 10 | `+ -` | 左 | `(10, 10)` |
-| 9 | `..` | 右 | `(9, 8)` |
 | 7 | `<< >>` | 左 | `(7, 7)` |
 | 6 | `&` | 左 | `(6, 6)` |
 | 5 | `~` | 左 | `(5, 5)` |
@@ -657,19 +656,34 @@ print(Counter.combine(20, 22))
 
 字段读取函数只接收对象并返回字段 `Value`，字段值可以是任意类型。字段与方法同名时字段优先；若这个字段是 `Function`，它会作为 method override 调用并自动把 `obj` 放入参数 0。不与 method 同名的函数字段是普通 callback，只接收调用处写出的参数。两种路径都按各自包含或不包含 receiver 的帧布局宽松绑定参数。
 
-字符串当前提供：
+每个 VM 默认注册一个不可 `new` 的 global Class `string`，提供以下静态函数：
 
-- `string.size`：只读字段，返回字节长度的 `Int`；
-- `string.sub(start)`：从 `start` 截取到字符串末尾并返回新字符串；
-- `string.sub(start, end)`：从 `start` 截取到 `end`，`end` 所在字符包含在结果中。
+- `string.concat(values...)`：连接零个或多个 String，零参数返回空字符串；任何非 String 实参都会报错。语言不再提供 `..` 连接运算符，也不生成专用连接字节码；
+- `string.join(separator, values)`：使用 String `separator` 连接 iterable 依次产出的 String。它复用 `for ... in ...` 的 Function、`__iter` 和 `__call` 协议；一次迭代返回多个值时只使用第一个，零返回值结束，空 iterable 返回空字符串；
+- `string.format(format, values...)`：使用 `{0}`、`{1}` 等数字索引插入 Value 的普通文本表示；`{{` 和 `}}` 分别产生字面量花括号。非法占位符或参数不足时填入 `null`；未配对的花括号按字面量保留；
+- `string.from(value)`：使用与 `print` 相同的普通文本表示显式转换任意 Value；传入 String 时直接返回原值。
+
+String 值当前提供只读字段 `size`，返回字节长度的 `Int`，以及以下成员方法：
+
+- `sub(start[, end])`：从 `start` 截取到包含端点 `end`；省略 `end` 时截取到末尾；
+- `find(needle[, start])`：从 `start` 向后查找，默认从 `0` 开始；
+- `rfind(needle[, start])`：从 `start` 向前查找，默认从末尾开始；
+- `replace(old, replacement[, count])`：替换全部或最多 `count` 个不重叠匹配并返回新 String；`count` 必须是非负 Int；
+- `split([separator])`：返回单次遍历的惰性 Function 迭代器，不依赖 Array 扩展，可直接用于 `for` 或传给接受 iterable 的函数。需要 Array 时，调用方可遍历结果并自行 `push` 到 `array.create()` 创建的数组中。显式分隔符不能为空，并依次产生开头、结尾和相邻分隔符形成的空字段；省略参数时按任意 ASCII 空白序列分隔，并忽略首尾空白和空字段；
+- `starts_with(prefix)`、`ends_with(suffix)`：判断前缀或后缀；
+- `lower()`、`upper()`：只转换 ASCII 字母，非 ASCII 字节保持不变；
+- `trim()`：移除首尾 ASCII 空白；
+- `to_number()`：按语言的十进制数字规则解析 String，允许符号、数字间下划线和至多一个小数点；首尾 ASCII 空白被忽略。成功返回 Int 或 Float，格式错误、整数溢出及非有限浮点结果返回 `null`。
+
+`find` 和 `rfind` 成功时返回从 `0` 开始的字节位置，未找到时返回 `null`；显式负 `start` 从字符串末尾反向计算。所有静态函数和成员方法都保留内嵌 `\0`，文本分类及大小写转换暂时明确采用 ASCII 规则。
 
 字符串下标从 `0` 开始；负下标从末尾反向计算，`-1` 表示最后一个字节。省略 `end` 表示截取到末尾，越界下标会向有效范围裁剪，反向区间或与字符串没有交集的区间返回空字符串。例如，`'hello'.sub(1, 3)` 返回 `'ell'`，`'hello'.sub(-2)` 返回 `'lo'`，`'hello'.sub(3, 1)` 返回 `''`。索引按字节计算，当前还不做 Unicode 码点拆分。
 
-`ShortString` 和堆 `String` 共用同一成员表。字符串是不可变值，成员方法只读接收者并返回新字符串，因此对普通局部变量或闭包 upvalue 调用 `sub` 都不会修改原字符串。读取不存在的成员、读取方法而不调用、把字段当方法调用、传入错误参数数量或非 `Int` 下标都会产生运行时错误。
+`ShortString` 和堆 `String` 共用同一成员表。字符串是不可变值，所有变换方法只读接收者并返回新 String，不提供 `clear`、原地替换等操作。String 实现不依赖可选的 Array 扩展；`join` 只使用统一 iterable 协议，`split` 返回的迭代器也不创建中间 Array。读取不存在的成员、读取方法而不调用、把字段当方法调用，以及传入错误参数数量或类型都会产生运行时错误。
 
 语言中的序列索引统一采用 `0` 基约定；后续数组和其他可下标类型也使用从 `0` 开始的下标。
 
-算术、整除/取模、位运算、移位、连接、一元运算和比较都有对应 VM 指令。`TestFalse` / `TestTrue` 按统一真值规则判断任意 `Value`，并通过执行或跳过下一条 `Jump` 完成长条件跳转；VM 不再提供单独的 `ToBool` 指令。`and` 与 `or` 使用条件跳转实现短路，并在目标寄存器写入共享的布尔常量；它们不采用 Lua 返回操作数的语义，结果始终为 `Bool`。当前也没有 `??` 一类的空值合并语义。
+算术、整除/取模、位运算、移位、一元运算和比较都有对应 VM 指令。字符串连接通过普通的 `string.concat(...)` CFunction 调用完成。`TestFalse` / `TestTrue` 按统一真值规则判断任意 `Value`，并通过执行或跳过下一条 `Jump` 完成长条件跳转；VM 不再提供单独的 `ToBool` 指令。`and` 与 `or` 使用条件跳转实现短路，并在目标寄存器写入共享的布尔常量；它们不采用 Lua 返回操作数的语义，结果始终为 `Bool`。当前也没有 `??` 一类的空值合并语义。
 
 布尔转换用于 `!`、`and`、`or` 和 `if` / `elseif` 条件：
 
@@ -688,7 +702,6 @@ print(Counter.combine(20, 22))
 - 数值算术接受 `Int` 和 `Float`，混合计算提升为 `Float`；
 - `//` 使用向负无穷取整，`%` 与其保持一致；
 - 位运算和移位只接受 `Int`；
-- `..` 当前要求两侧都是 `String`；
 - 顺序比较接受两个数值或两个字符串；
 - `==` 和 `!=` 支持全部当前 Value 类型；
 - 函数、Class 和 Object 相等比较使用各自的堆对象身份；调用非函数值会产生运行时错误；ClosureObject 调用不因实参与形参数量不同而报错，具体内置成员仍可自行检查参数数量和类型；

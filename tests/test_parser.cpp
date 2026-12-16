@@ -524,12 +524,13 @@ static void test_lua_operator_precedence() {
 }
 
 static void test_associativity_and_unary() {
-    const auto concatenate = Parser("1 .. 2 .. 3").parse_exp();
-    const BinaryExpr& first_concat = binary(*concatenate, "..");
-    const BinaryExpr& second_concat = binary(*first_concat.right, "..");
-    assert(std::get<std::int64_t>(literal(*first_concat.left).value) == 1);
-    assert(std::get<std::int64_t>(literal(*second_concat.left).value) == 2);
-    assert(std::get<std::int64_t>(literal(*second_concat.right).value) == 3);
+    bool removed_concat_rejected = false;
+    try {
+        (void)Parser("'left' .. 'right'").parse_exp();
+    } catch (const ParseError&) {
+        removed_concat_rejected = true;
+    }
+    assert(removed_concat_rejected);
 
     const auto floor_divide = Parser("16 // 4 // 2").parse_exp();
     const BinaryExpr& outer_divide = binary(*floor_divide, "//");

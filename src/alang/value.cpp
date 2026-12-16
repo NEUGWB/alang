@@ -3,8 +3,6 @@
 #include "alang/gc.h"
 #include "alang/vm.h"
 
-#include <limits>
-
 namespace alang {
 
 Value Value::from_string(StringObject* s) noexcept { return from_object(s, ValueType::String); }
@@ -94,54 +92,6 @@ void set_value_field(ValueFields& fields, const StringValue& name, const Value& 
         return;
     }
     fields.emplace(name, value);
-}
-
-Value string_size_member(VM&, const Value& receiver, const char*& out_error) {
-    out_error = nullptr;
-    const std::size_t size = receiver.as_string_view().size();
-    if (size > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) {
-        out_error = "string size does not fit in int";
-        return Value::null();
-    }
-    return Value(static_cast<std::int64_t>(size));
-}
-
-Value string_sub_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
-    const char*& out_error) {
-    if (argument_count < 1 || argument_count > 2) {
-        out_error = "string.sub expects 1 or 2 arguments";
-        return Value::null();
-    }
-    if (!arguments[0].is_int() || (argument_count == 2 && !arguments[1].is_int())) {
-        out_error = "string.sub indices must be int";
-        return Value::null();
-    }
-
-    // Keep inline short-string storage stable if constructing the result
-    // triggers GC or otherwise changes the VM stack allocation.
-    const Value receiver_copy = receiver;
-    const std::string_view string = receiver_copy.as_string_view();
-    if (string.size() > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) {
-        out_error = "string size does not fit in int";
-        return Value::null();
-    }
-    const std::int64_t length = static_cast<std::int64_t>(string.size());
-    const auto relative_index = [length](std::int64_t index) noexcept { return index < 0 ? length + index : index; };
-
-    std::int64_t first = relative_index(arguments[0].as_int());
-    std::int64_t last = argument_count == 2 ? relative_index(arguments[1].as_int()) : length - 1;
-    if (first < 0)
-        first = 0;
-    if (last >= length)
-        last = length - 1;
-
-    out_error = nullptr;
-    if (first > last || last < 0 || first >= length) {
-        return vm.make_string("");
-    }
-    const std::size_t offset = static_cast<std::size_t>(first);
-    const std::size_t count = static_cast<std::size_t>(last - first + 1);
-    return vm.make_string(string.substr(offset, count));
 }
 
 const MemberDefinition& member_definition(ValueType type) noexcept {

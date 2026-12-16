@@ -1,6 +1,6 @@
 class BaseCallable {}
 BaseCallable.__call = fun(self, value) {
-    return self.prefix .. value
+    return string.concat(self.prefix, value)
 }
 
 class ChildCallable extends BaseCallable {}
@@ -9,7 +9,7 @@ inherited.prefix = 'base:'
 print(inherited('value'))
 
 inherited.__call = fun(self, value) {
-    return 'object:' .. value
+    return string.concat('object:', value)
 }
 print(inherited('override'))
 
@@ -17,7 +17,7 @@ var variadic = new ChildCallable
 variadic.prefix = 'var:'
 variadic.__call = fun(...) {
     var self, first, second = ...
-    return self.prefix .. first, second
+    return string.concat(self.prefix, first), second
 }
 var first, second = variadic('a', 'b')
 print(first)

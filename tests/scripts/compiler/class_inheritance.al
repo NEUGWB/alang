@@ -1,6 +1,6 @@
 class Base {
     fun inherited(self, value) {
-        return self.prefix .. value
+        return string.concat(self.prefix, value)
     }
 
     fun selected(self) {
@@ -33,7 +33,7 @@ Base.late = 'late static'
 print(Child.late)
 
 child.inherited = fun(receiver, value) {
-    return receiver.prefix .. value
+    return string.concat(receiver.prefix, value)
 }
 print(child.inherited('override'))
 
