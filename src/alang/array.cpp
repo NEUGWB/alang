@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstdint>
 #include <limits>
+#include <numeric>
 
 namespace alang {
 
@@ -28,6 +29,38 @@ void ArrayObject::trace(GarbageCollector& collector) {
 namespace {
 
 struct ArraySortError {};
+
+struct ActiveArrayComparison {
+    const ArrayObject* left;
+    const ArrayObject* right;
+    bool equality;
+};
+
+thread_local std::vector<ActiveArrayComparison> active_array_comparisons;
+
+bool is_active_array_comparison(const ArrayObject& left, const ArrayObject& right, bool equality) {
+    return std::find_if(active_array_comparisons.begin(), active_array_comparisons.end(),
+               [&left, &right, equality](const ActiveArrayComparison& comparison) {
+                   if (comparison.equality != equality) {
+                       return false;
+                   }
+                   return equality ? ((comparison.left == &left && comparison.right == &right) ||
+                                         (comparison.left == &right && comparison.right == &left))
+                                   : (comparison.left == &left && comparison.right == &right);
+               }) != active_array_comparisons.end();
+}
+
+class ArrayComparisonGuard {
+public:
+    ArrayComparisonGuard(const ArrayObject& left, const ArrayObject& right, bool equality) {
+        active_array_comparisons.push_back({&left, &right, equality});
+    }
+
+    ~ArrayComparisonGuard() { active_array_comparisons.pop_back(); }
+
+    ArrayComparisonGuard(const ArrayComparisonGuard&) = delete;
+    ArrayComparisonGuard& operator=(const ArrayComparisonGuard&) = delete;
+};
 
 void array_runtime_error(VM& vm, const std::string& message) {
     Thread& thread = *vm.current_thread();
@@ -147,6 +180,189 @@ bool call_predicate(VM& vm, const Value& predicate, const Value& value, bool& re
     }
     result = boolean.as_bool();
     return true;
+}
+
+bool call_sort_comparator(VM& vm, const Value& comparator, const Value& left, const Value& right, bool& result) {
+    Thread& thread = *vm.current_thread();
+    const int saved_top = thread.stack.size();
+    const int function_slot = saved_top;
+    thread.stack.push(comparator);
+    thread.stack.push(left);
+    thread.stack.push(right);
+
+    int result_count = 0;
+    if (!vm.call_from_c_function(function_slot, 2, result_count)) {
+        thread.stack.truncate(saved_top);
+        return false;
+    }
+
+    const Value comparator_result = result_count == 0 ? Value::null() : thread.stack.at(function_slot);
+    const char* conversion_error = nullptr;
+    const Value boolean = bool_eval(comparator_result, conversion_error);
+    thread.stack.truncate(saved_top);
+    if (conversion_error != nullptr) {
+        array_runtime_error(vm, std::string("array.sort comparator result ") + conversion_error);
+        return false;
+    }
+    result = boolean.as_bool();
+    return true;
+}
+
+bool call_sort_key(VM& vm, const Value& key_function, const Value& value, Value& result) {
+    Thread& thread = *vm.current_thread();
+    const int saved_top = thread.stack.size();
+    const int function_slot = saved_top;
+    thread.stack.push(key_function);
+    thread.stack.push(value);
+
+    int result_count = 0;
+    if (!vm.call_from_c_function(function_slot, 1, result_count)) {
+        thread.stack.truncate(saved_top);
+        return false;
+    }
+    result = result_count == 0 ? Value::null() : thread.stack.at(function_slot);
+    thread.stack.truncate(saved_top);
+    return true;
+}
+
+ArrayObject* array_operand(VM& vm, const Value& value, const char* operation) {
+    if (value.is_instance()) {
+        if (ArrayObject* array = dynamic_cast<ArrayObject*>(value.as_instance())) {
+            return array;
+        }
+    }
+    array_runtime_error(vm, std::string("array ") + operation + " expects two arrays");
+    return nullptr;
+}
+
+bool comparison_sizes_unchanged(VM& vm, const ArrayObject& left, const ArrayObject& right, std::size_t left_size,
+    std::size_t right_size) {
+    if (left.elements.size() == left_size && right.elements.size() == right_size) {
+        return true;
+    }
+    array_runtime_error(vm, "array comparison must not change array size");
+    return false;
+}
+
+int builtin_array_equal(VM& vm) {
+    Thread& thread = *vm.current_thread();
+    ArrayObject* left =
+        thread.stack.local(0).is_instance() ? dynamic_cast<ArrayObject*>(thread.stack.local(0).as_instance()) : nullptr;
+    ArrayObject* right =
+        thread.stack.local(1).is_instance() ? dynamic_cast<ArrayObject*>(thread.stack.local(1).as_instance()) : nullptr;
+    if (left == nullptr || right == nullptr) {
+        thread.stack.set_local(0, Value(false));
+        return 1;
+    }
+    if (left == right) {
+        thread.stack.set_local(0, Value(true));
+        return 1;
+    }
+    if (is_active_array_comparison(*left, *right, true)) {
+        thread.stack.set_local(0, Value(true));
+        return 1;
+    }
+    if (left->elements.size() != right->elements.size()) {
+        thread.stack.set_local(0, Value(false));
+        return 1;
+    }
+
+    ArrayComparisonGuard comparison_guard(*left, *right, true);
+    const std::size_t left_size = left->elements.size();
+    const std::size_t right_size = right->elements.size();
+    for (std::size_t index = 0; index < left_size; ++index) {
+        const Value left_element = left->elements[index];
+        const Value right_element = right->elements[index];
+        auto left_root = vm.gc.root(left_element);
+        auto right_root = vm.gc.root(right_element);
+        Value equal = Value::null();
+        if (!vm.compare(Op::Eq, left_element, right_element, equal)) {
+            return 0;
+        }
+        if (!comparison_sizes_unchanged(vm, *left, *right, left_size, right_size)) {
+            return 0;
+        }
+        if (!equal.as_bool()) {
+            thread.stack.set_local(0, Value(false));
+            return 1;
+        }
+    }
+    thread.stack.set_local(0, Value(true));
+    return 1;
+}
+
+bool array_lexicographical_less(VM& vm, ArrayObject& left, ArrayObject& right, bool& result) {
+    if (&left == &right) {
+        result = false;
+        return true;
+    }
+    if (is_active_array_comparison(left, right, false)) {
+        result = false;
+        return true;
+    }
+    ArrayComparisonGuard comparison_guard(left, right, false);
+    const std::size_t left_size = left.elements.size();
+    const std::size_t right_size = right.elements.size();
+    const std::size_t shared_size = std::min(left_size, right_size);
+    for (std::size_t index = 0; index < shared_size; ++index) {
+        const Value left_element = left.elements[index];
+        const Value right_element = right.elements[index];
+        auto left_root = vm.gc.root(left_element);
+        auto right_root = vm.gc.root(right_element);
+        Value less = Value::null();
+        if (!vm.compare(Op::Lt, left_element, right_element, less)) {
+            return false;
+        }
+        if (!comparison_sizes_unchanged(vm, left, right, left_size, right_size)) {
+            return false;
+        }
+        if (less.as_bool()) {
+            result = true;
+            return true;
+        }
+        if (!vm.compare(Op::Lt, right_element, left_element, less)) {
+            return false;
+        }
+        if (!comparison_sizes_unchanged(vm, left, right, left_size, right_size)) {
+            return false;
+        }
+        if (less.as_bool()) {
+            result = false;
+            return true;
+        }
+    }
+    result = left_size < right_size;
+    return true;
+}
+
+int builtin_array_less(VM& vm) {
+    Thread& thread = *vm.current_thread();
+    ArrayObject* left = array_operand(vm, thread.stack.local(0), "comparison");
+    ArrayObject* right = array_operand(vm, thread.stack.local(1), "comparison");
+    if (left == nullptr || right == nullptr) {
+        return 0;
+    }
+    bool result = false;
+    if (!array_lexicographical_less(vm, *left, *right, result)) {
+        return 0;
+    }
+    thread.stack.set_local(0, Value(result));
+    return 1;
+}
+
+int builtin_array_less_equal(VM& vm) {
+    Thread& thread = *vm.current_thread();
+    ArrayObject* left = array_operand(vm, thread.stack.local(0), "comparison");
+    ArrayObject* right = array_operand(vm, thread.stack.local(1), "comparison");
+    if (left == nullptr || right == nullptr) {
+        return 0;
+    }
+    bool right_less = false;
+    if (!array_lexicographical_less(vm, *right, *left, right_less)) {
+        return 0;
+    }
+    thread.stack.set_local(0, Value(!right_less));
+    return 1;
 }
 
 bool array_index_result(VM& vm, const char* method_name, std::size_t index, Value& result) {
@@ -548,9 +764,20 @@ int builtin_array_iter(VM& vm) {
 }
 
 int builtin_array_sort(VM& vm) {
+    Thread& thread = *vm.current_thread();
     ArrayObject* array = array_receiver(vm, "sort");
     if (array == nullptr)
         return 0;
+    if (thread.argument_count() < 1 || thread.argument_count() > 2) {
+        array_runtime_error(vm, "array.sort expects no arguments or 1 comparator");
+        return 0;
+    }
+    const bool has_comparator = thread.argument_count() == 2;
+    const Value comparator = has_comparator ? thread.stack.local(1) : Value::null();
+    if (has_comparator && !comparator.is_function()) {
+        array_runtime_error(vm, "array.sort comparator must be function");
+        return 0;
+    }
 
     Value sorted_value = Value::from_instance(vm.allocate<ArrayObject>(array->class_value));
     auto sorted_root = vm.gc.root(sorted_value);
@@ -559,17 +786,85 @@ int builtin_array_sort(VM& vm) {
     sorted->elements = array->elements;
     try {
         std::stable_sort(sorted->elements.begin(), sorted->elements.end(),
-            [&vm](const Value& left, const Value& right) {
-                Value result = Value::null();
-                if (!vm.compare(Op::Lt, left, right, result)) {
+            [&vm, has_comparator, comparator](const Value& left, const Value& right) {
+                bool result = false;
+                if (has_comparator) {
+                    if (!call_sort_comparator(vm, comparator, left, right, result)) {
+                        throw ArraySortError{};
+                    }
+                    return result;
+                }
+                Value comparison = Value::null();
+                if (!vm.compare(Op::Lt, left, right, comparison)) {
                     throw ArraySortError{};
                 }
-                return result.as_bool();
+                return comparison.as_bool();
             });
     } catch (const ArraySortError&) {
         return 0;
     }
     array->elements.swap(sorted->elements);
+    return 0;
+}
+
+int builtin_array_sort_by(VM& vm) {
+    Thread& thread = *vm.current_thread();
+    ArrayObject* array = array_receiver(vm, "sort_by");
+    if (array == nullptr) {
+        return 0;
+    }
+    if (thread.argument_count() != 2) {
+        array_runtime_error(vm, "array.sort_by expects 1 key function");
+        return 0;
+    }
+    const Value key_function = thread.stack.local(1);
+    if (!key_function.is_function()) {
+        array_runtime_error(vm, "array.sort_by key must be function");
+        return 0;
+    }
+
+    Value values_value = Value::from_instance(vm.allocate<ArrayObject>(array->class_value));
+    auto values_root = vm.gc.root(values_value);
+    ArrayObject* values = static_cast<ArrayObject*>(values_value.as_instance());
+    values->elements = array->elements;
+
+    Value keys_value = Value::from_instance(vm.allocate<ArrayObject>(array->class_value));
+    auto keys_root = vm.gc.root(keys_value);
+    ArrayObject* keys = static_cast<ArrayObject*>(keys_value.as_instance());
+    keys->elements.reserve(values->elements.size());
+    const std::size_t original_size = array->elements.size();
+    for (const Value& value : values->elements) {
+        Value key = Value::null();
+        if (!call_sort_key(vm, key_function, value, key)) {
+            return 0;
+        }
+        if (array->elements.size() != original_size) {
+            array_runtime_error(vm, "array.sort_by key function must not change the array size");
+            return 0;
+        }
+        keys->elements.push_back(key);
+    }
+
+    std::vector<std::size_t> order(values->elements.size());
+    std::iota(order.begin(), order.end(), 0);
+    try {
+        std::stable_sort(order.begin(), order.end(), [&vm, keys](std::size_t left, std::size_t right) {
+            Value result = Value::null();
+            if (!vm.compare(Op::Lt, keys->elements[left], keys->elements[right], result)) {
+                throw ArraySortError{};
+            }
+            return result.as_bool();
+        });
+    } catch (const ArraySortError&) {
+        return 0;
+    }
+
+    std::vector<Value> sorted_elements;
+    sorted_elements.reserve(values->elements.size());
+    for (const std::size_t index : order) {
+        sorted_elements.push_back(values->elements[index]);
+    }
+    array->elements.swap(sorted_elements);
     return 0;
 }
 
@@ -597,8 +892,12 @@ void register_array(VM& vm) {
     add_native_class_member(vm, class_value, "resize", builtin_array_resize, 2, true);
     add_native_class_member(vm, class_value, "clear", builtin_array_clear, 1, true);
     add_native_class_member(vm, class_value, "tostring", builtin_array_tostring, 1, true);
-    add_native_class_member(vm, class_value, "sort", builtin_array_sort, 1, true);
+    add_native_class_member(vm, class_value, "sort", builtin_array_sort, 2, true);
+    add_native_class_member(vm, class_value, "sort_by", builtin_array_sort_by, 2, true);
     add_native_class_member(vm, class_value, ITER_METAMETHOD_NAME, builtin_array_iter, 1, false);
+    add_native_class_member(vm, class_value, EQUAL_METAMETHOD_NAME, builtin_array_equal, 2, false);
+    add_native_class_member(vm, class_value, LESS_METAMETHOD_NAME, builtin_array_less, 2, false);
+    add_native_class_member(vm, class_value, LESS_EQUAL_METAMETHOD_NAME, builtin_array_less_equal, 2, false);
     vm.define_global(ARRAY_GLOBAL_NAME, array_class);
 }
 } // namespace alang

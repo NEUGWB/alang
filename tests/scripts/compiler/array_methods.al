@@ -71,3 +71,43 @@ boxes.push(matching)
 var search = new Box
 search.value = 1
 print(boxes.find(search))
+
+var descending = array.create(4, 1, 3, 2)
+descending.sort(fun(left, right) { return left > right })
+print(descending.tostring())
+
+var sequence = array.create(1, 2)
+var equal_sequence = array.create(1, 2)
+var prefix = array.create(1)
+var greater_sequence = array.create(1, 3)
+print(sequence == equal_sequence)
+print(sequence != equal_sequence)
+print(prefix < sequence)
+print(sequence < greater_sequence)
+print(greater_sequence > sequence)
+print(sequence <= equal_sequence)
+print(sequence >= equal_sequence)
+print(sequence == array.create(1, 2, 0))
+print(sequence == 1)
+print(1 == sequence)
+print(array.create(sequence) < array.create(greater_sequence))
+
+var key_calls = 0
+var words = array.create('bbb', 'a', 'cc', 'dd', 'e')
+words.sort_by(fun(value) {
+    key_calls = key_calls + 1
+    return value.size
+})
+print(words.tostring())
+print(key_calls)
+
+var keyed_numbers = array.create(2, 4, 1, 3)
+keyed_numbers.sort_by(fun(value) { return -value })
+print(keyed_numbers.tostring())
+
+var recursive_left = array.create()
+recursive_left.push(recursive_left)
+var recursive_right = array.create()
+recursive_right.push(recursive_right)
+print(recursive_left == recursive_right)
+print(recursive_left < recursive_right)

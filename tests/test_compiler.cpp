@@ -1291,6 +1291,7 @@ static void test_builtin_array() {
     assert(array_class->as_class()->find_method("resize") != nullptr);
     assert(array_class->as_class()->find_method("tostring") != nullptr);
     assert(array_class->as_class()->find_method("sort") != nullptr);
+    assert(array_class->as_class()->find_method("sort_by") != nullptr);
     assert(array_class->as_class()->find_field("from") != nullptr);
     assert(array_class->as_class()->find_method("extend") != nullptr);
     assert(array_class->as_class()->find_method("pop") != nullptr);
@@ -1345,6 +1346,23 @@ static void test_builtin_array_methods() {
                                   "6",
                                   "[1, 3, 1, 3]",
                                   "0",
+                                  "[4, 3, 2, 1]",
+                                  "true",
+                                  "false",
+                                  "true",
+                                  "true",
+                                  "true",
+                                  "true",
+                                  "true",
+                                  "false",
+                                  "false",
+                                  "false",
+                                  "true",
+                                  "[a, e, cc, dd, bbb]",
+                                  "5",
+                                  "[4, 3, 2, 1]",
+                                  "true",
+                                  "false",
                               }));
 }
 
@@ -1821,9 +1839,14 @@ int main() {
         "array.resize size must be non-negative");
     assert_array_runtime_error("compiler/runtime_errors/array_resize_invalid_size.al", "array.resize size must be int");
     assert_array_runtime_error("compiler/runtime_errors/array_pop_empty.al", "array.pop cannot pop an empty array");
-    assert_array_runtime_error("compiler/runtime_errors/array_insert_out_of_range.al", "array.insert index out of range");
+    assert_array_runtime_error("compiler/runtime_errors/array_insert_out_of_range.al",
+        "array.insert index out of range");
     assert_array_runtime_error("compiler/runtime_errors/array_remove_at_out_of_range.al",
         "array.remove_at index out of range");
+    assert_array_runtime_error("compiler/runtime_errors/array_sort_by_non_function.al",
+        "array.sort_by key must be function");
+    assert_array_runtime_error("compiler/runtime_errors/array_sort_by_non_orderable_key.al",
+        "comparison operands must both be numeric or string");
     assert_array_runtime_error("compiler/runtime_errors/array_sort_incomparable.al",
         "comparison operands must both be numeric or string");
     assert_function_runtime_error("compiler/runtime_errors/main_thread_yield.al",
