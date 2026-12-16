@@ -51,15 +51,6 @@ private:
 
 std::string host_string(const StringValue& value) { return std::string(value.view()); }
 
-const Value* find_object_field(const Value& value, std::string_view name) {
-    if (!value.is_instance()) {
-        return nullptr;
-    }
-    const ObjectInstance* instance = value.as_instance();
-    const Value* field = instance->find_field(name);
-    return field != nullptr ? field : instance->class_value->find_field(name);
-}
-
 struct SourceLocation {
     std::string_view source;
     std::uint32_t line;
@@ -104,12 +95,21 @@ void append_error_c_function_frame(ErrorObject& error, const ClosureObject* clos
 }
 
 bool append_error_source_frame(ErrorObject& error, const ClosureObject* closure, int instruction) {
-    return closure != nullptr &&
-           append_error_source_frame(error, closure->unit, closure->function, instruction);
+    return closure != nullptr && append_error_source_frame(error, closure->unit, closure->function, instruction);
 }
 
 bool source_location(const ClosureObject* closure, int instruction, SourceLocation& result) {
     return closure != nullptr && source_location(closure->unit, closure->function, instruction, result);
+}
+
+const Value* dynamic_object_metamethod(const Value& value, MetaMethod method) noexcept {
+    if (value.is_instance()) {
+        return value.as_instance()->find_metamethod(method);
+    }
+    if (value.is_plain_object()) {
+        return value.as_plain_object()->find_metamethod(method);
+    }
+    return nullptr;
 }
 
 } // namespace
@@ -176,6 +176,8 @@ std::string value_text(const Value& v) {
             return "type=class class " + host_string(v.as_class()->class_name);
         case ValueType::Object:
             return "type=object object of " + host_string(v.as_instance()->class_value->class_name);
+        case ValueType::PlainObject:
+            return "type=object object";
     }
     return "type=unknown ?";
 }
@@ -211,6 +213,8 @@ std::string print_text(const Value& value) {
             return "class " + host_string(value.as_class()->class_name);
         case ValueType::Object:
             return "object of " + host_string(value.as_instance()->class_value->class_name);
+        case ValueType::PlainObject:
+            return "object";
     }
     return "?";
 }
@@ -229,6 +233,7 @@ Value bool_eval(const Value& value, const char*& out_error) {
             return Value(!value.as_bytes()->data.empty());
         case ValueType::Class:
         case ValueType::Object:
+        case ValueType::PlainObject:
             // 普通对象当前恒为真；以后可在这里接入显式 __bool__ 协议。
             return Value(true);
         case ValueType::Function:
@@ -442,6 +447,7 @@ bool values_equal(const Value& lhs, const Value& rhs) {
         case ValueType::Bytes:
         case ValueType::Class:
         case ValueType::Object:
+        case ValueType::PlainObject:
             return lhs.as_object() == rhs.as_object();
         case ValueType::Int:
         case ValueType::Float:
@@ -1171,13 +1177,9 @@ bool VM::begin_value_call(Thread& thread, int base, int return_slot, const Value
         return begin_closure_call(thread, base, return_slot, callee.as_closure(), nargs);
     }
 
-    if (callee.is_instance()) {
+    if (callee.is_dynamic_object()) {
         const Value receiver = callee;
-        ObjectInstance* instance = receiver.as_instance();
-        const Value* field = instance->find_field(CALL_METAMETHOD_NAME);
-        if (field == nullptr) {
-            field = instance->class_value->find_field(CALL_METAMETHOD_NAME);
-        }
+        const Value* field = dynamic_object_metamethod(receiver, MetaMethod::Call);
         if (field != nullptr) {
             const Value call_target = *field;
             if (!call_target.is_function()) {
@@ -1390,12 +1392,12 @@ bool VM::prepare_iterator(const Value& iterable, Value& iterator, Value& callabl
     callable = Value::null();
     bool used_factory = false;
 
-    if (iterator.is_instance()) {
-        const Value* iter_field = find_object_field(iterator, ITER_METAMETHOD_NAME);
+    if (iterator.is_dynamic_object()) {
+        const Value* iter_field = dynamic_object_metamethod(iterator, MetaMethod::Iter);
         if (iter_field != nullptr) {
             const Value factory = *iter_field;
             const Value source = iterator;
-            if (!invoke_metamethod(factory, ITER_METAMETHOD_NAME, "iterator factory", &source, 1, iterator)) {
+            if (!invoke_metamethod(factory, MetaMethod::Iter, "iterator factory", &source, 1, iterator)) {
                 return false;
             }
             used_factory = true;
@@ -1406,8 +1408,8 @@ bool VM::prepare_iterator(const Value& iterable, Value& iterator, Value& callabl
         callable = iterator;
         return true;
     }
-    if (iterator.is_instance()) {
-        const Value* call_field = find_object_field(iterator, CALL_METAMETHOD_NAME);
+    if (iterator.is_dynamic_object()) {
+        const Value* call_field = dynamic_object_metamethod(iterator, MetaMethod::Call);
         if (call_field == nullptr) {
             error = "ip=" + std::to_string(caller_ip) + ": iterator object has no '__call' field";
             return false;
@@ -1426,14 +1428,14 @@ bool VM::prepare_iterator(const Value& iterable, Value& iterator, Value& callabl
     return false;
 }
 
-bool VM::invoke_metamethod(const Value& callable, const char* metamethod_name, std::string_view operation_kind,
+bool VM::invoke_metamethod(const Value& callable, MetaMethod metamethod, std::string_view operation_kind,
     const Value* arguments, int argument_count, Value& result) {
     Thread& thread = *active_thread;
     ErrorSink error(thread);
     const int caller_ip = thread.ip;
 
     if (!callable.is_function()) {
-        error = "ip=" + std::to_string(caller_ip) + ": '" + metamethod_name + "' field must be function";
+        error = "ip=" + std::to_string(caller_ip) + ": '" + metamethod_name(metamethod) + "' field must be function";
         return false;
     }
 
@@ -1481,35 +1483,35 @@ bool VM::invoke_metamethod(const Value& callable, const char* metamethod_name, s
     return true;
 }
 
-bool VM::invoke_binary_metamethod(const char* metamethod_name, std::string_view operation_kind, const Value& lhs,
+bool VM::invoke_binary_metamethod(MetaMethod metamethod, std::string_view operation_kind, const Value& lhs,
     const Value& rhs, Value& result, bool& found) {
-    const Value* metamethod = find_object_field(lhs, metamethod_name);
-    if (metamethod == nullptr) {
-        metamethod = find_object_field(rhs, metamethod_name);
+    const Value* callable = dynamic_object_metamethod(lhs, metamethod);
+    if (callable == nullptr) {
+        callable = dynamic_object_metamethod(rhs, metamethod);
     }
-    if (metamethod == nullptr) {
+    if (callable == nullptr) {
         found = false;
         return true;
     }
 
     found = true;
-    const Value callable = *metamethod;
+    const Value callable_value = *callable;
     const Value arguments[] = {lhs, rhs};
-    return invoke_metamethod(callable, metamethod_name, operation_kind, arguments, 2, result);
+    return invoke_metamethod(callable_value, metamethod, operation_kind, arguments, 2, result);
 }
 
-bool VM::invoke_unary_metamethod(const char* metamethod_name, std::string_view operation_kind, const Value& operand,
+bool VM::invoke_unary_metamethod(MetaMethod metamethod, std::string_view operation_kind, const Value& operand,
     Value& result, bool& found) {
-    const Value* metamethod = find_object_field(operand, metamethod_name);
-    if (metamethod == nullptr) {
+    const Value* callable = dynamic_object_metamethod(operand, metamethod);
+    if (callable == nullptr) {
         found = false;
         return true;
     }
 
     found = true;
-    const Value callable = *metamethod;
+    const Value callable_value = *callable;
     const Value arguments[] = {operand};
-    return invoke_metamethod(callable, metamethod_name, operation_kind, arguments, 1, result);
+    return invoke_metamethod(callable_value, metamethod, operation_kind, arguments, 1, result);
 }
 
 template <Op operation, auto IntegerOperation, auto FloatingOperation>
@@ -1530,28 +1532,28 @@ bool VM::arithmetic_impl(const Value& lhs, const Value& rhs, Value& result) {
         return true;
     }
 
-    const char* metamethod_name = nullptr;
+    MetaMethod metamethod = MetaMethod::Add;
     if constexpr (operation == Op::Add) {
-        metamethod_name = ADD_METAMETHOD_NAME;
+        metamethod = MetaMethod::Add;
     } else if constexpr (operation == Op::Sub) {
-        metamethod_name = SUBTRACT_METAMETHOD_NAME;
+        metamethod = MetaMethod::Subtract;
     } else if constexpr (operation == Op::Mul) {
-        metamethod_name = MULTIPLY_METAMETHOD_NAME;
+        metamethod = MetaMethod::Multiply;
     } else if constexpr (operation == Op::Div) {
-        metamethod_name = DIVIDE_METAMETHOD_NAME;
+        metamethod = MetaMethod::Divide;
     } else if constexpr (operation == Op::IDiv) {
-        metamethod_name = INTEGER_DIVIDE_METAMETHOD_NAME;
+        metamethod = MetaMethod::IntegerDivide;
     } else if constexpr (operation == Op::Mod) {
-        metamethod_name = MODULO_METAMETHOD_NAME;
+        metamethod = MetaMethod::Modulo;
     }
 
-    if (!left.is_instance() && !right.is_instance()) {
+    if (!left.is_dynamic_object() && !right.is_dynamic_object()) {
         error = "ip=" + std::to_string(caller_ip) + ": arithmetic operand must be int or float";
         return false;
     }
 
     bool found = false;
-    if (!invoke_binary_metamethod(metamethod_name, "arithmetic", left, right, result, found)) {
+    if (!invoke_binary_metamethod(metamethod, "arithmetic", left, right, result, found)) {
         return false;
     }
     if (!found) {
@@ -1619,26 +1621,26 @@ template <Op operation> bool VM::bitwise_impl(const Value& lhs, const Value& rhs
         return true;
     }
 
-    const char* metamethod_name = nullptr;
+    MetaMethod metamethod = MetaMethod::BitAnd;
     if constexpr (operation == Op::BitAnd) {
-        metamethod_name = BIT_AND_METAMETHOD_NAME;
+        metamethod = MetaMethod::BitAnd;
     } else if constexpr (operation == Op::BitOr) {
-        metamethod_name = BIT_OR_METAMETHOD_NAME;
+        metamethod = MetaMethod::BitOr;
     } else if constexpr (operation == Op::BitXor) {
-        metamethod_name = BIT_XOR_METAMETHOD_NAME;
+        metamethod = MetaMethod::BitXor;
     } else if constexpr (operation == Op::Shl) {
-        metamethod_name = SHIFT_LEFT_METAMETHOD_NAME;
+        metamethod = MetaMethod::ShiftLeft;
     } else if constexpr (operation == Op::Shr) {
-        metamethod_name = SHIFT_RIGHT_METAMETHOD_NAME;
+        metamethod = MetaMethod::ShiftRight;
     }
 
-    if (!left.is_instance() && !right.is_instance()) {
+    if (!left.is_dynamic_object() && !right.is_dynamic_object()) {
         error = "ip=" + std::to_string(caller_ip) + ": bitwise operand must be int";
         return false;
     }
 
     bool found = false;
-    if (!invoke_binary_metamethod(metamethod_name, "bitwise", left, right, result, found)) {
+    if (!invoke_binary_metamethod(metamethod, "bitwise", left, right, result, found)) {
         return false;
     }
     if (!found) {
@@ -1686,26 +1688,26 @@ template <Op operation> bool VM::unary_impl(const Value& operand, Value& result)
         return true;
     }
 
-    const char* metamethod_name = nullptr;
+    MetaMethod metamethod = MetaMethod::Positive;
     const char* unsupported_error = nullptr;
     if constexpr (operation == Op::Positive) {
-        metamethod_name = POSITIVE_METAMETHOD_NAME;
+        metamethod = MetaMethod::Positive;
         unsupported_error = "unary + operand must be int or float";
     } else if constexpr (operation == Op::Negative) {
-        metamethod_name = NEGATIVE_METAMETHOD_NAME;
+        metamethod = MetaMethod::Negative;
         unsupported_error = "unary - operand must be int or float";
     } else {
-        metamethod_name = BIT_NOT_METAMETHOD_NAME;
+        metamethod = MetaMethod::BitNot;
         unsupported_error = "unary ~ operand must be int";
     }
 
-    if (!value.is_instance()) {
+    if (!value.is_dynamic_object()) {
         error = "ip=" + std::to_string(caller_ip) + ": " + unsupported_error;
         return false;
     }
 
     bool found = false;
-    if (!invoke_unary_metamethod(metamethod_name, "unary", value, result, found)) {
+    if (!invoke_unary_metamethod(metamethod, "unary", value, result, found)) {
         return false;
     }
     if (!found) {
@@ -1720,7 +1722,7 @@ template <> bool VM::unary_impl<Op::Not>(const Value& operand, Value& result) {
     ErrorSink error(thread);
     const int caller_ip = thread.ip;
 
-    if (!operand.is_instance()) {
+    if (!operand.is_dynamic_object()) {
         const char* conversion_error = nullptr;
         const Value boolean = bool_eval(operand, conversion_error);
         if (conversion_error != nullptr) {
@@ -1732,7 +1734,7 @@ template <> bool VM::unary_impl<Op::Not>(const Value& operand, Value& result) {
     }
 
     bool found = false;
-    if (!invoke_unary_metamethod(NOT_METAMETHOD_NAME, "unary", operand, result, found)) {
+    if (!invoke_unary_metamethod(MetaMethod::Not, "unary", operand, result, found)) {
         return false;
     }
     if (!found) {
@@ -1770,7 +1772,7 @@ template <Op operation> bool VM::compare_impl(const Value& lhs, const Value& rhs
     constexpr bool equality = operation == Op::Eq || operation == Op::Ne;
     const bool builtin_ordering = both_number_types(lhs.type, rhs.type) || (lhs.is_string() && rhs.is_string());
 
-    if (!lhs.is_instance() && !rhs.is_instance()) {
+    if (!lhs.is_dynamic_object() && !rhs.is_dynamic_object()) {
         if constexpr (equality) {
             result = _cmp_eval<operation>(lhs, rhs);
             return true;
@@ -1784,13 +1786,13 @@ template <Op operation> bool VM::compare_impl(const Value& lhs, const Value& rhs
         }
     }
 
-    const char* metamethod_name = nullptr;
+    MetaMethod metamethod = MetaMethod::Equal;
     if constexpr (operation == Op::Eq || operation == Op::Ne) {
-        metamethod_name = EQUAL_METAMETHOD_NAME;
+        metamethod = MetaMethod::Equal;
     } else if constexpr (operation == Op::Lt || operation == Op::Gt) {
-        metamethod_name = LESS_METAMETHOD_NAME;
+        metamethod = MetaMethod::Less;
     } else {
-        metamethod_name = LESS_EQUAL_METAMETHOD_NAME;
+        metamethod = MetaMethod::LessEqual;
     }
 
     constexpr bool swap_operands = operation == Op::Gt || operation == Op::Ge;
@@ -1798,7 +1800,7 @@ template <Op operation> bool VM::compare_impl(const Value& lhs, const Value& rhs
     const Value& meta_right = swap_operands ? lhs : rhs;
     Value metamethod_result = Value::null();
     bool found = false;
-    if (!invoke_binary_metamethod(metamethod_name, "comparison", meta_left, meta_right, metamethod_result, found)) {
+    if (!invoke_binary_metamethod(metamethod, "comparison", meta_left, meta_right, metamethod_result, found)) {
         return false;
     }
     if (found) {
@@ -2149,21 +2151,35 @@ void VM::run_until(std::size_t call_depth) {
                     return;
                 }
                 const StringValue name = StringValue::from_value(name_value);
-                if (receiver.is_instance()) {
-                    const ObjectInstance* instance = receiver.as_instance();
-                    const Value* field = instance->find_field(name);
+                if (receiver.is_dynamic_object()) {
+                    const FieldObject* object = receiver.as_dynamic_object();
+                    const ObjectInstance* instance = receiver.is_instance() ? receiver.as_instance() : nullptr;
+                    const Value* field = object->find_field(name);
                     if (field != nullptr) {
                         stack._set_local(destination, *field);
                         ++ip;
                         break;
                     }
-                    if (instance->find_method(name) != nullptr) {
+                    if (instance != nullptr && instance->find_method(name) != nullptr) {
                         error = "ip=" + std::to_string(ip) + ": member '" + host_string(name) +
                                 "' is a method and must be called";
                         return;
                     }
-                    error = "ip=" + std::to_string(ip) + ": object " + host_string(instance->class_value->class_name) +
-                            " has no member '" + host_string(name) + "'";
+                    const Value* getter = dynamic_object_metamethod(receiver, MetaMethod::Get);
+                    if (getter != nullptr) {
+                        Value result = Value::null();
+                        const Value arguments[] = {receiver, name.as_value()};
+                        if (!invoke_metamethod(*getter, MetaMethod::Get, "member get", arguments, 2, result)) {
+                            return;
+                        }
+                        stack._set_local(destination, result);
+                        ++ip;
+                        break;
+                    }
+                    const std::string description =
+                        instance == nullptr ? "object" : "object " + host_string(instance->class_value->class_name);
+                    error =
+                        "ip=" + std::to_string(ip) + ": " + description + " has no member '" + host_string(name) + "'";
                     return;
                 }
                 if (receiver.is_class()) {
@@ -2198,9 +2214,30 @@ void VM::run_until(std::size_t call_depth) {
                     return;
                 }
                 const StringValue name = StringValue::from_value(name_value);
-                const Value& receiver = stack._local(receiver_index);
-                if (receiver.is_instance()) {
-                    receiver.as_instance()->set_field(name, stack._local(source_index));
+                const Value receiver = stack._local(receiver_index);
+                if (receiver.is_dynamic_object()) {
+                    FieldObject* object = receiver.as_dynamic_object();
+                    ObjectInstance* instance = receiver.is_instance() ? receiver.as_instance() : nullptr;
+                    const Value assigned = stack._local(source_index);
+                    if (object->find_field(name) != nullptr ||
+                        (instance != nullptr && instance->find_method(name) != nullptr)) {
+                        object->set_field(name, assigned);
+                        ++ip;
+                        break;
+                    }
+
+                    const Value* setter = dynamic_object_metamethod(receiver, MetaMethod::Set);
+                    if (setter != nullptr) {
+                        Value ignored = Value::null();
+                        const Value arguments[] = {receiver, name.as_value(), assigned};
+                        if (!invoke_metamethod(*setter, MetaMethod::Set, "member set", arguments, 3, ignored)) {
+                            return;
+                        }
+                        ++ip;
+                        break;
+                    }
+
+                    object->set_field(name, assigned);
                     ++ip;
                     break;
                 }
@@ -2245,13 +2282,14 @@ void VM::run_until(std::size_t call_depth) {
                 // base 保存 receiver/返回值，显式参数位于 base+1 ... base+n。
                 // ensure 可能扩容，必须先于取 receiver 引用。
                 (void)stack._local(base + static_cast<int>(explicit_count));
-                const Value& receiver = stack._local(base);
-                if (receiver.is_instance()) {
-                    ObjectInstance* instance = receiver.as_instance();
+                const Value receiver = stack._local(base);
+                if (receiver.is_dynamic_object()) {
+                    FieldObject* object = receiver.as_dynamic_object();
+                    ObjectInstance* instance = receiver.is_instance() ? receiver.as_instance() : nullptr;
                     // 先沿 Class 继承链确定这个名字是否是 method。只有确实
                     // 覆盖 method 的对象函数字段才自动接收 receiver 参数。
-                    ClosureObject* method = instance->find_method(name);
-                    const Value* field = instance->find_field(name);
+                    ClosureObject* method = instance == nullptr ? nullptr : instance->find_method(name);
+                    const Value* field = object->find_field(name);
                     if (field != nullptr) {
                         Value callee = *field;
                         if (!callee.is_function()) {
@@ -2276,10 +2314,30 @@ void VM::run_until(std::size_t call_depth) {
                     }
 
                     if (method == nullptr) {
-                        error = "ip=" + std::to_string(ip) + ": object " +
-                                host_string(instance->class_value->class_name) + " has no member '" +
-                                host_string(name) + "'";
-                        return;
+                        const Value* getter = dynamic_object_metamethod(receiver, MetaMethod::Get);
+                        if (getter == nullptr) {
+                            const std::string description =
+                                instance == nullptr ? "object"
+                                                    : "object " + host_string(instance->class_value->class_name);
+                            error = "ip=" + std::to_string(ip) + ": " + description + " has no member '" +
+                                    host_string(name) + "'";
+                            return;
+                        }
+
+                        Value callee = Value::null();
+                        const Value arguments[] = {receiver, name.as_value()};
+                        if (!invoke_metamethod(*getter, MetaMethod::Get, "member get", arguments, 2, callee)) {
+                            return;
+                        }
+                        if (!callee.is_function()) {
+                            error = "ip=" + std::to_string(ip) + ": member '" + host_string(name) + "' is not callable";
+                            return;
+                        }
+                        if (!begin_value_call(thread, base + 1, base, callee, static_cast<int>(explicit_count))) {
+                            return;
+                        }
+                        refresh_active_function();
+                        break;
                     }
                     const bool called =
                         begin_closure_call(thread, base, base, method, static_cast<int>(explicit_count + 1));

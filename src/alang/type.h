@@ -14,6 +14,7 @@ inline constexpr std::string_view FUNCTION_TYPE_GLOBAL_NAME = "function";
 inline constexpr std::string_view C_FUNCTION_TYPE_GLOBAL_NAME = "cfunction";
 inline constexpr std::string_view BYTES_TYPE_GLOBAL_NAME = "bytes";
 inline constexpr std::string_view CLASS_TYPE_GLOBAL_NAME = "class_t";
+inline constexpr std::string_view OBJECT_TYPE_GLOBAL_NAME = "object";
 inline constexpr std::string_view NULL_TYPE_NAME = "null_t";
 inline constexpr std::string_view INHERITS_FIELD_NAME = "inherits";
 

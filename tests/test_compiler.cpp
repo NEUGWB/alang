@@ -1076,6 +1076,56 @@ static void test_call_metamethod() {
                               }));
 }
 
+static void test_member_metamethods() {
+    VM vm;
+    StdoutCapture output;
+    assert(dofile(vm, "compiler/member_metamethods.al"));
+    assert(vm.current_thread()->error.empty());
+
+    const std::vector<std::string> expected = {
+        "10",   // Missing member resolved by the Class __get function.
+        "20",   // Object __get takes priority over the Class __get function.
+        "null", // An existing null field does not invoke __get.
+        "7",    // A declared method takes priority over __get.
+        "42",   // Missing assignment invokes the Class __set function.
+        "42",   // Object __set takes priority over the Class __set function.
+        "8",    // An assignment to a declared method name shadows the method.
+        "9",    // A function returned by __get remains a callback, without an injected receiver.
+    };
+    assert(output.lines() == expected);
+}
+
+static void test_plain_objects() {
+    VM vm;
+    StdoutCapture output;
+    Compiler compiler(vm);
+    const int result_slot = loadfile(compiler, "compiler/plain_object.al");
+    assert(vm.call(result_slot));
+    assert(vm.current_thread()->error.empty());
+
+    const Value& first = vm.current_thread()->stack.at(result_slot);
+    const Value& second = vm.current_thread()->stack.at(result_slot + 1);
+    assert(first.is_plain_object());
+    assert(second.is_plain_object());
+    assert(first.as_plain_object() != second.as_plain_object());
+    assert(first.as_plain_object()->find_field("value")->as_int() == 40);
+    assert(vm.type_of(first) == vm.object_class);
+
+    assert((output.lines() == std::vector<std::string>{
+                                  "40",
+                                  "null",
+                                  "42",
+                                  "true",
+                                  "false",
+                                  "true",
+                                  "true",
+                                  "missing:unknown",
+                                  "42",
+                                  "42",
+                                  "43",
+                              }));
+}
+
 static void test_binary_metamethods_and_stable_array_sort() {
     VM vm;
     register_array(vm);
@@ -1694,30 +1744,46 @@ static void test_type_system_and_error_objects() {
     assert_type_global("string", type_vm.string_class);
     assert_type_global("bytes", type_vm.bytes_class);
     assert_type_global("class_t", type_vm.class_class);
+    assert_type_global("object", type_vm.object_class);
     assert(type_vm.find_global("null_t") == nullptr);
     assert(type_vm.type_of(Value::null()) == type_vm.null_class);
     Value bytes = Value::from_bytes(type_vm.allocate<BytesObject>());
     auto bytes_root = type_vm.gc.root(bytes);
     assert(type_vm.type_of(bytes) == type_vm.bytes_class);
-    const int type_chunk = type_vm.loadstring(
-        "class Base {}\n"
-        "class Child extends Base {}\n"
-        "fun script_function() {}\n"
-        "var value = new Child\n"
-        "return value is Child, value is Base, Child.inherits(Base), Base.inherits(Child), "
-        "Child.inherits(Child), type(value) == Child, 'text' is string, type('text') == string, "
-        "1 is int, 1.5 is float, true is bool, null is string, null is type(null), "
-        "script_function is function, print is cfunction, print is function, "
-        "Child is class_t, type(Child) == class_t, type(error) == class_t, "
-        "cfunction.inherits(function), function.inherits(cfunction)");
+    const int type_chunk =
+        type_vm.loadstring("class Base {}\n"
+                           "class Child extends Base {}\n"
+                           "fun script_function() {}\n"
+                           "var value = new Child\n"
+                           "return value is Child, value is Base, Child.inherits(Base), Base.inherits(Child), "
+                           "Child.inherits(Child), type(value) == Child, 'text' is string, type('text') == string, "
+                           "1 is int, 1.5 is float, true is bool, null is string, null is type(null), "
+                           "script_function is function, print is cfunction, print is function, "
+                           "Child is class_t, type(Child) == class_t, type(error) == class_t, "
+                           "cfunction.inherits(function), function.inherits(cfunction)");
     assert(type_vm.call(type_chunk));
     constexpr bool expected_types[] = {
-        true, true, true, false, true,
-        true, true, true,
-        true, true, true, false, true,
-        true, true, true,
-        true, true, true,
-        true, false,
+        true,
+        true,
+        true,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
     };
     for (std::size_t index = 0; index < std::size(expected_types); ++index) {
         assert(type_vm.current_thread()->stack.at(type_chunk + static_cast<int>(index)).as_bool() ==
@@ -1838,6 +1904,8 @@ int main() {
     test_member_call_argument_encoding();
     test_class_inheritance();
     test_call_metamethod();
+    test_member_metamethods();
+    test_plain_objects();
     test_binary_metamethods_and_stable_array_sort();
     test_arithmetic_metamethods();
     test_bitwise_and_unary_metamethods();
@@ -1873,6 +1941,10 @@ int main() {
         "iterator '__iter' must return function or callable object");
     assert_function_runtime_error("compiler/runtime_errors/call_metamethod_non_function.al",
         "'__call' field must be function");
+    assert_function_runtime_error("compiler/runtime_errors/get_metamethod_non_function.al",
+        "'__get' field must be function");
+    assert_function_runtime_error("compiler/runtime_errors/set_metamethod_non_function.al",
+        "'__set' field must be function");
     assert_function_runtime_error("compiler/runtime_errors/comparison_metamethod_non_function.al",
         "'__lt' field must be function");
     assert_function_runtime_error("compiler/runtime_errors/arithmetic_metamethod_non_function.al",

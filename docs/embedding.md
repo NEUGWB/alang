@@ -52,6 +52,16 @@ alang::Handle object = runtime.new_instance(child);
 
 method 调用遵循语言自身规则：receiver 作为第一个参数传入。Class field 中的函数属于静态成员，不自动传入 Class；普通 Object 函数字段也不传 receiver，只有它遮蔽同名 method 时才继续采用 method 调用约定。每个 `create_class` 结果都带有静态函数字段 `inherits`，脚本可用 `Child.inherits(Base)` 查询单继承链。
 
+不需要 Class 和 method 表时，可以创建只有动态 fields 的对象：
+
+```cpp
+alang::Handle record = runtime.create_object();
+runtime.set_member(record, "name", runtime.string("demo"));
+alang::Handle name = runtime.member(record, "name");
+```
+
+对应的脚本入口是 `object.create()`。这种对象不属于脚本 Class，函数字段始终作为普通 callback 调用，不自动注入 receiver；若需要接收对象本身，可以显式定义 `__call`、`__get`、`__set` 等元方法。`Handle::is_object()` 对 Class 实例和纯字段对象都返回 `true`，两者可分别由 `ValueType::Object` 和 `ValueType::PlainObject` 区分。
+
 ## Handle 和 GC
 
 `Handle` 是持久 GC 根，可以复制。只要任意 Handle 存活，对应的字符串、closure、CompiledUnit、Class 或 Object 就不会被回收。不要把 `Handle::value()` 返回的引用保存到 Handle 生命周期之外。

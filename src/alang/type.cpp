@@ -47,6 +47,17 @@ int builtin_class_inherits(VM& vm) {
     return 1;
 }
 
+int builtin_object_create(VM& vm) {
+    Thread& thread = *vm.current_thread();
+    if (thread.argument_count() != 0) {
+        type_runtime_error(vm, "object.create expects no arguments");
+        return 0;
+    }
+
+    thread.stack.set_local(0, Value::from_plain_object(vm.allocate<PlainObject>()));
+    return 1;
+}
+
 ClassObject* create_type_class(VM& vm, std::string_view name) {
     return vm.make_class(vm.make_string_value(name), false);
 }
@@ -92,6 +103,8 @@ ClassObject* VM::type_of(const Value& value) const noexcept {
             return class_class;
         case ValueType::Object:
             return value.as_instance()->class_value;
+        case ValueType::PlainObject:
+            return object_class;
     }
     return nullptr;
 }
@@ -113,6 +126,11 @@ void register_types(VM& vm) {
     }
     vm.bytes_class = create_type_class(vm, BYTES_TYPE_GLOBAL_NAME);
     vm.class_class = create_type_class(vm, CLASS_TYPE_GLOBAL_NAME);
+    vm.object_class = create_type_class(vm, OBJECT_TYPE_GLOBAL_NAME);
+
+    Value object_create = vm.make_c_function(builtin_object_create, 0);
+    auto object_create_root = vm.gc.root(object_create);
+    vm.object_class->set_field(vm.make_string_value("create"), object_create);
 
     expose_type(vm, BOOL_TYPE_GLOBAL_NAME, vm.bool_class);
     expose_type(vm, INT_TYPE_GLOBAL_NAME, vm.int_class);
@@ -121,6 +139,7 @@ void register_types(VM& vm) {
     expose_type(vm, C_FUNCTION_TYPE_GLOBAL_NAME, vm.c_function_class);
     expose_type(vm, BYTES_TYPE_GLOBAL_NAME, vm.bytes_class);
     expose_type(vm, CLASS_TYPE_GLOBAL_NAME, vm.class_class);
+    expose_type(vm, OBJECT_TYPE_GLOBAL_NAME, vm.object_class);
     vm.define_global(TYPE_GLOBAL_NAME, vm.make_c_function(builtin_type, 1));
 }
 

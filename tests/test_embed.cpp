@@ -104,6 +104,15 @@ int main() {
     assert(doubled && doubled.values.size() == 1);
     expect_int(doubled.values[0], 42);
 
+    Handle record = runtime.create_object();
+    assert(record && record.is_object() && record.type() == ValueType::PlainObject);
+    assert(runtime.set_member(record, "answer", runtime.integer(42)));
+    expect_int(runtime.member(record, "answer"), 42);
+    assert(runtime.set_member(record, "double", native));
+    CallResult record_call = runtime.call_method(record, "double", {runtime.integer(21)});
+    assert(record_call && record_call.values.size() == 1);
+    expect_int(record_call.values[0], 42);
+
     Handle text = runtime.string("hello");
     CallResult text_size = runtime.call_method(text, "size");
     assert(text_size && text_size.values.size() == 1);

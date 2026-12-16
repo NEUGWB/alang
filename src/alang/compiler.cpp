@@ -57,7 +57,8 @@ std::string constant_key(const Value& value) {
         case ValueType::String:
         case ValueType::Bytes:
         case ValueType::Class:
-        case ValueType::Object: {
+        case ValueType::Object:
+        case ValueType::PlainObject: {
             const Object* payload = value.as_object();
             append_constant_key(key, payload);
             break;

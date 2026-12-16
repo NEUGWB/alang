@@ -48,7 +48,7 @@ bool Handle::is_function() const { return checked_value(*this).is_function(); }
 
 bool Handle::is_class() const { return checked_value(*this).is_class(); }
 
-bool Handle::is_object() const { return checked_value(*this).is_instance(); }
+bool Handle::is_object() const { return checked_value(*this).is_dynamic_object(); }
 
 bool Handle::is_string() const { return checked_value(*this).is_string(); }
 
@@ -191,10 +191,11 @@ CallResult Runtime::call_method(const Handle& receiver, std::string_view name, c
     }
 
     const Value& receiver_value = receiver.value();
-    if (receiver_value.is_instance()) {
-        ObjectInstance* instance = receiver_value.as_instance();
-        ClosureObject* method = instance->find_method(name);
-        const Value* field = instance->find_field(name);
+    if (receiver_value.is_dynamic_object()) {
+        FieldObject* object = receiver_value.as_dynamic_object();
+        ObjectInstance* instance = receiver_value.is_instance() ? receiver_value.as_instance() : nullptr;
+        ClosureObject* method = instance == nullptr ? nullptr : instance->find_method(name);
+        const Value* field = object->find_field(name);
         Value callable = Value::null();
         bool pass_receiver = false;
         if (field != nullptr) {
@@ -273,6 +274,8 @@ Handle Runtime::new_instance(const Handle& class_value) {
     return make_handle(Value::from_instance(state->vm.allocate<ObjectInstance>(class_value.value().as_class())));
 }
 
+Handle Runtime::create_object() { return make_handle(Value::from_plain_object(state->vm.allocate<PlainObject>())); }
+
 Handle Runtime::global(std::string_view name) {
     const Value* value = state->vm.find_global(name);
     return value == nullptr ? Handle{} : make_handle(*value);
@@ -290,9 +293,9 @@ Handle Runtime::member(const Handle& receiver, std::string_view name) {
         return {};
     }
     const Value& value = receiver.value();
-    if (value.is_instance()) {
-        ObjectInstance* instance = value.as_instance();
-        if (const Value* field = instance->find_field(name)) {
+    if (value.is_dynamic_object()) {
+        FieldObject* object = value.as_dynamic_object();
+        if (const Value* field = object->find_field(name)) {
             return make_handle(*field);
         }
         return {};
@@ -309,8 +312,9 @@ bool Runtime::set_member(const Handle& receiver, std::string_view name, const Ha
         return false;
     }
     const StringValue member_name = state->vm.make_string_value(name);
-    if (receiver.value().is_instance()) {
-        receiver.value().as_instance()->set_field(member_name, value.value());
+    if (receiver.value().is_dynamic_object()) {
+        FieldObject* object = receiver.value().as_dynamic_object();
+        object->set_field(member_name, value.value());
         return true;
     }
     if (receiver.value().is_class()) {

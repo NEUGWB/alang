@@ -468,13 +468,13 @@ Class 值可以按名称读取 method Closure。`Base.method` 得到普通 Funct
 
 Object 可以通过名为 `__call` 的字段变成可调用值。执行 `object(arguments)` 时，VM 先查对象自身的 `fields["__call"]`，再按“当前 Class → base”顺序查找 Class fields；不查询 Class methods。命中的值必须是 Function 或 CFunction，VM 自动形成 `[object, argument1, ...]` 参数序列，因此 `__call` 的第一个固定形参是 receiver，变参版本的第一个 `...` 值也是 receiver。对象自己的同名字段会遮蔽 Class field，即使它不是函数也不会继续向父类回退，而是报告运行时错误。该协议沿用普通调用的固定参数补齐、变参展开和多返回值规则，也适用于 C++ embedding API 发起的调用。
 
-Object 的比较支持 `__eq`、`__lt` 和 `__le` 三个二元元方法。`==` 调用 `__eq(left, right)`，`!=` 调用同一元方法后取反；`<` 调用 `__lt(left, right)`，`>` 等价于交换操作数后的 `<`；`<=` 调用 `__le(left, right)`，`>=` 等价于交换操作数后的 `<=`。规范化操作数后，VM 先查左侧 Object，再查右侧 Object；对每个 Object 都先查实例 field，再沿“当前 Class → base”查 Class field，不查询 methods。找到的 field 必须是 Function 或 CFunction，并始终接收两个规范化后的操作数；元方法返回值按普通布尔转换规则得到最终 Bool，多个返回值只取第一个，零返回值按 `null` 处理。没有找到元方法时沿用数字、字符串和对象身份比较规则。目前只有至少一个操作数为 ObjectInstance 时才可能命中这些元方法；比较元方法同步执行，不能 `yield`。
+Object 的比较支持 `__eq`、`__lt` 和 `__le` 三个二元元方法。`==` 调用 `__eq(left, right)`，`!=` 调用同一元方法后取反；`<` 调用 `__lt(left, right)`，`>` 等价于交换操作数后的 `<`；`<=` 调用 `__le(left, right)`，`>=` 等价于交换操作数后的 `<=`。规范化操作数后，VM 先查左侧 Object，再查右侧 Object；Class 实例先查实例 field，再沿“当前 Class → base”查 Class field，纯字段对象只查自身 field，均不查询 methods。找到的 field 必须是 Function 或 CFunction，并始终接收两个规范化后的操作数；元方法返回值按普通布尔转换规则得到最终 Bool，多个返回值只取第一个，零返回值按 `null` 处理。没有找到元方法时沿用数字、字符串和对象身份比较规则。目前只有至少一个操作数为 ObjectInstance 或纯字段对象时才可能命中这些元方法；比较元方法同步执行，不能 `yield`。
 
-Object 的 `+`、`-`、`*`、`/`、`//`、`%` 运算分别支持 `__add`、`__sub`、`__mul`、`__div`、`__idiv`、`__mod` 二元元方法。两个操作数都是数字时直接执行内建算术，不查元方法；否则只要至少一边是 ObjectInstance，VM 就先查左对象、再查右对象，每个对象仍按“实例 field → 当前 Class field → base Class field”查找且不查询 methods。元方法按原顺序接收 `left, right`，右对象提供元方法时也不会交换参数。因此右侧 Vector 可以用 `__mul(scalar, vector)` 实现 `scalar * vector`，但同一个查找规则不会让 `scalar / vector` 自动变成 `vector / scalar`。多个返回值只取第一个，零返回值产生 `null`；未找到元方法则回退到原有的数字类型检查。算术元方法同步执行，不能 `yield`。
+Object 的 `+`、`-`、`*`、`/`、`//`、`%` 运算分别支持 `__add`、`__sub`、`__mul`、`__div`、`__idiv`、`__mod` 二元元方法。两个操作数都是数字时直接执行内建算术，不查元方法；否则只要至少一边是 ObjectInstance 或纯字段对象，VM 就先查左对象、再查右对象；Class 实例按“实例 field → 当前 Class field → base Class field”查找，纯字段对象只查自身 field，均不查询 methods。元方法按原顺序接收 `left, right`，右对象提供元方法时也不会交换参数。因此右侧 Vector 可以用 `__mul(scalar, vector)` 实现 `scalar * vector`，但同一个查找规则不会让 `scalar / vector` 自动变成 `vector / scalar`。多个返回值只取第一个，零返回值产生 `null`；未找到元方法则回退到原有的数字类型检查。算术元方法同步执行，不能 `yield`。
 
-二元位运算 `&`、`|`、`~`、`<<`、`>>` 分别支持 `__band`、`__bor`、`__bxor`、`__shl`、`__shr`，沿用算术元方法的左右对象查找顺序和原始参数顺序；两个操作数都是 Int 时直接执行内建位运算。一元 `+`、`-`、`~`、`!` 分别支持 `__pos`、`__neg`、`__bnot`、`__not`，只在操作数是 ObjectInstance 时查找。前三者直接采用元方法的第一个返回值；`__not` 的第一个返回值还会按普通布尔转换规则规范化为 Bool。没有对应元方法时回退到原有的一元类型检查和对象真值规则。位运算与一元元方法同样不能 `yield`。
+二元位运算 `&`、`|`、`~`、`<<`、`>>` 分别支持 `__band`、`__bor`、`__bxor`、`__shl`、`__shr`，沿用算术元方法的左右对象查找顺序和原始参数顺序；两个操作数都是 Int 时直接执行内建位运算。一元 `+`、`-`、`~`、`!` 分别支持 `__pos`、`__neg`、`__bnot`、`__not`，只在操作数是 ObjectInstance 或纯字段对象时查找。前三者直接采用元方法的第一个返回值；`__not` 的第一个返回值还会按普通布尔转换规则规范化为 Bool。没有对应元方法时回退到原有的一元类型检查和对象真值规则。位运算与一元元方法同样不能 `yield`。
 
-当前元方法名称与普通成员名称一样使用 `StringValue`，并直接通过现有 `std::unordered_map` 查找；第一版不维护额外的整数槽或元方法缓存。将已知名称转换为整数枚举、再用按枚举排序的稀疏数组进行二分查找，只作为低优先级性能优化保留，不属于元方法语义的一部分。
+当前元方法名称与普通成员名称一样使用 `StringValue`，并直接通过现有 `std::unordered_map` 查找；运行时只维护 32 位的“自身缺失”缓存，不维护整数槽或已命中函数地址缓存。将已知名称转换为整数枚举、再用按枚举排序的稀疏数组进行二分查找，只作为低优先级性能优化保留，不属于元方法语义的一部分。
 
 语言不计划增加独立的构造函数语法。`new ClassVariable` 后没有参数和括号，也不会自动调用名为 `init` 的方法；需要初始化时，用户显式执行 `object.init(arguments)`。未来如果确实需要让 `new` 自动执行初始化逻辑，应把它设计成普通元方法分派，因此构造行为只是元方法协议的一种应用，不成为另一套特殊规则。Class method 使用与普通函数相同的 `ClosureObject`，因此可以捕获类定义外围的局部变量；对象自身的持久状态通常保存在 receiver 的动态字段中。同类方法之间通过 `self.otherMethod()` 调用。方法内部显式定义的普通嵌套函数也可以按普通闭包规则捕获 receiver 参数、其他参数和方法局部变量。
 
@@ -549,7 +549,7 @@ VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任�
 
 运行时失败统一保存为内置 `error` Class 的 `ErrorObject`，而不是把字符串压回值栈。对象的 `message` 字段只含原始消息，内部 `frames` 保存从出错帧到最外层调用者的稳定结构化快照；`trace()` 按需返回 `source:line: message` 与 `stack traceback` 组成的完整字符串。chunk 显示为 `in chunk`，命名函数显示为 `in function 'name'`，CFunction 边界显示为 `[C]: in cfunction@0x...`。调用栈在错误展开前复制，因此 worker Thread 进入 `Dead` 并清空执行栈后仍可读取 Error；没有源码元数据的宿主手写字节码只输出原始消息。`error.raise(message)` 是普通静态 CFunction，接受 String 并立即创建 Error、捕获当前调用栈、终止调用链；它也可以重新抛出已有 Error，此时若 Error 已有 frames 就保留最初现场。`raise` 不是关键字，不存在专用 AST 或字节码。当前尚无 `try/catch/finally`，因此脚本不能在同一调用链中捕获错误。列、完整 source span 和 CFunction 的注册名称仍留待后续诊断模型实现。
 
-global `type(value)` 返回描述该值运行时类型的 Class，而不是字符串。VM 默认暴露基本类型 Class `bool`、`int`、`float`、`function`、`cfunction`、`string`、`bytes` 和 `class_t`；短字符串与堆字符串都返回同一个由 `register_string` 注册的 `string` Class，CFunction 的 `cfunction` Class 继承 `function`，Class 值自身的类型是 `class_t`。ObjectInstance 返回它实际持有的 Class，因此 `type(new Child) == Child`；`error`、`thread` 和可选的 `array` 等原生 Object 也自然返回各自注册的 Class。Null 对应一个内部 `null_t` Class，但该名字不放入 globals；`type(null)` 仍可取得这个 Class，用 `== null` 通常更直接。
+global `type(value)` 返回描述该值运行时类型的 Class，而不是字符串。VM 默认暴露基本类型 Class `bool`、`int`、`float`、`function`、`cfunction`、`string`、`bytes`、`object` 和 `class_t`；短字符串与堆字符串都返回同一个由 `register_string` 注册的 `string` Class，CFunction 的 `cfunction` Class 继承 `function`，Class 值自身的类型是 `class_t`。ObjectInstance 返回它实际持有的 Class，因此 `type(new Child) == Child`；`error`、`thread` 和可选的 `array` 等原生 Object 也自然返回各自注册的 Class。纯字段对象没有负责 method 分派的 Class，但 `type(value)` 返回内建的类型描述 `object`，所以 `value is object` 成立。Null 对应一个内部 `null_t` Class，但该名字不放入 globals；`type(null)` 仍可取得这个 Class，用 `== null` 通常更直接。
 
 `value is Type` 是与比较运算符同优先级的二元运算，右操作数必须求值得到 Class。它把值的实际 Class 沿单继承链向上匹配，因此 `err is error`、`new Child is Base`、`'text' is string` 都成立，`null is string` 安全地返回 `false`。右操作数不是 Class 才会产生运行时错误；例如 `1 is 1` 非法。由于 `null_t` 不公开，通常不写 `null is null_t`，但 `null is type(null)` 仍为真。
 
@@ -561,7 +561,7 @@ global `type(value)` 返回描述该值运行时类型的 Class，而不是字�
 
 Thread 状态以 Class field `thread.ready`、`thread.running`、`thread.suspended`、`thread.dead` 暴露，对应整数 `0`、`1`、`2`、`3`。每个 Thread Object 的 `state` 字段保存当前值：创建后为 `thread.ready`，执行期间为 `thread.running`，每次 `yield` 后为 `thread.suspended`，返回或运行错误后为 `thread.dead`。运行时仍以内部 `ThreadState` 为可信状态并在状态切换时重写 Object field，因此脚本即使给 `threadObject.state` 赋值，也不能改变 thread 的真实执行状态。main thread 永远不能暂停；它执行 `yield` 会得到 `yield is not allowed on the main thread` 运行时错误。
 
-每个 VM 默认注册字符串 global `__version__`，内容采用 `alang 0.1.0 (build date, build time) [compiler architecture] on platform` 格式；例如在 VS 2022 的 64 位 Windows 构建中，`print(__version__)` 会输出类似 `alang 0.1.0 (Dec  9 2026, 18:00:00) [MSC v.1944 64 bit (AMD64)] on win32`。完整启动展示文本可以称为 interpreter banner，这个可查询的值本身称为 version string。VM 还注册单参数 `print` CFunction；string 直接输出内容，其他 Value 输出其普通文本表示，例如 `null`、`true`、`42`、`1.5`、`function@12`、`cfunction@0x7ff...`、`class Counter` 或 `object of Counter`，最后写入换行。CFunction 后的十六进制数是实际宿主函数入口地址；`object of Counter` 明确表示该值是 `Counter` Class 的 Object 实例。`print` 返回零个值，因而在单值上下文中，`var result = print('text')` 由调用后的 `AdjustResults(1)` 补成 `null`。globals 可保存字符串、基本值、字节码 closure、CFunction、Class 或 Object，后续内置函数和加载入口沿用同一张表。
+每个 VM 默认注册字符串 global `__version__`，内容采用 `alang 0.1.0 (build date, build time) [compiler architecture] on platform` 格式；例如在 VS 2022 的 64 位 Windows 构建中，`print(__version__)` 会输出类似 `alang 0.1.0 (Dec  9 2026, 18:00:00) [MSC v.1944 64 bit (AMD64)] on win32`。完整启动展示文本可以称为 interpreter banner，这个可查询的值本身称为 version string。VM 还注册单参数 `print` CFunction；string 直接输出内容，其他 Value 输出其普通文本表示，例如 `null`、`true`、`42`、`1.5`、`function@12`、`cfunction@0x7ff...`、`class Counter`、`object of Counter` 或纯字段对象的 `object`，最后写入换行。CFunction 后的十六进制数是实际宿主函数入口地址；`object of Counter` 明确表示该值是 `Counter` Class 的 Object 实例。`print` 返回零个值，因而在单值上下文中，`var result = print('text')` 由调用后的 `AdjustResults(1)` 补成 `null`。globals 可保存字符串、基本值、字节码 closure、CFunction、Class 或 Object，后续内置函数和加载入口沿用同一张表。
 
 一次编译若失败，尚未发布的 `CompiledUnit` 会失去临时 GC 根，后续收集即可整体回收，因此同一个 Compiler 与 VM 可以继续编译下一段代码。不同 chunk 当前不直接共享词法变量或编译存储，只共享 VM globals。模块名、模块缓存、导入解析与导出约定仍留给后续多文件层实现。
 
@@ -645,11 +645,17 @@ fun outer(start) {
 
 成员名以普通字符串 `Value` 保存在当前函数的常量池中，并与同内容的字符串字面量或 global 名复用。静态字段访问生成融合的 `GetMemberConst`，避免额外的 `LoadConst`；通用 `GetMember` 从寄存器取得动态名字。成员调用的固定实参数量直接编码在 `CallMember`/`CallMemberVararg` 指令中，不再属于成员名称元数据。
 
-每种运行时值都由 `VM::type_of` 对应到实际负责成员分派的 Class。基础值仍保持紧凑表示，不会为了访问成员临时包装成 Object：Int 直接查 `int` Class，Bool 查 `bool` Class，短字符串和堆字符串共同查 `string` Class。ObjectInstance 则返回自身持有的最具体 Class。原先按 `ValueType` 切换的独立成员描述表已删除，因此基础类型、原生 Object 和脚本 Object 共用 Class 的继承与查找逻辑。
+每种运行时值都由 `VM::type_of` 对应到一个类型描述 Class。基础值仍保持紧凑表示，不会为了访问成员临时包装成 Object：Int 直接查 `int` Class，Bool 查 `bool` Class，短字符串和堆字符串共同查 `string` Class。ObjectInstance 返回自身持有的最具体 Class；纯字段对象返回 `object` 类型描述，但成员分派只访问自身 fields，不从该描述 Class 继承 method。原先按 `ValueType` 切换的独立成员描述表已删除，因此基础类型、原生 Object 和脚本 Class 实例共用 Class 的继承与查找逻辑。
 
 Class 分开保存两类成员：`fields` 是从 Class 值本身访问的动态静态成员；`methods` 是自动接收实例值作为参数 0 的实例方法。methods 沿单继承链查找。运行时目前没有 property/getter 协议；需要计算结果的成员统一写成零参数 method，例如 `text.size()`。
 
-用户定义 Object 的动态字段来自实例自己的 `ValueFields`（即以 `StringValue` 为键、`Value` 为值的 `std::unordered_map`），methods 则保存在继承链中的各个 Class 上。实例读取顺序为“Object field → Class method”；只读取 method 会提示必须调用。`SetMember` 会覆盖已有 Object field，或者按名称动态创建一个新 field。基础值不能动态写 field，只能查找对应 Class 的 method。
+用户定义 Object 的动态字段来自实例自己的 `ValueFields`（即以 `StringValue` 为键、`Value` 为值的 `std::unordered_map`），methods 则保存在继承链中的各个 Class 上。Class 实例读取顺序为“Object field → Class method”；只读取 method 会提示必须调用。`SetMember` 会覆盖已有 Object field，或者按名称动态创建一个新 field。基础值不能动态写 field，只能查找对应 Class 的 method。
+
+`object.create()` 创建一个不属于任何脚本 Class 的纯字段对象。它没有 `class_value`、继承链或 methods 表，不能用于 `new`；成员读取和赋值只操作自身 fields。字段仍可保存任意 Value，包括 Function 和 CFunction；`value.callback(arguments)` 把函数字段当普通 callback 调用，不注入 `value`。纯字段对象可以在自身 fields 中定义 `__get`、`__set`、`__call`、`__iter` 及运算元方法，这些协议仍显式接收对象本身。`object` global 是不可 `new` 的内建类型描述及 `create` 静态函数的承载者，不参与所创建对象的成员分派。纯字段对象适合模块导出、配置、记录和临时命名空间；当前不提供对象字面量。
+
+Object 成员缺失时支持 `__get(self, name)` 和 `__set(self, name, value)` 元方法，两者必须是 Function 或 CFunction。读取严格按“Object field → Class method → Object `__get` field → Class 继承链中的 `__get` field”处理；字段即使显式保存 `null` 也算命中，不会调用 `__get`。调用缺失成员时先用相同规则取得值，再把它当普通 callback 调用，不额外注入 receiver。赋值会先直接覆盖已有 Object field；与 Class method 同名时仍直接创建 Object field 以遮蔽 method；只有全新名称才按“Object `__set` field → Class 继承链中的 `__set` field”调用 setter，没有 setter 时创建普通 Object field。Class 自身的静态成员读写不触发这两个实例元方法。
+
+所有元方法统一使用 `MetaMethod` 枚举，并在每个拥有 fields 的 Object 和 Class 上用一个 32 位位图缓存“该对象自己的 fields 中不存在某元方法”。查找 Class 元方法时逐层检查每个 Class 自己的缓存，因此运行时向任意基类加入元方法只需使该 Class 对应 bit 失效，不需要维护派生类反向列表。通过 `set_field` 写入元方法会自动清除相应的缺失 bit；缓存只记录不存在，不缓存函数地址。
 
 当前使用 STL 哈希表只是实现阶段的过渡方案。空表在 MSVC 下仍有显著的对象大小和默认构造分配成本；实测数据、自有开放寻址 hash map 的目标以及迁移约束记录在[实现路线图](roadmap.md#stl-空容器成本与自有-hash-map)中。
 
@@ -665,7 +671,7 @@ print(Counter.combine(20, 22))
 
 静态成员可以保存任意 Value，包括函数。Class 函数字段按普通函数调用，不自动传入 Class；Class method 也可以从 Class 值上读取为普通 Function，由调用者显式传入 receiver。读取 Class 成员时沿“当前 Class → base 链”逐级查找，每一级先查静态 field、再查 method，因此当前层成员遮蔽祖先成员、同层 field 遮蔽 method。给子类成员赋值总是写入子类自己的静态字段表并遮蔽读取结果，不修改父类 field 或 method。Object 实例字段仍与 Class 静态字段隔离，实例读取不会自动回退到 Class 静态成员。
 
-`ClassObject` 与 `ObjectInstance` 是并列的运行时对象，而不是 C++ 类型层面的继承关系。语言层继承由 `ClassObject::base` 表示；`ObjectInstance` 只引用其最具体的 `class_value`。Class 与 Object 共享 `ValueFields` 容器及字段查找、赋值辅助函数，但 Class 静态字段和 Object 实例字段仍是两套空间。它们之间的引用由追踪式 GC 扫描，不再要求析构函数逐项释放。
+`ClassObject`、`ObjectInstance` 和 `PlainObject` 在 C++ 中共同派生自 `FieldObject`；该中间层只统一 `ValueFields`、自身字段读写、自身元方法缺失缓存和 GC 标记，不包含 Class method 或继承查找。`ClassObject` 没有标记为 `final`，为后续原生 Class 特化保留派生能力。语言层继承仍只由 `ClassObject::base` 表示；`ObjectInstance` 引用其最具体的 `class_value`，`PlainObject` 则没有 Class 指针。Class 静态字段、Class 实例字段和纯对象字段始终是相互独立的空间，它们之间的引用由追踪式 GC 扫描。
 
 Object field 可以保存任意 Value。字段与方法同名时字段优先；若这个字段是 `Function`，它会作为 method override 调用并自动把 `obj` 放入参数 0。不与 method 同名的函数字段是普通 callback，只接收调用处写出的参数。两种路径都按各自包含或不包含 receiver 的帧布局宽松绑定参数。
 

@@ -295,6 +295,7 @@ struct VM {
     ClassObject* string_class{nullptr};
     ClassObject* bytes_class{nullptr};
     ClassObject* class_class{nullptr};
+    ClassObject* object_class{nullptr};
     ClassObject* thread_class{nullptr};
     ClassObject* error_class{nullptr};
     Thread* main_thread{nullptr};
@@ -304,13 +305,13 @@ private:
     std::vector<const Value*> host_roots;
     std::size_t next_string_source{1};
 
-    bool invoke_metamethod(const Value& callable, const char* metamethod_name, std::string_view operation_kind,
+    bool invoke_metamethod(const Value& callable, MetaMethod metamethod, std::string_view operation_kind,
         const Value* arguments, int argument_count, Value& result);
 
-    bool invoke_binary_metamethod(const char* metamethod_name, std::string_view operation_kind, const Value& lhs,
+    bool invoke_binary_metamethod(MetaMethod metamethod, std::string_view operation_kind, const Value& lhs,
         const Value& rhs, Value& result, bool& found);
 
-    bool invoke_unary_metamethod(const char* metamethod_name, std::string_view operation_kind, const Value& operand,
+    bool invoke_unary_metamethod(MetaMethod metamethod, std::string_view operation_kind, const Value& operand,
         Value& result, bool& found);
 
     template <Op operation, auto IntegerOperation, auto FloatingOperation>

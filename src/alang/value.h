@@ -19,8 +19,10 @@ struct Thread;
 class GarbageCollector;
 struct ClosureObject;
 struct UpvalueObject;
+struct FieldObject;
 struct ClassObject;
 struct ObjectInstance;
+struct PlainObject;
 class StringValue;
 template <typename T, int MinimumCapacity> class SlotBuffer;
 
@@ -39,6 +41,7 @@ enum class ValueType : uint8_t {
     Bytes = 6,         // 字节数组（堆对象指针）
     Class = 7,         // 类实例（可赋值的类值，堆对象指针）
     Object = 8,        // new Class 生成的对象实例（堆对象指针）
+    PlainObject = 9,   // 不属于任何 Class 的纯字段对象（堆对象指针）
     Int = 0b01 << 6,   // 整数（64 位有符号）
     Float = 0b11 << 6, // 浮点（64 位 double）
 };
@@ -62,7 +65,7 @@ static_assert(((value_type_bits(ValueType::Null) | value_type_bits(ValueType::Bo
                    value_type_bits(ValueType::Function) | value_type_bits(ValueType::CFunction) |
                    value_type_bits(ValueType::ShortString) | value_type_bits(ValueType::String) |
                    value_type_bits(ValueType::Bytes) | value_type_bits(ValueType::Class) |
-                   value_type_bits(ValueType::Object)) &
+                   value_type_bits(ValueType::Object) | value_type_bits(ValueType::PlainObject)) &
                   (VALUE_TYPE_NUMBER_BIT | VALUE_TYPE_FLOAT_BIT)) == 0);
 
 // ============================================================================
@@ -187,6 +190,7 @@ public:
 
     static Value from_class(ClassObject* class_value) noexcept;
     static Value from_instance(ObjectInstance* instance) noexcept;
+    static Value from_plain_object(PlainObject* object) noexcept;
 
     // ---- 类型判断 ----
     bool is_null() const noexcept { return type == ValueType::Null; }
@@ -201,11 +205,14 @@ public:
     bool is_bytes() const noexcept { return type == ValueType::Bytes; }
     bool is_class() const noexcept { return type == ValueType::Class; }
     bool is_instance() const noexcept { return type == ValueType::Object; }
+    bool is_plain_object() const noexcept { return type == ValueType::PlainObject; }
+    bool is_dynamic_object() const noexcept { return is_instance() || is_plain_object(); }
 
     // 是否是 GC 堆对象类型
     bool is_object() const noexcept {
         return type == ValueType::Function || type == ValueType::CFunction || type == ValueType::String ||
-               type == ValueType::Bytes || type == ValueType::Class || type == ValueType::Object;
+               type == ValueType::Bytes || type == ValueType::Class || type == ValueType::Object ||
+               type == ValueType::PlainObject;
     }
 
     // ---- 值访问 ----
@@ -242,6 +249,8 @@ public:
 
     ClassObject* as_class() const noexcept;
     ObjectInstance* as_instance() const noexcept;
+    PlainObject* as_plain_object() const noexcept;
+    FieldObject* as_dynamic_object() const noexcept;
 
     Object* as_object() const noexcept {
         assert(is_object());
@@ -322,6 +331,32 @@ struct StringValueHash {
 
 using ValueFields = std::unordered_map<StringValue, Value, StringValueHash>;
 
+enum class MetaMethod : std::uint8_t {
+    Call,
+    Iter,
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    IntegerDivide,
+    Modulo,
+    BitAnd,
+    BitOr,
+    BitXor,
+    ShiftLeft,
+    ShiftRight,
+    Positive,
+    Negative,
+    BitNot,
+    Not,
+    Equal,
+    Less,
+    LessEqual,
+    Get,
+    Set,
+    Count,
+};
+
 inline constexpr char CALL_METAMETHOD_NAME[] = "__call";
 inline constexpr char ITER_METAMETHOD_NAME[] = "__iter";
 inline constexpr char ADD_METAMETHOD_NAME[] = "__add";
@@ -342,6 +377,17 @@ inline constexpr char NOT_METAMETHOD_NAME[] = "__not";
 inline constexpr char EQUAL_METAMETHOD_NAME[] = "__eq";
 inline constexpr char LESS_METAMETHOD_NAME[] = "__lt";
 inline constexpr char LESS_EQUAL_METAMETHOD_NAME[] = "__le";
+inline constexpr char GET_METAMETHOD_NAME[] = "__get";
+inline constexpr char SET_METAMETHOD_NAME[] = "__set";
+
+const char* metamethod_name(MetaMethod method) noexcept;
+bool metamethod_from_name(std::string_view name, MetaMethod& method) noexcept;
+
+constexpr std::uint32_t metamethod_mask(MetaMethod method) noexcept {
+    return std::uint32_t{1} << static_cast<std::uint8_t>(method);
+}
+
+static_assert(static_cast<std::uint8_t>(MetaMethod::Count) <= 32, "metamethod absence cache must fit in 32 bits");
 
 inline Value* find_value_field(ValueFields& fields, const StringValue& name) {
     const auto found = fields.find(name);
@@ -357,12 +403,35 @@ Value* find_value_field(ValueFields& fields, std::string_view name);
 const Value* find_value_field(const ValueFields& fields, std::string_view name);
 void set_value_field(ValueFields& fields, const StringValue& name, const Value& value);
 
+// Shared storage and own-field behavior for Class values, Class instances,
+// and classless plain objects. Derived types keep their distinct lookup rules.
+struct FieldObject : Object {
+    mutable std::uint32_t missing_metamethods{0};
+    ValueFields fields;
+
+    void trace(GarbageCollector& collector) override;
+
+    Value* find_field(const StringValue& name) { return find_value_field(fields, name); }
+    Value* find_field(std::string_view name) { return find_value_field(fields, name); }
+    template <std::size_t Size> Value* find_field(const char (&name)[Size]) {
+        return find_field(std::string_view(name, Size - 1));
+    }
+
+    const Value* find_field(const StringValue& name) const { return find_value_field(fields, name); }
+    const Value* find_field(std::string_view name) const { return find_value_field(fields, name); }
+    template <std::size_t Size> const Value* find_field(const char (&name)[Size]) const {
+        return find_field(std::string_view(name, Size - 1));
+    }
+
+    const Value* find_metamethod(MetaMethod method) const;
+    void set_field(const StringValue& name, const Value& value);
+};
+
 // Class 是可赋值的运行时值，分别保存动态静态字段和实例 method。
-struct ClassObject final : Object {
+struct ClassObject : FieldObject {
     StringValue class_name;
     bool newable;
     ClassObject* base{nullptr};
-    ValueFields fields;
     std::unordered_map<StringValue, ClosureObject*, StringValueHash> methods;
 
     explicit ClassObject(StringValue name, bool can_use_new = true) : class_name(name), newable(can_use_new) {}
@@ -392,29 +461,16 @@ struct ClassObject final : Object {
     template <std::size_t Size> const Value* find_field(const char (&name)[Size]) const {
         return find_field(std::string_view(name, Size - 1));
     }
-    void set_field(const StringValue& name, const Value& value);
+    const Value* find_metamethod(MetaMethod method) const;
 };
 
 // Object 实例持有 Class；字段可在运行时动态添加，方法由 Class 共享。
-struct ObjectInstance : Object {
+struct ObjectInstance : FieldObject {
     ClassObject* class_value;
-    ValueFields fields;
 
     explicit ObjectInstance(ClassObject* source) : class_value(source) { assert(class_value != nullptr); }
 
     void trace(GarbageCollector& collector) override;
-
-    Value* find_field(const StringValue& name) { return find_value_field(fields, name); }
-    Value* find_field(std::string_view name) { return find_value_field(fields, name); }
-    template <std::size_t Size> Value* find_field(const char (&name)[Size]) {
-        return find_field(std::string_view(name, Size - 1));
-    }
-
-    const Value* find_field(const StringValue& name) const { return find_value_field(fields, name); }
-    const Value* find_field(std::string_view name) const { return find_value_field(fields, name); }
-    template <std::size_t Size> const Value* find_field(const char (&name)[Size]) const {
-        return find_field(std::string_view(name, Size - 1));
-    }
 
     ClosureObject* find_method(const StringValue& name) const { return class_value->find_method(name); }
     ClosureObject* find_method(std::string_view name) const { return class_value->find_method(name); }
@@ -422,8 +478,12 @@ struct ObjectInstance : Object {
         return find_method(std::string_view(name, Size - 1));
     }
 
-    void set_field(const StringValue& name, const Value& value) { set_value_field(fields, name, value); }
+    const Value* find_metamethod(MetaMethod method) const;
 };
+
+// A script-created dynamic record. It has fields and own metamethods, but no
+// Class, inheritance chain, or receiver-injecting methods table.
+struct PlainObject final : FieldObject {};
 
 inline Value Value::from_class(ClassObject* class_value) noexcept {
     return from_object(static_cast<Object*>(class_value), ValueType::Class);
@@ -431,6 +491,10 @@ inline Value Value::from_class(ClassObject* class_value) noexcept {
 
 inline Value Value::from_instance(ObjectInstance* instance) noexcept {
     return from_object(static_cast<Object*>(instance), ValueType::Object);
+}
+
+inline Value Value::from_plain_object(PlainObject* object) noexcept {
+    return from_object(static_cast<Object*>(object), ValueType::PlainObject);
 }
 
 inline ClassObject* Value::as_class() const noexcept {
@@ -441,6 +505,16 @@ inline ClassObject* Value::as_class() const noexcept {
 inline ObjectInstance* Value::as_instance() const noexcept {
     assert(is_instance());
     return static_cast<ObjectInstance*>(as_object());
+}
+
+inline PlainObject* Value::as_plain_object() const noexcept {
+    assert(is_plain_object());
+    return static_cast<PlainObject*>(as_object());
+}
+
+inline FieldObject* Value::as_dynamic_object() const noexcept {
+    assert(is_dynamic_object());
+    return is_instance() ? static_cast<FieldObject*>(as_instance()) : static_cast<FieldObject*>(as_plain_object());
 }
 
 // Upvalue 在函数活动时保存所属 thread 和栈的绝对下标；对应调用帧返回时，

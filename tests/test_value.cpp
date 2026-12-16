@@ -1,5 +1,6 @@
 #include "alang/vm.h"
 #include <cstdio>
+#include <type_traits>
 
 using namespace alang;
 
@@ -40,10 +41,18 @@ static void print_value(const Value& v) {
         case ValueType::Object:
             printf("object of %s\n", v.as_instance()->class_value->class_name.c_str());
             break;
+        case ValueType::PlainObject:
+            printf("object\n");
+            break;
     }
 }
 
 int main() {
+    static_assert(std::is_base_of<FieldObject, ClassObject>::value);
+    static_assert(std::is_base_of<FieldObject, ObjectInstance>::value);
+    static_assert(std::is_base_of<FieldObject, PlainObject>::value);
+    static_assert(!std::is_final<ClassObject>::value);
+
     VM vm;
     // ---- 基本值；Function 指向 GC 管理的闭包对象 ----
     Value v_null = Value::null();
@@ -90,8 +99,7 @@ int main() {
     Value tail_value = string_gc_vm.make_string(tail_string);
     assert(tail_value.type == ValueType::String);
     assert(tail_value.as_string()->gc_size == sizeof(StringObject) + tail_string.size());
-    assert(string_gc_vm.gc.allocated_bytes() ==
-        string_permanent_bytes + sizeof(StringObject) + tail_string.size());
+    assert(string_gc_vm.gc.allocated_bytes() == string_permanent_bytes + sizeof(StringObject) + tail_string.size());
     {
         auto tail_root = string_gc_vm.gc.root(tail_value);
         string_gc_vm.gc.collect();
@@ -130,8 +138,7 @@ int main() {
     ClassObject* base_class = vm.allocate<ClassObject>("Base");
     ClassObject* child_class = vm.allocate<ClassObject>("Child");
     base_class->set_field("inherited", Value((int64_t)7));
-    ClosureObject* base_method =
-        vm.allocate_extra<ClosureObject>(0, std::uint64_t{123}, 1, false, std::size_t{0});
+    ClosureObject* base_method = vm.allocate_extra<ClosureObject>(0, std::uint64_t{123}, 1, false, std::size_t{0});
     base_class->add_method("method", base_method);
     assert(child_class->set_base(base_class));
     assert(child_class->base == base_class);
@@ -144,8 +151,7 @@ int main() {
     assert(class_member.as_closure() == base_method);
 
     base_class->set_field("shadowed", Value((int64_t)1));
-    ClosureObject* child_method =
-        vm.allocate_extra<ClosureObject>(0, std::uint64_t{456}, 1, false, std::size_t{0});
+    ClosureObject* child_method = vm.allocate_extra<ClosureObject>(0, std::uint64_t{456}, 1, false, std::size_t{0});
     child_class->add_method("shadowed", child_method);
     assert(child_class->find_class_member("shadowed", class_member));
     assert(class_member.is_function());
@@ -174,6 +180,49 @@ int main() {
     print_value(v_instance);
     assert(v_instance.as_instance()->find_field("score") != nullptr);
 
+    PlainObject* plain_object = vm.allocate<PlainObject>();
+    Value plain_value = Value::from_plain_object(plain_object);
+    plain_object->set_field("score", Value((int64_t)42));
+    assert(plain_value.is_plain_object());
+    assert(plain_value.is_dynamic_object());
+    assert(!plain_value.is_instance());
+    assert(plain_object->find_field("score")->as_int() == 42);
+    assert(vm.type_of(plain_value) == vm.object_class);
+    assert(vm.is_instance_of(plain_value, vm.object_class));
+    print_value(plain_value);
+
+    ClassObject* cached_class = vm.allocate<ClassObject>("Cached");
+    auto cached_class_root = vm.gc.root(cached_class);
+    ObjectInstance* cached_instance = vm.allocate<ObjectInstance>(cached_class);
+    auto cached_instance_root = vm.gc.root(cached_instance);
+    Value cached_function = vm.make_c_function(noop_c_function);
+    auto cached_function_root = vm.gc.root(cached_function);
+    std::uint32_t all_metamethods = 0;
+    for (std::uint8_t index = 0; index < static_cast<std::uint8_t>(MetaMethod::Count); ++index) {
+        const MetaMethod method = static_cast<MetaMethod>(index);
+        all_metamethods |= metamethod_mask(method);
+        assert(cached_instance->find_metamethod(method) == nullptr);
+    }
+    assert(cached_instance->missing_metamethods == all_metamethods);
+    assert(cached_class->missing_metamethods == all_metamethods);
+    for (std::uint8_t index = 0; index < static_cast<std::uint8_t>(MetaMethod::Count); ++index) {
+        const MetaMethod method = static_cast<MetaMethod>(index);
+        cached_instance->set_field(vm.make_string_value(metamethod_name(method)), cached_function);
+        assert((cached_instance->missing_metamethods & metamethod_mask(method)) == 0);
+        assert(cached_instance->find_metamethod(method) == cached_instance->find_field(metamethod_name(method)));
+    }
+
+    ClassObject* cached_base = vm.allocate<ClassObject>("CachedBase");
+    auto cached_base_root = vm.gc.root(cached_base);
+    ClassObject* cached_child = vm.allocate<ClassObject>("CachedChild");
+    auto cached_child_root = vm.gc.root(cached_child);
+    assert(cached_child->set_base(cached_base));
+    assert(cached_child->find_metamethod(MetaMethod::Get) == nullptr);
+    assert((cached_child->missing_metamethods & metamethod_mask(MetaMethod::Get)) != 0);
+    assert((cached_base->missing_metamethods & metamethod_mask(MetaMethod::Get)) != 0);
+    cached_base->set_field(GET_METAMETHOD_NAME, cached_function);
+    assert(cached_child->find_metamethod(MetaMethod::Get) == cached_base->find_field(GET_METAMETHOD_NAME));
+
     VM gc_vm;
     const std::size_t permanent_roots = gc_vm.gc.object_count();
     ClassObject* cycle_class = gc_vm.allocate<ClassObject>("Cycle");
@@ -188,6 +237,18 @@ int main() {
     }
     gc_vm.gc.collect();
     assert(gc_vm.gc.object_count() == permanent_roots);
+
+    VM plain_gc_vm;
+    const std::size_t plain_permanent_roots = plain_gc_vm.gc.object_count();
+    PlainObject* cyclic_plain = plain_gc_vm.allocate<PlainObject>();
+    cyclic_plain->set_field("self", Value::from_plain_object(cyclic_plain));
+    {
+        auto plain_root = plain_gc_vm.gc.root(cyclic_plain);
+        plain_gc_vm.gc.collect();
+        assert(plain_gc_vm.gc.object_count() == plain_permanent_roots + 1);
+    }
+    plain_gc_vm.gc.collect();
+    assert(plain_gc_vm.gc.object_count() == plain_permanent_roots);
 
     printf("\ntrace GC cycle collection OK\n");
     printf("sizeof(Value) = %zu bytes\n", sizeof(Value));

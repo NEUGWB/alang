@@ -81,6 +81,7 @@ public:
     Handle create_class(std::string_view name, const Handle& base = {}, bool newable = true);
     bool add_method(const Handle& class_value, std::string_view name, const Handle& function);
     Handle new_instance(const Handle& class_value);
+    Handle create_object();
 
     Handle global(std::string_view name);
     void set_global(std::string_view name, const Handle& value);

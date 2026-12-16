@@ -5,6 +5,79 @@
 
 namespace alang {
 
+namespace {
+
+const char* const METAMETHOD_NAMES[] = {
+    CALL_METAMETHOD_NAME,
+    ITER_METAMETHOD_NAME,
+    ADD_METAMETHOD_NAME,
+    SUBTRACT_METAMETHOD_NAME,
+    MULTIPLY_METAMETHOD_NAME,
+    DIVIDE_METAMETHOD_NAME,
+    INTEGER_DIVIDE_METAMETHOD_NAME,
+    MODULO_METAMETHOD_NAME,
+    BIT_AND_METAMETHOD_NAME,
+    BIT_OR_METAMETHOD_NAME,
+    BIT_XOR_METAMETHOD_NAME,
+    SHIFT_LEFT_METAMETHOD_NAME,
+    SHIFT_RIGHT_METAMETHOD_NAME,
+    POSITIVE_METAMETHOD_NAME,
+    NEGATIVE_METAMETHOD_NAME,
+    BIT_NOT_METAMETHOD_NAME,
+    NOT_METAMETHOD_NAME,
+    EQUAL_METAMETHOD_NAME,
+    LESS_METAMETHOD_NAME,
+    LESS_EQUAL_METAMETHOD_NAME,
+    GET_METAMETHOD_NAME,
+    SET_METAMETHOD_NAME,
+};
+
+static_assert(sizeof(METAMETHOD_NAMES) / sizeof(METAMETHOD_NAMES[0]) == static_cast<std::size_t>(MetaMethod::Count));
+
+const Value* find_local_metamethod(const ValueFields& fields, std::uint32_t& missing, MetaMethod method) {
+    const std::uint32_t mask = metamethod_mask(method);
+    if ((missing & mask) != 0) {
+        return nullptr;
+    }
+
+    const StringValue name = StringValue::from_short(metamethod_name(method));
+    const Value* result = find_value_field(fields, name);
+    if (result == nullptr) {
+        missing |= mask;
+    }
+    return result;
+}
+
+void invalidate_metamethod_cache(std::uint32_t& missing, const StringValue& name) {
+    const std::string_view view = name.view();
+    if (view.size() < 4 || view[0] != '_' || view[1] != '_') {
+        return;
+    }
+
+    MetaMethod method;
+    if (metamethod_from_name(view, method)) {
+        missing &= ~metamethod_mask(method);
+    }
+}
+
+} // namespace
+
+const char* metamethod_name(MetaMethod method) noexcept {
+    const std::size_t index = static_cast<std::size_t>(method);
+    assert(index < static_cast<std::size_t>(MetaMethod::Count));
+    return METAMETHOD_NAMES[index];
+}
+
+bool metamethod_from_name(std::string_view name, MetaMethod& method) noexcept {
+    for (std::size_t index = 0; index < static_cast<std::size_t>(MetaMethod::Count); ++index) {
+        if (name == METAMETHOD_NAMES[index]) {
+            method = static_cast<MetaMethod>(index);
+            return true;
+        }
+    }
+    return false;
+}
+
 Value Value::from_string(StringObject* s) noexcept { return from_object(s, ValueType::String); }
 
 StringValue VM::make_string_value(std::string_view string) {
@@ -31,9 +104,27 @@ std::string_view Value::as_string_view() const noexcept {
     return as_string()->view();
 }
 
+void FieldObject::trace(GarbageCollector& collector) { collector.mark(fields); }
+
+const Value* FieldObject::find_metamethod(MetaMethod method) const {
+    return find_local_metamethod(fields, missing_metamethods, method);
+}
+
+void FieldObject::set_field(const StringValue& name, const Value& value) {
+    invalidate_metamethod_cache(missing_metamethods, name);
+    set_value_field(fields, name, value);
+}
+
 void ObjectInstance::trace(GarbageCollector& collector) {
+    FieldObject::trace(collector);
     collector.mark(class_value);
-    collector.mark(fields);
+}
+
+const Value* ObjectInstance::find_metamethod(MetaMethod method) const {
+    if (const Value* value = FieldObject::find_metamethod(method)) {
+        return value;
+    }
+    return class_value->find_metamethod(method);
 }
 
 UpvalueObject::~UpvalueObject() {
@@ -116,15 +207,16 @@ const char* type_name(ValueType t) noexcept {
         case ValueType::Class:
             return "class";
         case ValueType::Object:
+        case ValueType::PlainObject:
             return "object";
     }
     return "unknown";
 }
 
 void ClassObject::trace(GarbageCollector& collector) {
+    FieldObject::trace(collector);
     collector.mark(class_name);
     collector.mark(base);
-    collector.mark(fields);
     for (auto& method : methods) {
         collector.mark(method.first);
         collector.mark(method.second);
@@ -253,7 +345,14 @@ const Value* ClassObject::find_field(std::string_view name) const {
     return nullptr;
 }
 
-void ClassObject::set_field(const StringValue& name, const Value& value) { set_value_field(fields, name, value); }
+const Value* ClassObject::find_metamethod(MetaMethod method) const {
+    for (const ClassObject* current = this; current != nullptr; current = current->base) {
+        if (const Value* value = current->FieldObject::find_metamethod(method)) {
+            return value;
+        }
+    }
+    return nullptr;
+}
 
 Value Value::from_function(ClosureObject* closure) noexcept {
     assert(closure != nullptr);
