@@ -30,7 +30,7 @@ return result
     const auto end = std::chrono::steady_clock::now();
 
     if (!called) {
-        std::fprintf(stderr, "VM error: %s\n", vm.current_thread()->error.c_str());
+        std::fprintf(stderr, "VM error: %s\n", vm.current_thread()->error.message());
         return 1;
     }
     if (!vm.current_thread()->stack.at(result_slot).is_int() ||

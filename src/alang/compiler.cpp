@@ -620,6 +620,8 @@ int Compiler::compile_binary(const BinaryExpr& expression, int destination) {
         emit(iGt(result, left, right));
     else if (op == ">=")
         emit(iGe(result, left, right));
+    else if (op == "is")
+        emit(iIs(result, left, right));
     else
         throw CompileError("unsupported binary operator '" + op + "'");
     return result;

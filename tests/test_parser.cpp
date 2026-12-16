@@ -555,6 +555,11 @@ static void test_associativity_and_unary() {
 
     const auto not_equal = Parser("1 != 2").parse_exp();
     (void)binary(*not_equal, "!=");
+
+    const auto type_test = Parser("value is Type").parse_exp();
+    const BinaryExpr& is = binary(*type_test, "is");
+    (void)identifier(*is.left, "value");
+    (void)identifier(*is.right, "Type");
 }
 
 static void test_errors() {

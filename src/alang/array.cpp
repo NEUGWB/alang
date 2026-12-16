@@ -873,7 +873,7 @@ int builtin_array_sort_by(VM& vm) {
 void register_array(VM& vm) {
     const StringValue class_name = vm.make_string_value(ARRAY_GLOBAL_NAME);
     auto name_root = vm.gc.root(class_name.as_value());
-    Value array_class = Value::from_class(vm.allocate<ClassObject>(class_name, false));
+    Value array_class = Value::from_class(vm.make_class(class_name, false));
     auto root = vm.gc.root(array_class);
     ClassObject& class_value = *array_class.as_class();
     add_native_class_member(vm, class_value, "create", builtin_array_create, 0, false);

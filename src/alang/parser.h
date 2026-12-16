@@ -39,6 +39,7 @@ inline constexpr BinaryPriority BINARY_PRIORITIES[] = {
     {"!=", 3, 3},
     {">", 3, 3},
     {">=", 3, 3},
+    {"is", 3, 3},
     {"and", 2, 2},
     {"or", 1, 1},
 };

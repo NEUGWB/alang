@@ -52,6 +52,11 @@ bool Handle::is_object() const { return checked_value(*this).is_instance(); }
 
 bool Handle::is_string() const { return checked_value(*this).is_string(); }
 
+bool Handle::is_error() const {
+    const Value& source = checked_value(*this);
+    return source.is_instance() && dynamic_cast<const ErrorObject*>(source.as_instance()) != nullptr;
+}
+
 bool Handle::as_bool() const { return checked_value(*this).as_bool(); }
 
 std::int64_t Handle::as_int() const { return checked_value(*this).as_int(); }
@@ -68,7 +73,19 @@ const Value& Handle::value() const {
 }
 
 std::string_view CallResult::error_message() const noexcept {
-    return error.valid() && error.value().is_string() ? error.value().as_string_view() : std::string_view{};
+    if (!error.valid() || !error.value().is_instance()) {
+        return {};
+    }
+    const ErrorObject* object = dynamic_cast<const ErrorObject*>(error.value().as_instance());
+    return object == nullptr ? std::string_view{} : object->message();
+}
+
+std::string CallResult::error_trace() const {
+    if (!error.valid() || !error.value().is_instance()) {
+        return {};
+    }
+    const ErrorObject* object = dynamic_cast<const ErrorObject*>(error.value().as_instance());
+    return object == nullptr ? std::string{} : object->trace_text();
 }
 
 Runtime::Runtime() : state(std::make_shared<detail::RuntimeState>()) {}
@@ -113,7 +130,7 @@ Handle Runtime::compile(std::string_view source) {
 
 CallResult Runtime::failure(std::string_view message) {
     CallResult result;
-    result.error = string(message);
+    result.error = make_handle(Value::from_instance(state->vm.make_error(message)));
     return result;
 }
 
@@ -215,37 +232,16 @@ CallResult Runtime::call_method(const Handle& receiver, std::string_view name, c
         return call(make_handle(callable), arguments);
     }
 
-    const MemberDefinition& definition = state->vm.resolve_members(receiver_value.type);
-    if (const FieldDefinition* field = find_field(definition, name)) {
-        const char* error = nullptr;
-        Value callable = field->function(state->vm, receiver_value, error);
-        if (error != nullptr) {
-            return failure(error);
-        }
-        if (!callable.is_function()) {
-            return failure("member is not callable");
-        }
-        return call(make_handle(callable), arguments);
-    }
-    const MethodDefinition* method = find_method(definition, name);
+    ClassObject* type = state->vm.type_of(receiver_value);
+    ClosureObject* method = type->find_method(name);
     if (method == nullptr) {
         return failure("value has no such method");
     }
-    std::vector<Value> raw_arguments;
-    raw_arguments.reserve(arguments.size());
-    for (const Handle& argument : arguments) {
-        raw_arguments.push_back(argument.value());
-    }
-    const char* error = nullptr;
-    Value result = method->function(state->vm, receiver_value, raw_arguments.empty() ? nullptr : raw_arguments.data(),
-        raw_arguments.size(), error);
-    if (error != nullptr) {
-        return failure(error);
-    }
-    CallResult call_result;
-    call_result.succeeded = true;
-    call_result.values.push_back(make_handle(result));
-    return call_result;
+    std::vector<Handle> method_arguments;
+    method_arguments.reserve(arguments.size() + 1);
+    method_arguments.push_back(receiver);
+    method_arguments.insert(method_arguments.end(), arguments.begin(), arguments.end());
+    return call(make_handle(Value::from_function(method)), method_arguments);
 }
 
 Handle Runtime::create_class(std::string_view name, const Handle& base, bool newable) {
@@ -254,7 +250,7 @@ Handle Runtime::create_class(std::string_view name, const Handle& base, bool new
     }
     const StringValue class_name = state->vm.make_string_value(name);
     auto name_root = state->vm.gc.root(class_name.as_value());
-    ClassObject* class_object = state->vm.allocate<ClassObject>(class_name, newable);
+    ClassObject* class_object = state->vm.make_class(class_name, newable);
     if (base.valid() && !class_object->set_base(base.value().as_class())) {
         throw std::invalid_argument("invalid or cyclic base class");
     }
@@ -295,20 +291,17 @@ Handle Runtime::member(const Handle& receiver, std::string_view name) {
     }
     const Value& value = receiver.value();
     if (value.is_instance()) {
-        const Value* field = value.as_instance()->find_field(name);
-        return field == nullptr ? Handle{} : make_handle(*field);
+        ObjectInstance* instance = value.as_instance();
+        if (const Value* field = instance->find_field(name)) {
+            return make_handle(*field);
+        }
+        return {};
     }
     if (value.is_class()) {
         Value member_value = Value::null();
         return value.as_class()->find_class_member(name, member_value) ? make_handle(member_value) : Handle{};
     }
-    const FieldDefinition* field = find_field(state->vm.resolve_members(value.type), name);
-    if (field == nullptr) {
-        return {};
-    }
-    const char* error = nullptr;
-    Value result = field->function(state->vm, value, error);
-    return error == nullptr ? make_handle(result) : Handle{};
+    return {};
 }
 
 bool Runtime::set_member(const Handle& receiver, std::string_view name, const Handle& value) {

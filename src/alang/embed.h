@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -33,6 +34,7 @@ public:
     bool is_class() const;
     bool is_object() const;
     bool is_string() const;
+    bool is_error() const;
 
     bool as_bool() const;
     std::int64_t as_int() const;
@@ -56,6 +58,7 @@ struct CallResult {
 
     explicit operator bool() const noexcept { return succeeded; }
     std::string_view error_message() const noexcept;
+    std::string error_trace() const;
 };
 
 // High-level C++ embedding API. Runtime may be copied; every copy and Handle

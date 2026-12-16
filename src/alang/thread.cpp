@@ -7,7 +7,7 @@ namespace alang {
 
 void Thread::trace(GarbageCollector& collector) {
     ObjectInstance::trace(collector);
-    collector.mark(error);
+    collector.mark(error.get());
     collector.mark(closure);
     for (const Value& value : stack) {
         collector.mark(value);
@@ -26,7 +26,7 @@ void Thread::set_state(ThreadState value) {
 }
 
 void Thread::set_error(std::string_view message) {
-    error = owner->make_string_value(owner->format_runtime_error(*this, message));
+    error.set(owner->make_error(*this, message));
 }
 
 namespace {

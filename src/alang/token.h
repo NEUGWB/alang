@@ -38,6 +38,7 @@ inline constexpr std::string_view KEYWORDS[] = {
 // 这些词按标识符规则扫描，但最终生成 Op，供表达式解析器统一处理。
 inline constexpr std::string_view KEYWORD_OPERATORS[] = {
     "and",
+    "is",
     "or",
 };
 

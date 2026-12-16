@@ -24,7 +24,7 @@ void test_file(const std::filesystem::path& executable) {
 
 void test_command(const std::filesystem::path& executable) {
     const std::string source = "var executable, option, code, first, second = ...; "
-                               "print(executable); print(option); print(code.size); print(first); print(second)";
+                               "print(executable); print(option); print(code.size()); print(first); print(second)";
     const ProcessResult result = run_process(executable, {"-c", source, "first", "second"});
     assert(result.exit_code == 0);
     const std::string expected = executable.string() + "\n-c\n" + std::to_string(source.size()) + "\nfirst\nsecond\n";

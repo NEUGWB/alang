@@ -79,14 +79,15 @@ static void test_generator_and_identifiers() {
 }
 
 static void test_keyword_operators() {
-    constexpr std::array<ExpectedToken, 5> expected = {{
+    constexpr std::array<ExpectedToken, 6> expected = {{
         {TokenType::Op, "and", 1, 1},
-        {TokenType::Op, "or", 1, 5},
-        {TokenType::Key, "not", 1, 8},
-        {TokenType::Key, "true", 1, 12},
-        {TokenType::Id, "value", 1, 17},
+        {TokenType::Op, "is", 1, 5},
+        {TokenType::Op, "or", 1, 8},
+        {TokenType::Key, "not", 1, 11},
+        {TokenType::Key, "true", 1, 15},
+        {TokenType::Id, "value", 1, 20},
     }};
-    expect_all("and or not true value", expected);
+    expect_all("and is or not true value", expected);
 
     constexpr std::array<ExpectedToken, 10> statement_keywords = {{
         {TokenType::Id, "print", 1, 1},

@@ -202,8 +202,10 @@ static void test_call_add() {
         iReturnValue(2),
     };
     vm.run();
-    if (!vm.current_thread()->error.empty())
-        printf("ERROR: %s\n", vm.current_thread()->error.c_str());
+    if (!vm.current_thread()->error.empty()) {
+        const std::string trace = vm.current_thread()->error.trace_text();
+        printf("ERROR: %s\n", trace.c_str());
+    }
     assert(vm.current_thread()->error.empty());
     assert(vm.current_thread()->stack.local(3).as_int() == 30);
     assert(vm.current_thread()->stack.local(1).as_int() == 10);
@@ -226,8 +228,10 @@ static void test_call_multi_ret() {
         iReturnValues(0, 2),
     };
     vm.run();
-    if (!vm.current_thread()->error.empty())
-        printf("ERROR: %s\n", vm.current_thread()->error.c_str());
+    if (!vm.current_thread()->error.empty()) {
+        const std::string trace = vm.current_thread()->error.trace_text();
+        printf("ERROR: %s\n", trace.c_str());
+    }
     assert(vm.current_thread()->error.empty());
     assert(vm.current_thread()->stack.local(2).as_int() == 5);
     assert(vm.current_thread()->stack.local(3).as_int() == 10);
@@ -267,7 +271,8 @@ static void test_conditional_jumps_evaluate_truthiness() {
         iHalt(),
     };
     invalid_vm.run();
-    assert(invalid_vm.current_thread()->error.find("number cannot be converted to bool") != std::string::npos);
+    assert(invalid_vm.current_thread()->error.trace_text().find("number cannot be converted to bool") !=
+           std::string::npos);
 }
 
 static void test_int64_arithmetic_and_comparison_precision() {
@@ -326,81 +331,50 @@ static void test_call_function_value() {
     assert(vm.current_thread()->stack.local(2).as_int() == 42);
 }
 
-static Value function_field(VM& vm, const Value& receiver, const char*& out_error) {
-    assert(receiver.is_int());
-    assert(receiver.as_int() == 40);
-    out_error = nullptr;
-    return vm.make_function(13, 1);
+static int add_method(VM& vm) {
+    Thread& thread = *vm.current_thread();
+    assert(thread.argument_count() == 2);
+    assert(thread.stack.local(0).is_int());
+    assert(thread.stack.local(1).is_int());
+    thread.stack.set_local(0, Value(thread.stack.local(0).as_int() + thread.stack.local(1).as_int()));
+    return 1;
 }
 
-static Value add_method(VM&, const Value& receiver, const Value* arguments, std::size_t argument_count,
-    const char*& out_error) {
-    assert(receiver.is_int());
-    assert(argument_count == 1);
-    assert(arguments != nullptr && arguments[0].is_int());
-    out_error = nullptr;
-    return Value(receiver.as_int() + arguments[0].as_int());
-}
-
-static const MemberDefinition& test_member_definition(ValueType type) {
-    static constexpr FieldDefinition fields[] = {
-        {"fun", function_field},
-    };
-    static constexpr MethodDefinition methods[] = {
-        {"add", add_method},
-    };
-    static constexpr MemberDefinition int_members = {
-        fields,
-        sizeof(fields) / sizeof(fields[0]),
-        methods,
-        sizeof(methods) / sizeof(methods[0]),
-    };
-    return type == ValueType::Int ? int_members : member_definition(type);
-}
-
-static void test_function_field_and_receiver_method() {
+static void test_primitive_class_method() {
     VM vm;
-    vm.function_prototypes.front().stack_size = 7;
-    vm.resolve_members = test_member_definition;
+    vm.function_prototypes.front().stack_size = 5;
+    Value method = vm.make_c_function(add_method, 2);
+    auto method_root = vm.gc.root(method);
+    vm.int_class->add_method(vm.make_string_value("add"), method.as_closure());
     vm.constants = {
         Value((int64_t)40),
         Value((int64_t)2),
-        Value((int64_t)1),
-        vm.make_string("fun"),
         vm.make_string("add"),
     };
     vm.code = {
         iLoadConst(0, 0),     // receiver = 40
         iLoadConst(1, 1),     // argument = 2
-        iMove(2, 0),          // base = receiver / return slot
-        iMove(3, 1),          // field function argument starts at base+1
-        iLoadConst(6, 3),     // member name = "fun"
-        iCallMember(2, 6, 1), // calls field value as fun(2), without receiver
+        iMove(2, 0),          // method local[0] = receiver / return slot
+        iMove(3, 1),          // method local[1] = explicit argument
+        iLoadConst(4, 2),     // member name = "add"
+        iCallMember(2, 4, 1), // method receives receiver without moving arguments
         iAdjustResults(2, 1),
-        iMove(4, 0),          // method local[0] = receiver
-        iMove(5, 1),          // method local[1] = explicit argument
-        iLoadConst(6, 4),     // member name = "add"
-        iCallMember(4, 6, 1), // method receives receiver 40 without moving arguments
-        iAdjustResults(4, 1),
         iHalt(),
-        iLoadConst(1, 2), // function field body: argument + 1
-        iAdd(0, 0, 1),
-        iReturnValue(0),
     };
 
     vm.run();
     assert(vm.current_thread()->error.empty());
-    assert(vm.current_thread()->stack.local(2).as_int() == 3);
-    assert(vm.current_thread()->stack.local(4).as_int() == 42);
+    assert(vm.current_thread()->stack.local(2).as_int() == 42);
 }
 
 static void test_dynamic_and_constant_name_lookup() {
     VM vm;
     vm.define_global("answer", Value(static_cast<std::int64_t>(42)));
+    vm.string_class->set_field(vm.make_string_value("marker"), Value(static_cast<std::int64_t>(5)));
     vm.constants = {
         vm.make_string("answer"),
-        vm.make_string("size"),
-        vm.make_string("hello"),
+        vm.make_string("marker"),
+        Value::from_class(vm.string_class),
     };
     vm.code = {
         iLoadConst(0, 0),
@@ -641,7 +615,7 @@ static void test_thread_run_keeps_runtime_error_on_worker() {
     assert(result_count == 0);
     assert(thread->state == ThreadState::Dead);
     assert(thread->closure == nullptr);
-    assert(thread->error.view() == "division by zero");
+    assert(thread->error.get()->trace_text() == "division by zero");
     assert(vm.current_thread() == vm.main_thread);
     assert(vm.main_thread->error.empty());
     assert(vm.main_thread->stack.size() == 0);
@@ -735,7 +709,7 @@ int main() {
     test_conditional_jumps_evaluate_truthiness();
     test_int64_arithmetic_and_comparison_precision();
     test_call_function_value();
-    test_function_field_and_receiver_method();
+    test_primitive_class_method();
     test_dynamic_and_constant_name_lookup();
     test_host_call_api();
     test_host_call_flexible_arity();

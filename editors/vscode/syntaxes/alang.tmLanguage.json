@@ -119,7 +119,7 @@
                 },
                 {
                     "name": "keyword.operator.word.alang",
-                    "match": "\\b(?:and|not|or)\\b"
+                    "match": "\\b(?:and|is|not|or)\\b"
                 },
                 {
                     "name": "constant.language.alang",

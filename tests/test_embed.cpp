@@ -79,6 +79,9 @@ int main() {
     Handle base = runtime.create_class("CppCreatedBaseClass");
     assert(runtime.add_method(base, "host_defined_method", host_method));
     Handle derived = runtime.create_class("CppCreatedDerivedClass", base);
+    Handle inherits = runtime.member(derived, "inherits");
+    CallResult inherits_base = runtime.call(inherits, {base});
+    assert(inherits_base && inherits_base.values.size() == 1 && inherits_base.values[0].as_bool());
     Handle object = runtime.new_instance(derived);
     assert(runtime.set_member(object, "start", runtime.integer(40)));
     runtime.collect_garbage();
@@ -101,14 +104,24 @@ int main() {
     assert(doubled && doubled.values.size() == 1);
     expect_int(doubled.values[0], 42);
 
+    Handle text = runtime.string("hello");
+    CallResult text_size = runtime.call_method(text, "size");
+    assert(text_size && text_size.values.size() == 1);
+    expect_int(text_size.values[0], 5);
+    CallResult substring = runtime.call_method(text, "sub", {runtime.integer(1), runtime.integer(3)});
+    assert(substring && substring.values.size() == 1);
+    assert(substring.values[0].as_string() == "ell");
+
     Handle stored_global = runtime.global("very_long_global_name");
     expect_int(stored_global, 30);
 
     CallResult failed = runtime.call(fail);
     assert(!failed);
     assert(failed.error.valid());
+    assert(failed.error.is_error());
     runtime.collect_garbage();
     assert(failed.error_message().find("division by zero") != std::string_view::npos);
+    assert(failed.error_trace().find("stack traceback:") != std::string::npos);
 
     // The VM error is transferred into a rooted Handle, so one failed call
     // does not poison later independent host calls.

@@ -300,18 +300,6 @@ int builtin_string_split_next(VM& vm) {
     return 1;
 }
 
-} // namespace
-
-Value string_size_member(VM&, const Value& receiver, const char*& out_error) {
-    out_error = nullptr;
-    const std::size_t size = receiver.as_string_view().size();
-    if (size > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) {
-        out_error = "string size does not fit in int";
-        return Value::null();
-    }
-    return Value(static_cast<std::int64_t>(size));
-}
-
 Value string_sub_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
     const char*& out_error) {
     if (argument_count < 1 || argument_count > 2) {
@@ -663,16 +651,76 @@ Value string_to_number_member(VM&, const Value& receiver, const Value*, std::siz
     return Value(floating);
 }
 
+using StringMethod = Value (*)(VM&, const Value&, const Value*, std::size_t, const char*&);
+
+template <StringMethod method> int builtin_string_method(VM& vm) {
+    Thread& thread = *vm.current_thread();
+    const std::size_t argument_count = thread.argument_count();
+    if (argument_count == 0 || !thread.stack.local(0).is_string()) {
+        string_runtime_error(vm, "string method receiver must be string");
+        return 0;
+    }
+
+    const Value receiver = thread.stack.local(0);
+    const std::size_t explicit_count = argument_count - 1;
+    const Value* arguments = explicit_count == 0 ? nullptr : &thread.stack.local(1);
+    const char* error = nullptr;
+    const Value result = method(vm, receiver, arguments, explicit_count, error);
+    if (error != nullptr) {
+        string_runtime_error(vm, error);
+        return 0;
+    }
+    thread.stack.set_local(0, result);
+    return 1;
+}
+
+int builtin_string_size(VM& vm) {
+    Thread& thread = *vm.current_thread();
+    if (thread.argument_count() != 1 || !thread.stack.local(0).is_string()) {
+        string_runtime_error(vm, "string.size expects no arguments");
+        return 0;
+    }
+
+    const std::size_t size = thread.stack.local(0).as_string_view().size();
+    if (size > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) {
+        string_runtime_error(vm, "string size does not fit in int");
+        return 0;
+    }
+    thread.stack.set_local(0, Value(static_cast<std::int64_t>(size)));
+    return 1;
+}
+
+void add_string_method(VM& vm, ClassObject& class_value, const char* name, CFunction method) {
+    Value callable = vm.make_c_function(method);
+    auto callable_root = vm.gc.root(callable);
+    class_value.add_method(vm.make_string_value(name), callable.as_closure());
+}
+
+} // namespace
+
 void register_string(VM& vm) {
     const StringValue class_name = vm.make_string_value(STRING_GLOBAL_NAME);
     auto name_root = vm.gc.root(class_name.as_value());
-    Value string_class = Value::from_class(vm.allocate<ClassObject>(class_name, false));
+    Value string_class = Value::from_class(vm.make_class(class_name, false));
     auto class_root = vm.gc.root(string_class);
+    vm.string_class = string_class.as_class();
     ClassObject& class_value = *string_class.as_class();
     add_static_string_function(vm, class_value, "concat", builtin_string_concat, 0);
     add_static_string_function(vm, class_value, "join", builtin_string_join, 2);
     add_static_string_function(vm, class_value, "format", builtin_string_format, 1);
     add_static_string_function(vm, class_value, "from", builtin_string_from, 1);
+    add_string_method(vm, class_value, "size", builtin_string_size);
+    add_string_method(vm, class_value, "sub", builtin_string_method<string_sub_member>);
+    add_string_method(vm, class_value, "find", builtin_string_method<string_find_member>);
+    add_string_method(vm, class_value, "rfind", builtin_string_method<string_rfind_member>);
+    add_string_method(vm, class_value, "replace", builtin_string_method<string_replace_member>);
+    add_string_method(vm, class_value, "split", builtin_string_method<string_split_member>);
+    add_string_method(vm, class_value, "starts_with", builtin_string_method<string_starts_with_member>);
+    add_string_method(vm, class_value, "ends_with", builtin_string_method<string_ends_with_member>);
+    add_string_method(vm, class_value, "lower", builtin_string_method<string_lower_member>);
+    add_string_method(vm, class_value, "upper", builtin_string_method<string_upper_member>);
+    add_string_method(vm, class_value, "trim", builtin_string_method<string_trim_member>);
+    add_string_method(vm, class_value, "to_number", builtin_string_method<string_to_number_member>);
     vm.define_global(STRING_GLOBAL_NAME, string_class);
 }
 

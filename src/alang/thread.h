@@ -1,8 +1,8 @@
 #pragma once
 
+#include "alang/error.h"
 #include "alang/slot_buffer.h"
 #include "alang/stack.h"
-#include "alang/value.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -52,7 +52,7 @@ struct Thread final : ObjectInstance {
     ThreadState state;
     SlotBuffer<FrameInfo, 16> call_stack;
     std::unordered_map<std::size_t, UpvalueObject*> open_upvalues;
-    StringValue error;
+    ThreadError error;
     int ip{0};
     Stack stack;
     int vararg_base{0};
@@ -75,11 +75,13 @@ struct Thread final : ObjectInstance {
 
     void set_error(std::string_view message);
 
+    void set_error(ErrorObject* value) noexcept { error.set(value); }
+
     ClosureObject* current_closure() const noexcept { return call_stack.empty() ? nullptr : call_stack.back().closure; }
 
     std::size_t argument_count() const noexcept { return call_stack.empty() ? 0 : call_stack.back().argument_count; }
 
-    void clear_error() noexcept { error = StringValue{}; }
+    void clear_error() noexcept { error.clear(); }
 };
 
 void register_thread(VM& vm);

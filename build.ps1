@@ -45,6 +45,8 @@ $librarySources = @(
     "compiler.cpp",
     "value.cpp",
     "gc.cpp",
+    "type.cpp",
+    "error.cpp",
     "thread.cpp",
     "stack.cpp",
     "vm.cpp",

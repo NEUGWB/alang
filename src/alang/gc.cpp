@@ -97,7 +97,17 @@ void GarbageCollector::pop_temporary_root(Object* object) noexcept {
 void GarbageCollector::trace_roots() {
     mark(vm.host_unit);
     mark(vm.globals);
+    mark(vm.null_class);
+    mark(vm.bool_class);
+    mark(vm.int_class);
+    mark(vm.float_class);
+    mark(vm.function_class);
+    mark(vm.c_function_class);
+    mark(vm.string_class);
+    mark(vm.bytes_class);
+    mark(vm.class_class);
     mark(vm.thread_class);
+    mark(vm.error_class);
     mark(vm.main_thread);
     mark(vm.current_thread());
     for (const Value* value : vm.host_roots) {

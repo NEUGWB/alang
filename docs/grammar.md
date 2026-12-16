@@ -85,14 +85,14 @@ Identifier      = IdentifierStart, { IdentifierBody } ;
 2. 否则，存在于 `KEYWORDS` 时生成 `Key`；
 3. 两张表都不存在时生成 `Id`。
 
-当前 `KEYWORD_OPERATORS` 包含 `and` 和 `or`。它们仍采用标识符的字符规则扫描，但进入解析器时与符号运算符一样都是 `Op`。这样解析器只需处理一种运算符 Token，以后也可以直接向该表添加其他关键字运算符。
+当前 `KEYWORD_OPERATORS` 包含 `and`、`is` 和 `or`。它们仍采用标识符的字符规则扫描，但进入解析器时与符号运算符一样都是 `Op`。这样解析器只需处理一种运算符 Token，以后也可以直接向该表添加其他关键字运算符。
 
 当前关键字如下：
 
 ```text
 and break class const continue
 else elseif extends false fn for fun if in
-let new not null or
+is let new not null or
 return true var while yield
 ```
 
@@ -216,6 +216,7 @@ UnaryOp        = "+" | "-" | "~" | "!" ;
 BinaryOp       = "+" | "-" | "*" | "/" | "//" | "%"
                | "&" | "|" | "~" | "<<" | ">>"
                | "==" | "!=" | "<" | "<=" | ">" | ">="
+               | "is"
                | "and" | "or" ;
 Postfix        = Primary, { MemberAccess | CallArguments } ;
 MemberAccess   = ".", Identifier ;
@@ -248,7 +249,7 @@ Literal        = Number | String | "null" | "true" | "false" ;
 | 6 | `&` | 左 | `(6, 6)` |
 | 5 | `~` | 左 | `(5, 5)` |
 | 4 | `|` | 左 | `(4, 4)` |
-| 3 | `== != < <= > >=` | 左 | `(3, 3)` |
+| 3 | `== != < <= > >= is` | 左 | `(3, 3)` |
 | 2 | `and` | 左 | `(2, 2)` |
 | 1 | `or` | 左 | `(1, 1)` |
 
@@ -544,7 +545,15 @@ VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任�
 
 需要“加载并立即执行”的 C++ 便利操作由 AUX 层的 `alang::aux::dostring(vm, source)` 和 `alang::aux::dofile(vm, filename)` 提供；二者分别调用对应的 VM load API，再通过普通 `VM::call` 执行 chunk，实际返回值留在当前 Thread 栈上。每次加载拥有独立的 `CompiledUnit` 和 chunk local，只与当前 VM 共享 globals；执行完毕后若没有返回的 closure、Class method 或其他可达值间接引用该单元，下一次 GC 会自动回收整份代码和元数据。
 
-源码位置沿 `Token -> AST -> Compiler -> VM` 传递。AST 的表达式、语句和 Class method 保存起始行列；`CompiledUnit::source_name` 保存一次文件名或虚拟来源名，每个 `FunctionPrototype` 保存诊断名称，`FunctionPrototype::lines` 则与其 `code` 一一对应，`lines[pc]` 是该字节码的源码行。单变量声明右侧直接出现的函数使用变量名作为诊断名称，因此 `fun leaf() {}` 与等价的 `var leaf = fun() {}` 都显示为 `leaf`；Class method 使用 `ClassName.methodName`，其他匿名函数显示其匿名原型编号。真实文件 chunk 使用传给加载器的文件名，CLI `-c` 和未显式命名的 `VM::loadstring` 使用上述递增临时名。字节码反汇编会同时输出 source name、函数诊断名称和每条指令的行号。运行时错误首行使用正在执行的 unit、function 和 `ip` 还原为 `source:line: message`，随后按当前帧到最外层调用者的顺序输出 `stack traceback`；chunk 显示为 `in chunk`，命名函数显示为 `in function 'name'`，CFunction 边界显示为 `[C]: in cfunction@0x...`。调用栈在错误展开前生成，因此 worker Thread 进入 `Dead` 并清空执行栈后仍可从其 `error` 读取完整 traceback；没有源码元数据的宿主手写字节码继续只输出原错误文本。列、完整 source span 和 CFunction 的注册名称仍留待后续诊断模型实现。
+源码位置沿 `Token -> AST -> Compiler -> VM` 传递。AST 的表达式、语句和 Class method 保存起始行列；`CompiledUnit::source_name` 保存一次文件名或虚拟来源名，每个 `FunctionPrototype` 保存诊断名称，`FunctionPrototype::lines` 则与其 `code` 一一对应，`lines[pc]` 是该字节码的源码行。单变量声明右侧直接出现的函数使用变量名作为诊断名称，因此 `fun leaf() {}` 与等价的 `var leaf = fun() {}` 都显示为 `leaf`；Class method 使用 `ClassName.methodName`，其他匿名函数显示其匿名原型编号。真实文件 chunk 使用传给加载器的文件名，CLI `-c` 和未显式命名的 `VM::loadstring` 使用上述递增临时名。字节码反汇编会同时输出 source name、函数诊断名称和每条指令的行号。
+
+运行时失败统一保存为内置 `error` Class 的 `ErrorObject`，而不是把字符串压回值栈。对象的 `message` 字段只含原始消息，内部 `frames` 保存从出错帧到最外层调用者的稳定结构化快照；`trace()` 按需返回 `source:line: message` 与 `stack traceback` 组成的完整字符串。chunk 显示为 `in chunk`，命名函数显示为 `in function 'name'`，CFunction 边界显示为 `[C]: in cfunction@0x...`。调用栈在错误展开前复制，因此 worker Thread 进入 `Dead` 并清空执行栈后仍可读取 Error；没有源码元数据的宿主手写字节码只输出原始消息。`error.raise(message)` 是普通静态 CFunction，接受 String 并立即创建 Error、捕获当前调用栈、终止调用链；它也可以重新抛出已有 Error，此时若 Error 已有 frames 就保留最初现场。`raise` 不是关键字，不存在专用 AST 或字节码。当前尚无 `try/catch/finally`，因此脚本不能在同一调用链中捕获错误。列、完整 source span 和 CFunction 的注册名称仍留待后续诊断模型实现。
+
+global `type(value)` 返回描述该值运行时类型的 Class，而不是字符串。VM 默认暴露基本类型 Class `bool`、`int`、`float`、`function`、`cfunction`、`string`、`bytes` 和 `class_t`；短字符串与堆字符串都返回同一个由 `register_string` 注册的 `string` Class，CFunction 的 `cfunction` Class 继承 `function`，Class 值自身的类型是 `class_t`。ObjectInstance 返回它实际持有的 Class，因此 `type(new Child) == Child`；`error`、`thread` 和可选的 `array` 等原生 Object 也自然返回各自注册的 Class。Null 对应一个内部 `null_t` Class，但该名字不放入 globals；`type(null)` 仍可取得这个 Class，用 `== null` 通常更直接。
+
+`value is Type` 是与比较运算符同优先级的二元运算，右操作数必须求值得到 Class。它把值的实际 Class 沿单继承链向上匹配，因此 `err is error`、`new Child is Base`、`'text' is string` 都成立，`null is string` 安全地返回 `false`。右操作数不是 Class 才会产生运行时错误；例如 `1 is 1` 非法。由于 `null_t` 不公开，通常不写 `null is null_t`，但 `null is type(null)` 仍为真。
+
+每个通过运行时标准入口创建的 Class 都有静态函数字段 `inherits`，用 `Child.inherits(Base)` 判断 Child 是否等于或派生自 Base；它只检查 Class 继承关系，不检查普通值。该字段是捕获所属 Class 的普通 CFunction，不接收隐式 receiver，参数必须是一个 Class。脚本定义、内置注册和嵌入 API 创建 Class 时都统一使用 `VM::make_class`，从而保证该字段存在；底层原生扩展也应使用此入口，而不是直接 `allocate<ClassObject>`。
 
 `src/alang/array.h` 提供可选的原生 Class `array`。裸 `VM` 不认识数组；宿主应在编译使用数组的脚本前显式执行 `register_array(vm)`，由扩展自行向 globals 注册类型，不修改 VM 实现。数组由 `array.create(values...)` 创建，初始元素按实参顺序保存，零参数时仍创建空数组；`array.from(iterable)` 依照统一迭代器协议把每轮第一个返回值收集到新数组。实例提供 `push(value)`、`extend(iterable)`、`pop()`、`set(index, value)`、`get(index)`、`size()`、`find(value)`、`find_if(predicate)`、`insert(index, value)`、`remove_at(index)`、`remove_if(predicate)`、`resize(size)`、`clear()`、`tostring()`、`sort([less])` 和 `sort_by(key)`。`push`、`extend`、`insert` 原地修改且不返回值；`extend` 接受任意 iterable，自身扩展自身时复制调用开始时的元素；`pop` 删除并返回末尾元素，空数组上调用会报错；`remove_at(index)` 按下标删除并返回指定元素；`remove_if(predicate)` 删除所有谓词为真的元素并返回删除数量。`find(value)` 使用 `==` 查找，`find`、`find_if` 都返回首个匹配元素的 0 基下标，未找到返回 `null`；predicate 接收一个元素，其第一个返回值按普通布尔转换规则处理，零返回值等价于 `null`。`find_if` 和 `remove_if` 的 predicate 及 `find` 的相等比较元方法不得改变数组长度。`insert` 的合法下标范围是 `0..size`，其余基于元素的下标要求是范围内的非负 `Int`。`set` 只替换已有元素，追加使用 `push`。`resize` 缩小时释放被移除的值，扩大时用 `null` 填充新位置。`tostring()` 返回 `[value1, value2]` 形式的浅层字符串，各元素使用与 `print` 相同的表示；嵌套 Array 暂不递归展开，后续可改为统一的字符串转换元方法。`sort()` 使用语言的 `<` 比较规则原地升序排列，`sort(less)` 则调用 `less(left, right)` 判断前者是否应排在后者之前，因此可以定义降序或其他顺序；`sort_by(key)` 先按原顺序对每个元素恰好调用一次 `key(value)`，缓存其第一个返回值，再使用这些 key 的 `<` 做排序，适合计算成本较高的映射。三种形式底层都使用 `std::stable_sort`，在比较规则或 key 下等价的元素保持原有先后顺序；key 函数不得改变目标数组长度。Array 自身实现 `==`、`<` 和 `<=` 元方法：相等比较要求长度相同且元素逐项 `==`，顺序比较逐项使用元素的 `<`，等价前缀之后由长度决定，因此 `!=`、`>` 和 `>=` 也自然获得字典序语义；与非 Array 比较是否相等为 `false`，顺序比较则报错。数组可保存任意 `Value`，变量复制数组时共享同一实例。Array 原生实现 `__iter`，所以可以直接写 `for value in arrayValue { ... }`；每次进入循环都会创建独立的 CFunction iterator closure，其 closed upvalue 保存目标 Array 和从 0 开始的当前下标，因此嵌套遍历互不干扰，数组中的真实 `null` 也会正常产出。`array.create` 与 `array.from` 是 Class 静态 CFunction 字段，不接收 receiver；其余操作是实例 method，VM 会把 Array Object 放入参数 0。原生实例沿用普通 Object 的成员分派，但由宿主派生的 `ArrayObject` 保存实际数据；`new array` 会在运行时报错，避免生成不带原生存储的普通 `ObjectInstance`。
 
@@ -634,9 +643,13 @@ fun outer(start) {
 
 ### 12.3 内置成员协议
 
-成员名以普通字符串 `Value` 保存在当前函数的常量池中，并与同内容的字符串字面量或 global 名复用。静态字段访问生成融合的 `GetMemberConst`，避免额外的 `LoadConst`；通用 `GetMember` 从寄存器取得动态名字。成员调用的固定实参数量直接编码在 `CallMember`/`CallMemberVararg` 指令中，不再属于成员名称元数据。内置类型的每种 `ValueType` 对应一份 `MemberDefinition`，其中分别保存 `fields` 和 `methods` 两个数组；执行时先查字段数组，再查方法数组。该机制不依赖接收者必须是堆对象，因此 `Int`、`Bool` 等基本类型以后也可以直接提供成员定义。
+成员名以普通字符串 `Value` 保存在当前函数的常量池中，并与同内容的字符串字面量或 global 名复用。静态字段访问生成融合的 `GetMemberConst`，避免额外的 `LoadConst`；通用 `GetMember` 从寄存器取得动态名字。成员调用的固定实参数量直接编码在 `CallMember`/`CallMemberVararg` 指令中，不再属于成员名称元数据。
 
-用户定义 Object 使用同样的字段优先规则，但成员数据来自运行时对象：`ValueFields`（即以 `StringValue` 为键、`Value` 为值的 `std::unordered_map`）保存在 Object 上，以 `StringValue` 为键、`ClosureObject*` 为值的 methods map 分别保存在继承链中的各个 Class 上。`SetMember` 会覆盖已有 Object field，或者按名称动态创建一个新 field。
+每种运行时值都由 `VM::type_of` 对应到实际负责成员分派的 Class。基础值仍保持紧凑表示，不会为了访问成员临时包装成 Object：Int 直接查 `int` Class，Bool 查 `bool` Class，短字符串和堆字符串共同查 `string` Class。ObjectInstance 则返回自身持有的最具体 Class。原先按 `ValueType` 切换的独立成员描述表已删除，因此基础类型、原生 Object 和脚本 Object 共用 Class 的继承与查找逻辑。
+
+Class 分开保存两类成员：`fields` 是从 Class 值本身访问的动态静态成员；`methods` 是自动接收实例值作为参数 0 的实例方法。methods 沿单继承链查找。运行时目前没有 property/getter 协议；需要计算结果的成员统一写成零参数 method，例如 `text.size()`。
+
+用户定义 Object 的动态字段来自实例自己的 `ValueFields`（即以 `StringValue` 为键、`Value` 为值的 `std::unordered_map`），methods 则保存在继承链中的各个 Class 上。实例读取顺序为“Object field → Class method”；只读取 method 会提示必须调用。`SetMember` 会覆盖已有 Object field，或者按名称动态创建一个新 field。基础值不能动态写 field，只能查找对应 Class 的 method。
 
 当前使用 STL 哈希表只是实现阶段的过渡方案。空表在 MSVC 下仍有显著的对象大小和默认构造分配成本；实测数据、自有开放寻址 hash map 的目标以及迁移约束记录在[实现路线图](roadmap.md#stl-空容器成本与自有-hash-map)中。
 
@@ -654,7 +667,7 @@ print(Counter.combine(20, 22))
 
 `ClassObject` 与 `ObjectInstance` 是并列的运行时对象，而不是 C++ 类型层面的继承关系。语言层继承由 `ClassObject::base` 表示；`ObjectInstance` 只引用其最具体的 `class_value`。Class 与 Object 共享 `ValueFields` 容器及字段查找、赋值辅助函数，但 Class 静态字段和 Object 实例字段仍是两套空间。它们之间的引用由追踪式 GC 扫描，不再要求析构函数逐项释放。
 
-字段读取函数只接收对象并返回字段 `Value`，字段值可以是任意类型。字段与方法同名时字段优先；若这个字段是 `Function`，它会作为 method override 调用并自动把 `obj` 放入参数 0。不与 method 同名的函数字段是普通 callback，只接收调用处写出的参数。两种路径都按各自包含或不包含 receiver 的帧布局宽松绑定参数。
+Object field 可以保存任意 Value。字段与方法同名时字段优先；若这个字段是 `Function`，它会作为 method override 调用并自动把 `obj` 放入参数 0。不与 method 同名的函数字段是普通 callback，只接收调用处写出的参数。两种路径都按各自包含或不包含 receiver 的帧布局宽松绑定参数。
 
 每个 VM 默认注册一个不可 `new` 的 global Class `string`，提供以下静态函数：
 
@@ -663,7 +676,7 @@ print(Counter.combine(20, 22))
 - `string.format(format, values...)`：使用 `{0}`、`{1}` 等数字索引插入 Value 的普通文本表示；`{{` 和 `}}` 分别产生字面量花括号。非法占位符或参数不足时填入 `null`；未配对的花括号按字面量保留；
 - `string.from(value)`：使用与 `print` 相同的普通文本表示显式转换任意 Value；传入 String 时直接返回原值。
 
-String 值当前提供只读字段 `size`，返回字节长度的 `Int`，以及以下成员方法：
+String 值提供 `size()` method，返回字节长度的 `Int`，以及以下成员方法：
 
 - `sub(start[, end])`：从 `start` 截取到包含端点 `end`；省略 `end` 时截取到末尾；
 - `find(needle[, start])`：从 `start` 向后查找，默认从 `0` 开始；
@@ -706,7 +719,7 @@ String 值当前提供只读字段 `size`，返回字节长度的 `Int`，以及
 - `==` 和 `!=` 支持全部当前 Value 类型；
 - 函数、Class 和 Object 相等比较使用各自的堆对象身份；调用非函数值会产生运行时错误；ClosureObject 调用不因实参与形参数量不同而报错，具体内置成员仍可自行检查参数数量和类型；
 - 编译器报告变量重复声明和未声明变量；
-- VM 运行错误通过 `vm.current_thread()->set_error(...)` 写入当前 thread 的 GC 字符串；内置 `print` 通过标准 C++ `std::cout` 将值的普通文本写入标准输出，不附加类型前缀。VM 不保存输出副本；测试在 VM 外部临时替换 `std::cout` 的 `streambuf`，直接检查 `print` 实际产生的输出。该捕获方式仅使用标准 C++ I/O API，不依赖平台文件描述符。
+- VM 运行错误通过 `vm.current_thread()->set_error(...)` 创建当前 thread 持有的 GC `ErrorObject`；内置 `print` 通过标准 C++ `std::cout` 将值的普通文本写入标准输出，不附加类型前缀。VM 不保存输出副本；测试在 VM 外部临时替换 `std::cout` 的 `streambuf`，直接检查 `print` 实际产生的输出。该捕获方式仅使用标准 C++ I/O API，不依赖平台文件描述符。
 
 ### Thread 执行状态
 

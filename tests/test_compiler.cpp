@@ -126,7 +126,7 @@ static void assert_bool_runtime_error(std::string_view filename) {
     VM vm;
     assert(!dofile(vm, filename));
 
-    assert(vm.current_thread()->error.find("number cannot be converted to bool") != std::string::npos);
+    assert(vm.current_thread()->error.trace_text().find("number cannot be converted to bool") != std::string::npos);
 }
 
 static void test_number_cannot_convert_to_bool() {
@@ -310,7 +310,7 @@ return holder, fail
 
     ArrayObject* holder = static_cast<ArrayObject*>(vm.current_thread()->stack.at(chunk).as_instance());
     assert(vm.call(chunk + 1) == false);
-    assert(vm.current_thread()->error.find("division by zero") != std::string::npos);
+    assert(vm.current_thread()->error.trace_text().find("division by zero") != std::string::npos);
     assert(holder->elements.size() == 1);
     ClosureObject* saved = holder->elements[0].as_closure();
     assert(saved->upvalue_count == 1);
@@ -662,7 +662,7 @@ static void test_variadic_c_functions_and_methods() {
         "3", "object of Collector", "7", // explicit forwarding adds one receiver exactly once
         "9", "10",                       // a nested call does not replace the caller's ...
         "2", "9", "10",
-        "bcd", // native MethodDefinition calls also accept expanded ...
+        "bcd", // native Class methods also accept expanded ...
     };
     assert(output.lines() == expected);
 }
@@ -1149,14 +1149,14 @@ static void test_bitwise_and_unary_metamethods() {
 static void assert_function_runtime_error(std::string_view filename, const std::string& expected_error) {
     VM vm;
     assert(!dofile(vm, filename));
-    assert(vm.current_thread()->error.find(expected_error) != std::string::npos);
+    assert(vm.current_thread()->error.trace_text().find(expected_error) != std::string::npos);
 }
 
 static void assert_array_runtime_error(std::string_view filename, const std::string& expected_error) {
     VM vm;
     register_array(vm);
     assert(!dofile(vm, filename));
-    assert(vm.current_thread()->error.find(expected_error) != std::string::npos);
+    assert(vm.current_thread()->error.trace_text().find(expected_error) != std::string::npos);
 }
 
 static void test_multiple_compile_chunks() {
@@ -1641,9 +1641,10 @@ static void test_source_locations_and_loadstring_names() {
 
     const int failing = vm.loadstring("var value = 1\nreturn value / 0");
     assert(!vm.call(failing));
-    assert(vm.current_thread()->error.find("<dostring:3>:2: division by zero") != std::string::npos);
+    assert(vm.current_thread()->error.get()->trace_text().find("<dostring:3>:2: division by zero") !=
+           std::string::npos);
 
-    vm.current_thread()->error = {};
+    vm.current_thread()->clear_error();
     vm.current_thread()->stack.truncate(0);
     const std::filesystem::path file =
         std::filesystem::path(__FILE__).parent_path() / "scripts" / "compiler" / "loader_target.al";
@@ -1660,12 +1661,12 @@ static void test_source_locations_and_loadstring_names() {
     assert(trace_unit.function_prototypes[2].name == "middle");
     assert(trace_unit.function_prototypes[3].name == "outer");
     assert(!trace_vm.call(trace_chunk));
-    assert_nested_runtime_trace(trace_vm.current_thread()->error.view(), trace_file.string());
+    assert_nested_runtime_trace(trace_vm.current_thread()->error.get()->trace_text(), trace_file.string());
 
     VM native_vm;
     const int native_chunk = native_vm.loadstring("loadfile(1)", "native_trace.al");
     assert(!native_vm.call(native_chunk));
-    const std::string_view native_trace = native_vm.current_thread()->error.view();
+    const std::string native_trace = native_vm.current_thread()->error.get()->trace_text();
     assert(native_trace.find("native_trace.al:1: loadfile: first argument must be string") == 0);
     assert(native_trace.find("stack traceback:\n    [C]: in cfunction@0x") != std::string_view::npos);
     assert(native_trace.find("native_trace.al:1: in chunk") != std::string_view::npos);
@@ -1676,7 +1677,104 @@ static void test_source_locations_and_loadstring_names() {
     int result_count = 0;
     assert(!worker_vm.run(worker, result_count));
     assert(worker->state == ThreadState::Dead);
-    assert_nested_runtime_trace(worker->error.view(), trace_file.string());
+    assert_nested_runtime_trace(worker->error.get()->trace_text(), trace_file.string());
+}
+
+static void test_type_system_and_error_objects() {
+    VM type_vm;
+    const auto assert_type_global = [&type_vm](std::string_view name, ClassObject* expected) {
+        const Value* value = type_vm.find_global(name);
+        assert(value != nullptr && value->is_class() && value->as_class() == expected);
+    };
+    assert_type_global("bool", type_vm.bool_class);
+    assert_type_global("int", type_vm.int_class);
+    assert_type_global("float", type_vm.float_class);
+    assert_type_global("function", type_vm.function_class);
+    assert_type_global("cfunction", type_vm.c_function_class);
+    assert_type_global("string", type_vm.string_class);
+    assert_type_global("bytes", type_vm.bytes_class);
+    assert_type_global("class_t", type_vm.class_class);
+    assert(type_vm.find_global("null_t") == nullptr);
+    assert(type_vm.type_of(Value::null()) == type_vm.null_class);
+    Value bytes = Value::from_bytes(type_vm.allocate<BytesObject>());
+    auto bytes_root = type_vm.gc.root(bytes);
+    assert(type_vm.type_of(bytes) == type_vm.bytes_class);
+    const int type_chunk = type_vm.loadstring(
+        "class Base {}\n"
+        "class Child extends Base {}\n"
+        "fun script_function() {}\n"
+        "var value = new Child\n"
+        "return value is Child, value is Base, Child.inherits(Base), Base.inherits(Child), "
+        "Child.inherits(Child), type(value) == Child, 'text' is string, type('text') == string, "
+        "1 is int, 1.5 is float, true is bool, null is string, null is type(null), "
+        "script_function is function, print is cfunction, print is function, "
+        "Child is class_t, type(Child) == class_t, type(error) == class_t, "
+        "cfunction.inherits(function), function.inherits(cfunction)");
+    assert(type_vm.call(type_chunk));
+    constexpr bool expected_types[] = {
+        true, true, true, false, true,
+        true, true, true,
+        true, true, true, false, true,
+        true, true, true,
+        true, true, true,
+        true, false,
+    };
+    for (std::size_t index = 0; index < std::size(expected_types); ++index) {
+        assert(type_vm.current_thread()->stack.at(type_chunk + static_cast<int>(index)).as_bool() ==
+               expected_types[index]);
+    }
+
+    VM error_vm;
+    const int failing = error_vm.loadstring(R"(
+fun leaf() {
+    error.raise('explicit failure')
+}
+leaf()
+)",
+        "raise_test.al");
+    assert(!error_vm.call(failing));
+    ErrorObject* raised = error_vm.current_thread()->error.get();
+    assert(raised != nullptr);
+    assert(raised->class_value == error_vm.error_class);
+    assert(raised->message() == "explicit failure");
+    assert(raised->frames.size() == 3);
+    const std::string trace = raised->trace_text();
+    assert(trace.find("raise_test.al:3: explicit failure") == 0);
+    assert(trace.find("raise_test.al:3: in function 'leaf'") != std::string::npos);
+    assert(trace.find("raise_test.al:5: in chunk") != std::string::npos);
+
+    const Value raised_value = error_vm.current_thread()->error.as_value();
+    error_vm.define_global("raised", raised_value);
+    error_vm.current_thread()->clear_error();
+    error_vm.current_thread()->stack.truncate(0);
+    const int inspect = error_vm.loadstring("return raised is error, raised.message, raised.trace()");
+    assert(error_vm.call(inspect));
+    assert(error_vm.current_thread()->stack.at(inspect).as_bool());
+    assert(error_vm.current_thread()->stack.at(inspect + 1).as_string_view() == "explicit failure");
+    assert(error_vm.current_thread()->stack.at(inspect + 2).as_string_view() == trace);
+
+    error_vm.current_thread()->stack.truncate(0);
+    const int rethrow = error_vm.loadstring("error.raise(raised)", "rethrow_test.al");
+    assert(!error_vm.call(rethrow));
+    assert(error_vm.current_thread()->error.get() == raised);
+    assert(error_vm.current_thread()->error.trace_text() == trace);
+
+    VM invalid_vm;
+    const int invalid = invalid_vm.loadstring("error.raise(1)");
+    assert(!invalid_vm.call(invalid));
+    assert(invalid_vm.current_thread()->error.message() == "error.raise expects string or error");
+
+    invalid_vm.current_thread()->clear_error();
+    invalid_vm.current_thread()->stack.truncate(0);
+    const int invalid_is = invalid_vm.loadstring("return 1 is 1");
+    assert(!invalid_vm.call(invalid_is));
+    assert(invalid_vm.current_thread()->error.message() == "right operand of 'is' must be class, got int");
+
+    invalid_vm.current_thread()->clear_error();
+    invalid_vm.current_thread()->stack.truncate(0);
+    const int invalid_type = invalid_vm.loadstring("type()");
+    assert(!invalid_vm.call(invalid_type));
+    assert(invalid_vm.current_thread()->error.message() == "type expects 1 argument");
 }
 
 static void assert_compile_error(std::string_view filename, std::string_view expected_error = {}) {
@@ -1748,6 +1846,7 @@ int main() {
     test_builtin_loaders();
     test_compiled_unit_lifetime_and_function_local_code();
     test_source_locations_and_loadstring_names();
+    test_type_system_and_error_objects();
     test_vm_globals();
     test_builtin_print();
     test_builtin_array();
@@ -1803,7 +1902,8 @@ int main() {
     assert_function_runtime_error("compiler/runtime_errors/missing_int_member.al", "int has no member 'size'");
     assert_function_runtime_error("compiler/runtime_errors/read_method.al",
         "member 'sub' is a method and must be called");
-    assert_function_runtime_error("compiler/runtime_errors/call_field.al", "member 'size' is not callable");
+    assert_function_runtime_error("compiler/runtime_errors/call_field.al",
+        "member 'size' is a method and must be called");
     assert_function_runtime_error("compiler/runtime_errors/sub_too_few_arguments.al",
         "string.sub expects 1 or 2 arguments");
     assert_function_runtime_error("compiler/runtime_errors/sub_too_many_arguments.al",

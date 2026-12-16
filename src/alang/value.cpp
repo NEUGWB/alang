@@ -94,43 +94,6 @@ void set_value_field(ValueFields& fields, const StringValue& name, const Value& 
     fields.emplace(name, value);
 }
 
-const MemberDefinition& member_definition(ValueType type) noexcept {
-    switch (type) {
-        case ValueType::ShortString:
-        case ValueType::String:
-            return STRING_MEMBERS;
-        case ValueType::Null:
-        case ValueType::Bool:
-        case ValueType::Int:
-        case ValueType::Float:
-        case ValueType::Function:
-        case ValueType::CFunction:
-        case ValueType::Bytes:
-        case ValueType::Class:
-        case ValueType::Object:
-            return EMPTY_MEMBERS;
-    }
-    return EMPTY_MEMBERS;
-}
-
-const FieldDefinition* find_field(const MemberDefinition& definition, std::string_view name) noexcept {
-    for (std::size_t i = 0; i < definition.field_count; ++i) {
-        if (definition.fields[i].name == name) {
-            return &definition.fields[i];
-        }
-    }
-    return nullptr;
-}
-
-const MethodDefinition* find_method(const MemberDefinition& definition, std::string_view name) noexcept {
-    for (std::size_t i = 0; i < definition.method_count; ++i) {
-        if (definition.methods[i].name == name) {
-            return &definition.methods[i];
-        }
-    }
-    return nullptr;
-}
-
 const char* type_name(ValueType t) noexcept {
     switch (t) {
         case ValueType::Null:

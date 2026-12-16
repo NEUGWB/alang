@@ -357,7 +357,7 @@ Value* find_value_field(ValueFields& fields, std::string_view name);
 const Value* find_value_field(const ValueFields& fields, std::string_view name);
 void set_value_field(ValueFields& fields, const StringValue& name, const Value& value);
 
-// Class 是可赋值的运行时值，保存共享的方法表和动态静态字段。
+// Class 是可赋值的运行时值，分别保存动态静态字段和实例 method。
 struct ClassObject final : Object {
     StringValue class_name;
     bool newable;
@@ -442,106 +442,6 @@ inline ObjectInstance* Value::as_instance() const noexcept {
     assert(is_instance());
     return static_cast<ObjectInstance*>(as_object());
 }
-
-// ============================================================================
-// 内置成员协议
-//
-// 每种 ValueType 都可以提供一份 MemberDefinition，包括 Int/Bool 等非对象类型。
-// 字段和方法分别存放：字段可返回任意 Value（包括 Function），方法额外接收 receiver。
-// ============================================================================
-using FieldFunction = Value (*)(VM& vm, const Value& receiver, const char*& out_error);
-using MethodFunction = Value (*)(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
-    const char*& out_error);
-
-struct FieldDefinition {
-    std::string_view name;
-    FieldFunction function;
-};
-
-struct MethodDefinition {
-    std::string_view name;
-    MethodFunction function;
-};
-
-struct MemberDefinition {
-    const FieldDefinition* fields;
-    std::size_t field_count;
-    const MethodDefinition* methods;
-    std::size_t method_count;
-};
-
-Value string_size_member(VM& vm, const Value& receiver, const char*& out_error);
-
-Value string_sub_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
-    const char*& out_error);
-
-Value string_find_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
-    const char*& out_error);
-
-Value string_rfind_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
-    const char*& out_error);
-
-Value string_replace_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
-    const char*& out_error);
-
-Value string_split_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
-    const char*& out_error);
-
-Value string_starts_with_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
-    const char*& out_error);
-
-Value string_ends_with_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
-    const char*& out_error);
-
-Value string_lower_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
-    const char*& out_error);
-
-Value string_upper_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
-    const char*& out_error);
-
-Value string_trim_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
-    const char*& out_error);
-
-Value string_to_number_member(VM& vm, const Value& receiver, const Value* arguments, std::size_t argument_count,
-    const char*& out_error);
-
-inline constexpr FieldDefinition STRING_FIELDS[] = {
-    {"size", string_size_member},
-};
-
-inline constexpr MethodDefinition STRING_METHODS[] = {
-    {"sub", string_sub_member},
-    {"find", string_find_member},
-    {"rfind", string_rfind_member},
-    {"replace", string_replace_member},
-    {"split", string_split_member},
-    {"starts_with", string_starts_with_member},
-    {"ends_with", string_ends_with_member},
-    {"lower", string_lower_member},
-    {"upper", string_upper_member},
-    {"trim", string_trim_member},
-    {"to_number", string_to_number_member},
-};
-
-inline constexpr MemberDefinition STRING_MEMBERS = {
-    STRING_FIELDS,
-    sizeof(STRING_FIELDS) / sizeof(STRING_FIELDS[0]),
-    STRING_METHODS,
-    sizeof(STRING_METHODS) / sizeof(STRING_METHODS[0]),
-};
-
-inline constexpr MemberDefinition EMPTY_MEMBERS = {
-    nullptr,
-    0,
-    nullptr,
-    0,
-};
-
-const MemberDefinition& member_definition(ValueType type) noexcept;
-
-const FieldDefinition* find_field(const MemberDefinition& definition, std::string_view name) noexcept;
-
-const MethodDefinition* find_method(const MemberDefinition& definition, std::string_view name) noexcept;
 
 // Upvalue 在函数活动时保存所属 thread 和栈的绝对下标；对应调用帧返回时，
 // 值被搬到 closed 成员。使用下标而不是 Value*，不会受 Stack 重新分配影响。

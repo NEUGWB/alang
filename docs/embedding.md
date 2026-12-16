@@ -21,7 +21,7 @@ alang::CallResult result = runtime.call(add, {runtime.integer(20), runtime.integ
 std::int64_t answer = result.values[0].as_int();
 ```
 
-`compile` 只生成 chunk closure，不会自动执行。`call` 保留脚本实际返回的全部值；失败时 `succeeded` 为 `false`，错误字符串位于 `error` Handle，也可用 `error_message()` 临时查看。
+`compile` 只生成 chunk closure，不会自动执行。`call` 保留脚本实际返回的全部值；失败时 `succeeded` 为 `false`，`error` Handle 持有 GC 管理的 Error Object。`error_message()` 只返回原始消息，`error_trace()` 返回包含源码位置和调用栈的格式化文本，`Handle::is_error()` 可判断 Handle 是否为 Error。Error 内部还保存结构化 frames，使用底层 API 的宿主可以将 Handle 转成 `ErrorObject` 后逐帧读取。
 
 ## global、Class 和 Object
 
@@ -50,12 +50,14 @@ alang::Handle child = runtime.create_class("Child", base);
 alang::Handle object = runtime.new_instance(child);
 ```
 
-method 调用遵循语言自身规则：receiver 作为第一个参数传入。Class field 中的函数属于静态成员，不自动传入 Class；普通 Object 函数字段也不传 receiver，只有它遮蔽同名 method 时才继续采用 method 调用约定。
+method 调用遵循语言自身规则：receiver 作为第一个参数传入。Class field 中的函数属于静态成员，不自动传入 Class；普通 Object 函数字段也不传 receiver，只有它遮蔽同名 method 时才继续采用 method 调用约定。每个 `create_class` 结果都带有静态函数字段 `inherits`，脚本可用 `Child.inherits(Base)` 查询单继承链。
 
 ## Handle 和 GC
 
 `Handle` 是持久 GC 根，可以复制。只要任意 Handle 存活，对应的字符串、closure、CompiledUnit、Class 或 Object 就不会被回收。不要把 `Handle::value()` 返回的引用保存到 Handle 生命周期之外。
 
-运行时持久文本统一使用 `StringValue`：短字符串仍内联在 16 字节 `Value` 中，长字符串由 GC 管理。global/field/method key、Class 名、字节码名称池和 Thread 错误都会参与追踪。解析器 AST、文件路径、C++ 异常等宿主临时文本仍使用标准库字符串，它们不属于脚本堆，也不应依赖某个 VM 的 GC 生命周期。
+运行时持久文本统一使用 `StringValue`：短字符串仍内联在 16 字节 `Value` 中，长字符串由 GC 管理。global/field/method key、Class 名、字节码名称池和 Error Object 的消息、栈帧名称都会参与追踪。解析器 AST、文件路径、C++ 异常等宿主临时文本仍使用标准库字符串，它们不属于脚本堆，也不应依赖某个 VM 的 GC 生命周期。
 
-高级原生扩展可通过 `runtime.vm()` 使用底层 CFunction ABI；固定参数、变参和多返回值规则见 [CFunction 扩展指南](cfunction-extension.md)。
+高级原生扩展可通过 `runtime.vm()` 使用底层 CFunction ABI；创建脚本可见的原生 Class 时应调用 `VM::make_class`，不要直接 `allocate<ClassObject>`，这样 Class 会自动取得标准的 `inherits` 静态字段。固定参数、变参和多返回值规则见 [CFunction 扩展指南](cfunction-extension.md)。
+
+基础值和 Object 都通过各自的 `ClassObject` 分派 method。原生扩展可用 `ClassObject::add_method` 注册自动接收 receiver 的方法；需要计算值的无参操作也注册成 method，并在脚本中写成 `value.name()`。Class 自身的静态成员仍使用 `set_field`，与实例 method 相互独立。

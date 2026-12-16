@@ -91,6 +91,7 @@ enum class Op : uint8_t {
     Le,               // iABC  A,B,C  : local[A] = local[B] <= local[C]
     Gt,               // iABC  A,B,C  : local[A] = local[B] >  local[C]
     Ge,               // iABC  A,B,C  : local[A] = local[B] >= local[C]
+    Is,               // iABC  A,B,C  : local[A] = local[B] is local[C]
     Jump,             // iAx   Ax     : jump to current function's instruction Ax
     TestFalse,        // iABC  A      : false executes next Jump, true skips it
     TestTrue,         // iABC  A      : true executes next Jump, false skips it
@@ -177,6 +178,7 @@ inline Instruction iLt(int dst, int lhs, int rhs) { return makeABC(Op::Lt, dst, 
 inline Instruction iLe(int dst, int lhs, int rhs) { return makeABC(Op::Le, dst, lhs, rhs); }
 inline Instruction iGt(int dst, int lhs, int rhs) { return makeABC(Op::Gt, dst, lhs, rhs); }
 inline Instruction iGe(int dst, int lhs, int rhs) { return makeABC(Op::Ge, dst, lhs, rhs); }
+inline Instruction iIs(int dst, int value, int type) { return makeABC(Op::Is, dst, value, type); }
 inline Instruction iJump(int target) { return makeAx(Op::Jump, target); }
 inline Instruction iTestFalse(int src) { return makeABC(Op::TestFalse, src, 0, 0); }
 inline Instruction iTestTrue(int src) { return makeABC(Op::TestTrue, src, 0, 0); }
@@ -274,8 +276,6 @@ struct CompiledUnit final : Object {
 struct VM {
     friend class GarbageCollector;
 
-    using MemberResolver = const MemberDefinition& (*)(ValueType);
-
     // Declared before every root container so it is destroyed last.
     GarbageCollector gc;
     CompiledUnit* host_unit;
@@ -286,7 +286,17 @@ struct VM {
     std::deque<FunctionPrototype>& function_prototypes;
     std::vector<ClassPrototype>& class_prototypes;
     ValueFields globals;
+    ClassObject* null_class{nullptr};
+    ClassObject* bool_class{nullptr};
+    ClassObject* int_class{nullptr};
+    ClassObject* float_class{nullptr};
+    ClassObject* function_class{nullptr};
+    ClassObject* c_function_class{nullptr};
+    ClassObject* string_class{nullptr};
+    ClassObject* bytes_class{nullptr};
+    ClassObject* class_class{nullptr};
     ClassObject* thread_class{nullptr};
+    ClassObject* error_class{nullptr};
     Thread* main_thread{nullptr};
 
 private:
@@ -322,8 +332,6 @@ private:
     template <Op operation> bool execute_comparison_instruction(Stack& stack, int& ip, Instruction instruction);
 
 public:
-    MemberResolver resolve_members = member_definition;
-
     VM();
     VM(const VM&) = delete;
     VM& operator=(const VM&) = delete;
@@ -364,6 +372,12 @@ public:
     // thread's current_closure().
     Value make_c_function(CFunction function, std::size_t arity, const Value* captures, std::size_t capture_count);
 
+    ClassObject* make_class(const StringValue& name, bool newable = true);
+
+    ClassObject* type_of(const Value& value) const noexcept;
+
+    bool is_instance_of(const Value& value, const ClassObject* class_value) const noexcept;
+
     const Value* find_global_value(const StringValue& name) const { return find_value_field(globals, name); }
 
     const Value* find_global(std::string_view name) const { return find_value_field(globals, name); }
@@ -374,7 +388,13 @@ public:
 
     int loadfile(std::string_view filename);
 
-    std::string format_runtime_error(const Thread& thread, std::string_view message) const;
+    ErrorObject* make_error(std::string_view message);
+
+    ErrorObject* make_error(const Thread& thread, std::string_view message);
+
+    void attach_error_trace(ErrorObject& error, const Thread& thread, int instruction) const;
+
+    bool is_error(const Value& value) const noexcept;
 
     void add_host_root(const Value* value);
 

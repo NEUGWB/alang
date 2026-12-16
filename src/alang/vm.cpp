@@ -3,6 +3,7 @@
 #include "alang/compiler.h"
 #include "alang/loader.h"
 #include "alang/string.h"
+#include "alang/type.h"
 
 #include <algorithm>
 #include <cassert>
@@ -77,42 +78,34 @@ bool source_location(const CompiledUnit* unit, std::size_t function, int instruc
     return true;
 }
 
-bool append_source_trace_frame(std::string& result, const CompiledUnit* unit, std::size_t function, int instruction) {
+bool append_error_source_frame(ErrorObject& error, const CompiledUnit* unit, std::size_t function, int instruction) {
     SourceLocation location;
     if (!source_location(unit, function, instruction, location)) {
         return false;
     }
-    result += "\n    ";
-    result += location.source;
-    result += ':';
-    result += std::to_string(location.line);
-    if (function == 0) {
-        result += ": in chunk";
-    } else {
-        const StringValue& name = unit->function_prototypes[function].name;
-        if (name.empty()) {
-            result += ": in anonymous function #" + std::to_string(function);
-        } else {
-            result += ": in function '";
-            result += name.view();
-            result += '\'';
-        }
-    }
+    ErrorFrame frame;
+    frame.kind = function == 0 ? ErrorFrameKind::Chunk : ErrorFrameKind::Function;
+    frame.source = unit->source_name;
+    frame.function = unit->function_prototypes[function].name;
+    frame.line = location.line;
+    frame.function_index = static_cast<std::uint32_t>(function);
+    error.frames.push_back(frame);
     return true;
 }
 
-void append_c_function_trace_frame(std::string& result, const ClosureObject* closure) {
+void append_error_c_function_frame(ErrorObject& error, const ClosureObject* closure) {
     if (closure == nullptr || !closure->is_c_function()) {
         return;
     }
-    char buffer[64];
-    std::snprintf(buffer, sizeof(buffer), "\n    [C]: in cfunction@0x%llx",
-        static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(closure->c_function)));
-    result += buffer;
+    ErrorFrame frame;
+    frame.kind = ErrorFrameKind::CFunction;
+    frame.c_function = reinterpret_cast<std::uintptr_t>(closure->c_function);
+    error.frames.push_back(frame);
 }
 
-bool append_source_trace_frame(std::string& result, const ClosureObject* closure, int instruction) {
-    return closure != nullptr && append_source_trace_frame(result, closure->unit, closure->function, instruction);
+bool append_error_source_frame(ErrorObject& error, const ClosureObject* closure, int instruction) {
+    return closure != nullptr &&
+           append_error_source_frame(error, closure->unit, closure->function, instruction);
 }
 
 bool source_location(const ClosureObject* closure, int instruction, SourceLocation& result) {
@@ -560,6 +553,8 @@ const char* op_name(Op op) {
             return "Gt";
         case Op::Ge:
             return "Ge";
+        case Op::Is:
+            return "Is";
         case Op::Jump:
             return "Jump";
         case Op::TestFalse:
@@ -663,6 +658,7 @@ void dump_function(const FunctionPrototype& prototype, std::size_t function, std
             case Op::Le:
             case Op::Gt:
             case Op::Ge:
+            case Op::Is:
                 std::fprintf(output, "r%d, r%d, r%d", a, b, c);
                 break;
             case Op::Positive:
@@ -829,11 +825,13 @@ VM::VM()
     : gc(*this), host_unit(gc.allocate<CompiledUnit>()), code(host_unit->function_prototypes.front().code),
       constants(host_unit->function_prototypes.front().constants), function_prototypes(host_unit->function_prototypes),
       class_prototypes(host_unit->class_prototypes) {
+    register_types(*this);
     const StringValue thread_class_name = make_string_value(THREAD_GLOBAL_NAME);
     auto thread_class_name_root = gc.root(thread_class_name.as_value());
-    thread_class = gc.allocate<ClassObject>(thread_class_name, false);
+    thread_class = make_class(thread_class_name, false);
     main_thread = gc.allocate<Thread>(this, thread_class, nullptr, ThreadState::Running);
     active_thread = main_thread;
+    register_error(*this);
     define_global(VERSION_GLOBAL_NAME, make_string(version_string()));
     define_global(PRINT_GLOBAL_NAME, make_c_function(builtin_print, 1));
     register_loaders(*this);
@@ -874,11 +872,16 @@ int VM::loadfile(std::string_view filename) {
     return loadstring(source, filename);
 }
 
-std::string VM::format_runtime_error(const Thread& thread, std::string_view message) const {
-    if (message.find("\nstack traceback:") != std::string_view::npos) {
-        return std::string(message);
-    }
+ErrorObject* VM::make_error(std::string_view message) {
+    const StringValue text = make_string_value(message);
+    auto text_root = gc.root(text.as_value());
+    ErrorObject* result = allocate<ErrorObject>(error_class, text);
+    auto result_root = gc.root(result);
+    result->set_field(make_string_value(ERROR_MESSAGE_FIELD_NAME), text.as_value());
+    return result;
+}
 
+ErrorObject* VM::make_error(const Thread& thread, std::string_view message) {
     int instruction = thread.ip;
     constexpr std::string_view ip_prefix = "ip=";
     if (message.substr(0, ip_prefix.size()) == ip_prefix) {
@@ -896,47 +899,37 @@ std::string VM::format_runtime_error(const Thread& thread, std::string_view mess
         }
     }
 
-    std::string trace;
-    const ClosureObject* current_source = nullptr;
-    int current_source_instruction = instruction;
-    bool has_source_frame = false;
+    ErrorObject* result = make_error(message);
+    auto result_root = gc.root(result);
+    attach_error_trace(*result, thread, instruction);
+    return result;
+}
+
+void VM::attach_error_trace(ErrorObject& error, const Thread& thread, int instruction) const {
+    if (!error.frames.empty()) {
+        return;
+    }
     if (!thread.call_stack.empty()) {
         const FrameInfo& current = thread.call_stack.back();
-        append_c_function_trace_frame(trace, current.closure);
+        append_error_c_function_frame(error, current.closure);
         if (current.closure != nullptr && current.closure->is_bytecode()) {
-            current_source = current.closure;
-            has_source_frame = append_source_trace_frame(trace, current_source, instruction);
+            append_error_source_frame(error, current.closure, instruction);
         }
 
         for (std::size_t i = thread.call_stack.size(); i > 1; --i) {
             const FrameInfo& callee = thread.call_stack[i - 1];
             const FrameInfo& caller = thread.call_stack[i - 2];
-            append_c_function_trace_frame(trace, caller.closure);
+            append_error_c_function_frame(error, caller.closure);
             if (caller.closure != nullptr && caller.closure->is_bytecode()) {
                 const int caller_instruction = callee.ret_ip - 1;
-                has_source_frame =
-                    append_source_trace_frame(trace, caller.closure, caller_instruction) || has_source_frame;
-                if (current_source == nullptr) {
-                    current_source = caller.closure;
-                    current_source_instruction = caller_instruction;
-                }
+                append_error_source_frame(error, caller.closure, caller_instruction);
             }
         }
     }
+}
 
-    if (!has_source_frame) {
-        return std::string(message);
-    }
-
-    std::string result;
-    SourceLocation error_location;
-    if (source_location(current_source, current_source_instruction, error_location)) {
-        result = std::string(error_location.source) + ":" + std::to_string(error_location.line) + ": ";
-    }
-    result += message;
-    result += "\nstack traceback:";
-    result += trace;
-    return result;
+bool VM::is_error(const Value& value) const noexcept {
+    return value.is_instance() && dynamic_cast<const ErrorObject*>(value.as_instance()) != nullptr;
 }
 
 void VM::add_host_root(const Value* value) {
@@ -2185,28 +2178,15 @@ void VM::run_until(std::size_t call_depth) {
                             " has no member '" + host_string(name) + "'";
                     return;
                 }
-                const MemberDefinition& definition = resolve_members(receiver.type);
-                const FieldDefinition* field = find_field(definition, name.view());
-                if (field == nullptr) {
-                    if (find_method(definition, name.view()) != nullptr) {
-                        error = "ip=" + std::to_string(ip) + ": member '" + host_string(name) +
-                                "' is a method and must be called";
-                        return;
-                    }
-                    error = "ip=" + std::to_string(ip) + ": " + type_name(receiver.type) + " has no member '" +
-                            host_string(name) + "'";
+                ClassObject* type = type_of(receiver);
+                if (type->find_method(name) != nullptr) {
+                    error = "ip=" + std::to_string(ip) + ": member '" + host_string(name) +
+                            "' is a method and must be called";
                     return;
                 }
-
-                const char* member_error = nullptr;
-                Value result = field->function(*this, receiver, member_error);
-                if (member_error != nullptr) {
-                    error = "ip=" + std::to_string(ip) + ": " + member_error;
-                    return;
-                }
-                stack._set_local(destination, result);
-                ++ip;
-                break;
+                error = "ip=" + std::to_string(ip) + ": " + type_name(receiver.type) + " has no member '" +
+                        host_string(name) + "'";
+                return;
             }
 
             case Op::SetMember: {
@@ -2328,49 +2308,18 @@ void VM::run_until(std::size_t call_depth) {
                     refresh_active_function();
                     break;
                 }
-                const MemberDefinition& definition = resolve_members(receiver.type);
-
-                // 字段优先于同名方法。字段值若为 Function，按普通函数调用，
-                // 参数从 base+1 开始，返回值仍写入 base，不把 receiver 传入。
-                const FieldDefinition* field = find_field(definition, name.view());
-                if (field != nullptr) {
-                    const char* member_error = nullptr;
-                    Value callee = field->function(*this, receiver, member_error);
-                    if (member_error != nullptr) {
-                        error = "ip=" + std::to_string(ip) + ": " + member_error;
-                        return;
-                    }
-                    if (!callee.is_function()) {
-                        error = "ip=" + std::to_string(ip) + ": member '" + host_string(name) + "' is not callable";
-                        return;
-                    }
-
-                    const bool called =
-                        begin_value_call(thread, base + 1, base, callee, static_cast<int>(explicit_count));
-                    if (!called) {
-                        return;
-                    }
-                    refresh_active_function();
-                    break;
-                }
-
-                const MethodDefinition* method = find_method(definition, name.view());
+                ClassObject* type = type_of(receiver);
+                ClosureObject* method = type->find_method(name);
                 if (method == nullptr) {
                     error = "ip=" + std::to_string(ip) + ": " + type_name(receiver.type) + " has no member '" +
                             host_string(name) + "'";
                     return;
                 }
 
-                const Value* arguments = explicit_count == 0 ? nullptr : &stack._local(base + 1);
-                const char* member_error = nullptr;
-                Value result = method->function(*this, receiver, arguments, explicit_count, member_error);
-                if (member_error != nullptr) {
-                    error = "ip=" + std::to_string(ip) + ": " + member_error;
+                if (!begin_closure_call(thread, base, base, method, static_cast<int>(explicit_count + 1))) {
                     return;
                 }
-                stack._set_local(base, result);
-                stack._set_top(stack.fp + base + 1);
-                ++ip;
+                refresh_active_function();
                 break;
             }
 
@@ -2409,6 +2358,18 @@ void VM::run_until(std::size_t call_depth) {
                     return;
                 }
                 break;
+
+            case Op::Is: {
+                const Value& type = stack._local(GET_C(ins));
+                if (!type.is_class()) {
+                    error = "ip=" + std::to_string(ip) + ": right operand of 'is' must be class, got " +
+                            type_name(type.type);
+                    return;
+                }
+                stack._set_local(GET_A(ins), Value(is_instance_of(stack._local(GET_B(ins)), type.as_class())));
+                ++ip;
+                break;
+            }
 
             case Op::Jump:
                 ip = GET_Ax(ins);
@@ -2454,7 +2415,7 @@ void VM::run_until(std::size_t call_depth) {
                 const int prototype_index = GET_Bx(ins);
 
                 const ClassPrototype& prototype = classes[prototype_index];
-                ClassObject* class_object = allocate<ClassObject>(prototype.name);
+                ClassObject* class_object = make_class(prototype.name);
                 auto root = gc.root(class_object);
                 for (const ClassMethodPrototype& method : prototype.methods) {
                     ClosureObject* closure = instantiate_closure(active_unit, method.function_prototype);

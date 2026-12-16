@@ -96,7 +96,7 @@ var key_calls = 0
 var words = array.create('bbb', 'a', 'cc', 'dd', 'e')
 words.sort_by(fun(value) {
     key_calls = key_calls + 1
-    return value.size
+    return value.size()
 })
 print(words.tostring())
 print(key_calls)

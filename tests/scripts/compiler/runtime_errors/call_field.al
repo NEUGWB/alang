@@ -1,1 +1,1 @@
-print('text'.size())
+print('text'.size)

@@ -17,7 +17,7 @@ int run_chunk(alang::VM& vm, int chunk, int argument_count, char* arguments[], b
         vm.current_thread()->stack.push(vm.make_string(arguments[i]));
     }
     if (!vm.call(chunk, argument_count)) {
-        std::cerr << "alang: runtime error: " << vm.current_thread()->error.view() << '\n';
+        std::cerr << "alang: runtime error: " << vm.current_thread()->error.get()->trace_text() << '\n';
         return 1;
     }
     return 0;

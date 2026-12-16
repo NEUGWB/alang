@@ -72,7 +72,7 @@
 
 6. **结构化错误与异常处理**（较大难度）
 
-   在 source span 和 stack trace 稳定后，引入统一 Error Value、`throw` 和 `try/catch/finally`。必须规定异常穿过普通调用、CFunction、open upvalue、Thread 边界和模块初始化时的行为；`finally`、upvalue 关闭、Thread dead/error 状态与宿主 C++ 异常安全需要共用一套展开规则。除零等现有运行时错误最终也应转换为同一错误模型，而不是继续散落为字符串。
+   统一 Error Object 与 `error.raise()` 已完成：内建错误和脚本显式错误共用消息、结构化 frames、格式化 trace 与调用链展开。下一步实现 `try/catch/finally`，并规定异常穿过 CFunction、Thread 边界和模块初始化时的行为；`finally`、upvalue 关闭、Thread dead/error 状态与宿主 C++ 异常安全需要共用一套展开规则。
 
 7. **Map 与内置类型迭代器**（中等难度）
 

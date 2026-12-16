@@ -1,16 +1,16 @@
 fun generate(remaining, prefix) {
-    if (remaining.size == 0) {
+    if (remaining.size() == 0) {
         yield prefix
         return
     }
 
     var index = 0
-    while (index < remaining.size) {
+    while (index < remaining.size()) {
         var rest = ''
         if (index > 0) {
             rest = remaining.sub(0, index - 1)
         }
-        if (index + 1 < remaining.size) {
+        if (index + 1 < remaining.size()) {
             rest = string.concat(rest, remaining.sub(index + 1))
         }
         generate(rest, string.concat(prefix, remaining.sub(index, index)))
