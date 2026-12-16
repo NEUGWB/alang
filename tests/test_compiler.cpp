@@ -1291,6 +1291,14 @@ static void test_builtin_array() {
     assert(array_class->as_class()->find_method("resize") != nullptr);
     assert(array_class->as_class()->find_method("tostring") != nullptr);
     assert(array_class->as_class()->find_method("sort") != nullptr);
+    assert(array_class->as_class()->find_field("from") != nullptr);
+    assert(array_class->as_class()->find_method("extend") != nullptr);
+    assert(array_class->as_class()->find_method("pop") != nullptr);
+    assert(array_class->as_class()->find_method("find") != nullptr);
+    assert(array_class->as_class()->find_method("find_if") != nullptr);
+    assert(array_class->as_class()->find_method("insert") != nullptr);
+    assert(array_class->as_class()->find_method("remove_at") != nullptr);
+    assert(array_class->as_class()->find_method("remove_if") != nullptr);
 
     assert(dofile(vm, "compiler/builtin_array.al"));
     assert(vm.current_thread()->error.empty());
@@ -1310,6 +1318,33 @@ static void test_builtin_array() {
                                   "explicit native",
                                   "explicit native",
                                   "[1, text, null]",
+                              }));
+}
+
+static void test_builtin_array_methods() {
+    VM vm;
+    StdoutCapture output;
+    register_array(vm);
+
+    assert(dofile(vm, "compiler/array_methods.al"));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{
+                                  "[1, 2, 3]",
+                                  "[10, 20]",
+                                  "[2, 3, 4]",
+                                  "[1, 2, 3, 4]",
+                                  "[1, 2, 3, 4, 1, 2, 3, 4]",
+                                  "5",
+                                  "[1, 2, 3, 4, 1, 2, 3, 4]",
+                                  "1",
+                                  "null",
+                                  "3",
+                                  "[0, 1, 2, 3, 4, 99, 1, 2, 3, 4, 100]",
+                                  "99",
+                                  "[0, 1, 2, 3, 4, 1, 2, 3, 4, 100]",
+                                  "6",
+                                  "[1, 3, 1, 3]",
+                                  "0",
                               }));
 }
 
@@ -1698,6 +1733,7 @@ int main() {
     test_vm_globals();
     test_builtin_print();
     test_builtin_array();
+    test_builtin_array_methods();
     test_builtin_thread();
     test_thread_yield();
     test_recursive_thread_yield();
@@ -1784,6 +1820,10 @@ int main() {
     assert_array_runtime_error("compiler/runtime_errors/array_resize_negative.al",
         "array.resize size must be non-negative");
     assert_array_runtime_error("compiler/runtime_errors/array_resize_invalid_size.al", "array.resize size must be int");
+    assert_array_runtime_error("compiler/runtime_errors/array_pop_empty.al", "array.pop cannot pop an empty array");
+    assert_array_runtime_error("compiler/runtime_errors/array_insert_out_of_range.al", "array.insert index out of range");
+    assert_array_runtime_error("compiler/runtime_errors/array_remove_at_out_of_range.al",
+        "array.remove_at index out of range");
     assert_array_runtime_error("compiler/runtime_errors/array_sort_incomparable.al",
         "comparison operands must both be numeric or string");
     assert_function_runtime_error("compiler/runtime_errors/main_thread_yield.al",

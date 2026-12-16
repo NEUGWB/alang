@@ -88,19 +88,117 @@ bool array_size_argument(VM& vm, const Value& value, std::size_t& result) {
     return true;
 }
 
-int builtin_array_create(VM& vm) {
+template <typename Callback> bool visit_iterable(VM& vm, const Value& source, Callback&& callback) {
+    Thread& thread = *vm.current_thread();
+    Value iterator = Value::null();
+    Value callable = Value::null();
+    if (!vm.prepare_iterator(source, iterator, callable)) {
+        return false;
+    }
+    auto iterator_root = vm.gc.root(iterator);
+    auto callable_root = vm.gc.root(callable);
+
+    const int saved_top = thread.stack.size();
+    while (true) {
+        const int function_slot = thread.stack.size();
+        thread.stack.push(callable);
+        int argument_count = 0;
+        if (!iterator.is_function()) {
+            thread.stack.push(iterator);
+            argument_count = 1;
+        }
+
+        int result_count = 0;
+        if (!vm.call_from_c_function(function_slot, argument_count, result_count)) {
+            thread.stack.truncate(saved_top);
+            return false;
+        }
+        if (result_count == 0) {
+            thread.stack.truncate(saved_top);
+            return true;
+        }
+
+        const Value value = thread.stack.at(function_slot);
+        callback(value);
+        thread.stack.truncate(saved_top);
+    }
+}
+
+bool call_predicate(VM& vm, const Value& predicate, const Value& value, bool& result) {
+    Thread& thread = *vm.current_thread();
+    const int saved_top = thread.stack.size();
+    const int function_slot = saved_top;
+    thread.stack.push(predicate);
+    thread.stack.push(value);
+
+    int result_count = 0;
+    if (!vm.call_from_c_function(function_slot, 1, result_count)) {
+        thread.stack.truncate(saved_top);
+        return false;
+    }
+
+    const Value predicate_result = result_count == 0 ? Value::null() : thread.stack.at(function_slot);
+    const char* conversion_error = nullptr;
+    const Value boolean = bool_eval(predicate_result, conversion_error);
+    thread.stack.truncate(saved_top);
+    if (conversion_error != nullptr) {
+        array_runtime_error(vm, std::string("array predicate ") + conversion_error);
+        return false;
+    }
+    result = boolean.as_bool();
+    return true;
+}
+
+bool array_index_result(VM& vm, const char* method_name, std::size_t index, Value& result) {
+    if (index > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) {
+        array_runtime_error(vm, std::string("array.") + method_name + " index is too large");
+        return false;
+    }
+    result = Value(static_cast<std::int64_t>(index));
+    return true;
+}
+
+ArrayObject* create_array(VM& vm, Value& result) {
     const Value* array_class = vm.find_global(ARRAY_GLOBAL_NAME);
     if (array_class == nullptr || !array_class->is_class()) {
         array_runtime_error(vm, "array class is not registered");
+        return nullptr;
+    }
+    result = Value::from_instance(vm.allocate<ArrayObject>(array_class->as_class()));
+    return static_cast<ArrayObject*>(result.as_instance());
+}
+
+int builtin_array_create(VM& vm) {
+    Value result = Value::null();
+    ArrayObject* array = create_array(vm, result);
+    if (array == nullptr) {
         return 0;
     }
-    Value result = Value::from_instance(vm.allocate<ArrayObject>(array_class->as_class()));
     auto root = vm.gc.root(result);
-    ArrayObject* array = dynamic_cast<ArrayObject*>(result.as_instance());
-    assert(array != nullptr);
     Thread& thread = *vm.current_thread();
     for (std::size_t i = 0; i < thread.argument_count(); ++i) {
         array->push(thread.stack.local(static_cast<int>(i)));
+    }
+    thread.stack.set_local(0, result);
+    return 1;
+}
+
+int builtin_array_from(VM& vm) {
+    Thread& thread = *vm.current_thread();
+    if (thread.argument_count() != 1) {
+        array_runtime_error(vm, "array.from expects 1 iterable argument");
+        return 0;
+    }
+
+    Value result = Value::null();
+    ArrayObject* array = create_array(vm, result);
+    if (array == nullptr) {
+        return 0;
+    }
+    auto result_root = vm.gc.root(result);
+    const Value source = thread.stack.local(0);
+    if (!visit_iterable(vm, source, [array](const Value& value) { array->push(value); })) {
+        return 0;
     }
     thread.stack.set_local(0, result);
     return 1;
@@ -110,8 +208,58 @@ int builtin_array_push(VM& vm) {
     ArrayObject* array = array_receiver(vm, "push");
     if (array == nullptr)
         return 0;
+    if (vm.current_thread()->argument_count() != 2) {
+        array_runtime_error(vm, "array.push expects 1 value");
+        return 0;
+    }
     array->push(vm.current_thread()->stack.local(1));
     return 0;
+}
+
+int builtin_array_extend(VM& vm) {
+    Thread& thread = *vm.current_thread();
+    ArrayObject* array = array_receiver(vm, "extend");
+    if (array == nullptr)
+        return 0;
+    if (thread.argument_count() != 2) {
+        array_runtime_error(vm, "array.extend expects 1 iterable argument");
+        return 0;
+    }
+
+    const Value source = thread.stack.local(1);
+    if (source.is_instance() && source.as_instance() == array) {
+        const std::size_t original_size = array->elements.size();
+        for (std::size_t index = 0; index < original_size; ++index) {
+            const Value value = array->elements[index];
+            array->push(value);
+        }
+        return 0;
+    }
+
+    if (!visit_iterable(vm, source, [array](const Value& value) { array->push(value); })) {
+        return 0;
+    }
+    return 0;
+}
+
+int builtin_array_pop(VM& vm) {
+    Thread& thread = *vm.current_thread();
+    ArrayObject* array = array_receiver(vm, "pop");
+    if (array == nullptr)
+        return 0;
+    if (thread.argument_count() != 1) {
+        array_runtime_error(vm, "array.pop expects no arguments");
+        return 0;
+    }
+    if (array->elements.empty()) {
+        array_runtime_error(vm, "array.pop cannot pop an empty array");
+        return 0;
+    }
+
+    const Value result = array->elements.back();
+    array->elements.pop_back();
+    thread.stack.set_local(0, result);
+    return 1;
 }
 
 int builtin_array_set(VM& vm) {
@@ -135,6 +283,170 @@ int builtin_array_get(VM& vm) {
         return 0;
     }
     vm.current_thread()->stack.set_local(0, array->elements[index]);
+    return 1;
+}
+
+int builtin_array_find(VM& vm) {
+    Thread& thread = *vm.current_thread();
+    ArrayObject* array = array_receiver(vm, "find");
+    if (array == nullptr)
+        return 0;
+    if (thread.argument_count() != 2) {
+        array_runtime_error(vm, "array.find expects 1 value");
+        return 0;
+    }
+
+    const Value target = thread.stack.local(1);
+    const std::size_t original_size = array->elements.size();
+    for (std::size_t index = 0; index < original_size; ++index) {
+        const Value element = array->elements[index];
+        Value equal = Value::null();
+        if (!vm.compare(Op::Eq, element, target, equal)) {
+            return 0;
+        }
+        if (array->elements.size() != original_size) {
+            array_runtime_error(vm, "array.find comparison must not change the array size");
+            return 0;
+        }
+        if (equal.as_bool()) {
+            Value result = Value::null();
+            if (!array_index_result(vm, "find", index, result)) {
+                return 0;
+            }
+            thread.stack.set_local(0, result);
+            return 1;
+        }
+    }
+    thread.stack.set_local(0, Value::null());
+    return 1;
+}
+
+int builtin_array_find_if(VM& vm) {
+    Thread& thread = *vm.current_thread();
+    ArrayObject* array = array_receiver(vm, "find_if");
+    if (array == nullptr)
+        return 0;
+    if (thread.argument_count() != 2) {
+        array_runtime_error(vm, "array.find_if expects 1 predicate");
+        return 0;
+    }
+
+    const Value predicate = thread.stack.local(1);
+    const std::size_t original_size = array->elements.size();
+    for (std::size_t index = 0; index < original_size; ++index) {
+        const Value element = array->elements[index];
+        bool matches = false;
+        if (!call_predicate(vm, predicate, element, matches)) {
+            return 0;
+        }
+        if (array->elements.size() != original_size) {
+            array_runtime_error(vm, "array.find_if predicate must not change the array size");
+            return 0;
+        }
+        if (matches) {
+            Value result = Value::null();
+            if (!array_index_result(vm, "find_if", index, result)) {
+                return 0;
+            }
+            thread.stack.set_local(0, result);
+            return 1;
+        }
+    }
+    thread.stack.set_local(0, Value::null());
+    return 1;
+}
+
+int builtin_array_insert(VM& vm) {
+    Thread& thread = *vm.current_thread();
+    ArrayObject* array = array_receiver(vm, "insert");
+    if (array == nullptr)
+        return 0;
+    if (thread.argument_count() != 3) {
+        array_runtime_error(vm, "array.insert expects an index and a value");
+        return 0;
+    }
+
+    const Value& index_value = thread.stack.local(1);
+    if (!index_value.is_int()) {
+        array_runtime_error(vm, "array.insert index must be int");
+        return 0;
+    }
+    const std::int64_t index = index_value.as_int();
+    if (index < 0 || static_cast<std::uint64_t>(index) > array->elements.size()) {
+        array_runtime_error(vm, "array.insert index out of range");
+        return 0;
+    }
+    const Value value = thread.stack.local(2);
+    array->elements.insert(array->elements.begin() + static_cast<std::size_t>(index), value);
+    return 0;
+}
+
+int builtin_array_remove_at(VM& vm) {
+    Thread& thread = *vm.current_thread();
+    ArrayObject* array = array_receiver(vm, "remove_at");
+    if (array == nullptr)
+        return 0;
+    if (thread.argument_count() != 2) {
+        array_runtime_error(vm, "array.remove_at expects 1 index");
+        return 0;
+    }
+
+    std::size_t index = 0;
+    if (!array_index(vm, "remove_at", thread.stack.local(1), array->elements.size(), index)) {
+        return 0;
+    }
+    const Value result = array->elements[index];
+    array->elements.erase(array->elements.begin() + index);
+    thread.stack.set_local(0, result);
+    return 1;
+}
+
+int builtin_array_remove_if(VM& vm) {
+    Thread& thread = *vm.current_thread();
+    ArrayObject* array = array_receiver(vm, "remove_if");
+    if (array == nullptr)
+        return 0;
+    if (thread.argument_count() != 2) {
+        array_runtime_error(vm, "array.remove_if expects 1 predicate");
+        return 0;
+    }
+
+    const std::size_t original_size = array->elements.size();
+    const Value predicate = thread.stack.local(1);
+    std::vector<std::size_t> removed_indices;
+    for (std::size_t index = 0; index < original_size; ++index) {
+        const Value element = array->elements[index];
+        bool matches = false;
+        if (!call_predicate(vm, predicate, element, matches)) {
+            return 0;
+        }
+        if (array->elements.size() != original_size) {
+            array_runtime_error(vm, "array.remove_if predicate must not change the array size");
+            return 0;
+        }
+        if (matches) {
+            removed_indices.push_back(index);
+        }
+    }
+    if (removed_indices.size() > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) {
+        array_runtime_error(vm, "array.remove_if result is too large");
+        return 0;
+    }
+
+    std::size_t removed_cursor = 0;
+    std::size_t write_index = 0;
+    for (std::size_t read_index = 0; read_index < array->elements.size(); ++read_index) {
+        if (removed_cursor < removed_indices.size() && removed_indices[removed_cursor] == read_index) {
+            ++removed_cursor;
+            continue;
+        }
+        if (write_index != read_index) {
+            array->elements[write_index] = array->elements[read_index];
+        }
+        ++write_index;
+    }
+    array->elements.erase(array->elements.begin() + write_index, array->elements.end());
+    thread.stack.set_local(0, Value(static_cast<std::int64_t>(removed_indices.size())));
     return 1;
 }
 
@@ -270,10 +582,18 @@ void register_array(VM& vm) {
     auto root = vm.gc.root(array_class);
     ClassObject& class_value = *array_class.as_class();
     add_native_class_member(vm, class_value, "create", builtin_array_create, 0, false);
+    add_native_class_member(vm, class_value, "from", builtin_array_from, 1, false);
     add_native_class_member(vm, class_value, "push", builtin_array_push, 2, true);
+    add_native_class_member(vm, class_value, "extend", builtin_array_extend, 2, true);
+    add_native_class_member(vm, class_value, "pop", builtin_array_pop, 1, true);
     add_native_class_member(vm, class_value, "set", builtin_array_set, 3, true);
     add_native_class_member(vm, class_value, "get", builtin_array_get, 2, true);
     add_native_class_member(vm, class_value, "size", builtin_array_size, 1, true);
+    add_native_class_member(vm, class_value, "find", builtin_array_find, 2, true);
+    add_native_class_member(vm, class_value, "find_if", builtin_array_find_if, 2, true);
+    add_native_class_member(vm, class_value, "insert", builtin_array_insert, 3, true);
+    add_native_class_member(vm, class_value, "remove_at", builtin_array_remove_at, 2, true);
+    add_native_class_member(vm, class_value, "remove_if", builtin_array_remove_if, 2, true);
     add_native_class_member(vm, class_value, "resize", builtin_array_resize, 2, true);
     add_native_class_member(vm, class_value, "clear", builtin_array_clear, 1, true);
     add_native_class_member(vm, class_value, "tostring", builtin_array_tostring, 1, true);
