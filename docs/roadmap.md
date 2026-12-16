@@ -17,7 +17,7 @@
 | 级别 | 含义 | 当前范围 |
 | --- | --- | --- |
 | P0 | 下一阶段必须先稳定的核心 | 对象协议、运行时正确性与压力测试 |
-| P1 | 形成可用多文件语言的主线 | 模块、源码位置与调用栈 |
+| P1 | 形成可用多文件语言和可调试运行时的主线 | local 调试元数据、Debug Hook、模块、源码位置与调用栈 |
 | P2 | 扩展语言表达能力和日常可用性 | 异常、容器迭代、完整协程协议、标准库 |
 | P3 | 不阻塞语义的优化与工具 | 字节码优化、GC 计量、lint/LSP、语法糖 |
 
@@ -40,31 +40,49 @@
 
    在继续扩大协议和模块边界前，为 GC、调用帧、open/closed upvalue、Thread 切换和运行时错误展开建立可重复的压力测试。重点包括把 GC 阈值压到接近“每次分配都收集”、在 Class／Object／Array／Closure／Thread 间制造循环引用、让 closure 跨 Thread 持有 open upvalue，以及在嵌套 CFunction、字节码函数和 Thread 中触发错误。调试构建应为栈区间、frame pointer、返回值区、`CompiledUnit` 所有权和 Thread 状态转换增加断言。这里的目标是尽早发现悬空对象、漏根、错误栈搬运和状态机非法转换，不要求先设计新的语言语法。
 
-## P1：多文件与诊断主线
+## P1：调试、诊断与多文件主线
 
-3. **模块与加载**（中等到较大难度）
+3. **调试变量元数据与 Debug Hook**（下一项，中等难度）
+
+   下一项先实现 local 调试元数据，不先改 VM 分派循环。由于 scope 结束后会复用物理寄存器，`FunctionPrototype` 不能只保存一张 `slot -> name` 表；每个具名 local 必须记录 `name`、`slot`、`start_pc`、`end_pc` 和 `scope_depth`。函数参数从入口开始存活，普通 `var`、`for` 变量和 Class 名称从声明完成处开始存活，退出词法 scope 时关闭区间；编译器隐藏 iterator、调用结果区和表达式临时寄存器不进入调试表。长名字作为 `StringValue` 由 `CompiledUnit::trace()` 标记。第一批测试必须覆盖参数、嵌套遮蔽、兄弟 scope 复用同一 slot、循环变量、Class 名称和匿名函数。
+
+   local 元数据完成后，先抽出只读 `DebugFrameView`，统一还原当前帧和历史帧的 closure、PC、FP、source、函数名与可见 local；调用栈格式化和未来 debugger 共用这一入口。随后再接 Debug Hook，避免 hook API 自己重复解释 `FrameInfo`。调试子路线按重要程度实施：
+
+   | 顺序 | 能力 | 级别 | 约束与目的 |
+   | ---: | --- | --- | --- |
+   | 1 | local 名字、slot 与 PC 生存区间 | 立即实施 | 先让寄存器复用后的变量身份可恢复；暂不改变字节码执行 |
+   | 2 | 只读 frame/local/upvalue/global 查看 API | P1 | 抽象当前帧与历史帧的 PC/FP；upvalue 追加 `index -> name` 元数据，global 直接复用现有名字表 |
+   | 3 | C++ `Call`／`Return`／`Line`／`Count` hook | P1 | hook 属于 Thread；关闭时只保留一个易预测分支；第一版禁止重入脚本和 `yield` |
+   | 4 | 源码断点与暂停／恢复 | P2 | 用 source name + line 解析 PC；暂停是独立调试状态，不能伪装成协程 `yield` |
+   | 5 | step into／over／out | P2 | 基于源码行、PC 回跳和调用深度实现；先依赖稳定的断点与暂停模型 |
+   | 6 | 修改 local/upvalue 与受控表达式求值 | P3 | 写入必须遵守 open/closed upvalue 和 GC 根规则；表达式求值涉及重入，晚于只读调试 |
+   | 7 | 脚本级 hook、远程调试协议与 IDE 适配 | P3 | 核心只提供稳定事件和检查 API，传输协议及 UI 不进入 VM 核心 |
+
+   Line hook 不能只比较“本次行号是否不同于上次”：循环回跳可能再次进入同一源码行。触发条件至少包括行号变化、PC 向后跳转和函数切换。Call/Return 必须覆盖字节码函数与 CFunction，但 hook 回调自身不产生递归 hook。第一版预计约 2–4 天，其中 local 元数据和只读 frame API 约 1–2 天。
+
+4. **模块与加载**（中等到较大难度）
 
    模块底层统一采用现有 chunk Closure，不增加 Python 式 Module 编译模式、专用 ModuleObject 或模块变量字节码。`import(path)` 负责按普通 chunk 编译并执行文件，文件显式返回普通 Object 作为 exports；模块私有状态使用 chunk local，导出函数通过现有 closure 捕获。剩余工作是文件查找入口、基于导入者的相对路径、规范化模块标识、exports 缓存、loading/loaded 状态和 import 调用链诊断。第一版检测到循环导入直接报错；以后确有需求时，由加载器预创建普通 Object 并通过 chunk 的 `...` 传入以支持半初始化 exports，不改变 Compiler 的名字解析。完整决策与分阶段计划见 [`module-design.md`](module-design.md)。预计约 4–8 天。
 
-4. **源码位置、函数身份与调用栈**（中等难度）
+5. **源码位置、函数身份与调用栈**（中等难度）
 
    基础位置、函数身份与只读调用栈已经完成：Token/AST 保存起始行列，`CompiledUnit` 保存真实文件名或 `<dostring:N>` 虚拟来源名，函数原型保存诊断名称并为每条字节码保存行号，运行时错误可报告 `source:line`，并在错误展开前记录命名函数、匿名函数、chunk 和 CFunction 边界；worker Thread 的 traceback 保存在其自身错误中。下一步把位置扩展为完整 source span，并确定 CFunction 注册名称和嵌套 `thread.run` 是否需要额外记录跨 Thread 的发起者链。行号表目前按每条指令保存一个 `uint32_t`，待语义稳定且内存数据证明有必要时再压缩。完成这些基础后再实现语言级异常，避免异常对象以后再次更换诊断表示。剩余预计约 1–3 天。
 
 ## P2：语言能力与可用性
 
-5. **结构化错误与异常处理**（较大难度）
+6. **结构化错误与异常处理**（较大难度）
 
    在 source span 和 stack trace 稳定后，引入统一 Error Value、`throw` 和 `try/catch/finally`。必须规定异常穿过普通调用、CFunction、open upvalue、Thread 边界和模块初始化时的行为；`finally`、upvalue 关闭、Thread dead/error 状态与宿主 C++ 异常安全需要共用一套展开规则。除零等现有运行时错误最终也应转换为同一错误模型，而不是继续散落为字符串。
 
-6. **Map 与内置类型迭代器**（中等难度）
+7. **Map 与内置类型迭代器**（中等难度）
 
    语言级 `for ... in ...`、`__iter` factory、callable iterator / 零返回值结束协议，以及 Array 原生 iterator 已完成。剩余工作是在 P0 的通用下标协议之上实现原生 Map，并为 String 和 Map 提供相同协议的内置 iterator。第一阶段使用 `array.create(...)` 和 `map.create(...)` 即可，Map 字面量不作为这项能力的前置条件。
 
-7. **完整协程交互协议**（中等难度）
+8. **完整协程交互协议**（中等难度）
 
    保留现有 fields 传参能力，同时把 `yield` 扩展为可接收多值结果的表达式：Ready Thread 的 `run(arguments...)` 把参数交给入口 closure，Suspended Thread 的 `run(arguments...)` 把参数写回上一次 `yield` 的结果区；数量不匹配沿用多返回值的截断和补 `null` 规则。之后再评估取消／关闭、错误传播策略，以及允许 CFunction 通过 continuation 安全 yield。恢复值应直接写入暂停帧的连续栈区，不能覆盖当前函数最初保存的 `varargs`。
 
-8. **标准库、宿主扩展边界与 REPL**（持续工作）
+9. **标准库、宿主扩展边界与 REPL**（持续工作）
 
    按真实脚本需求增加文件、路径、时间和基础文本处理等库；原生类型继续采用独立 `register_xxx(VM&)` 入口，不让 VM 核心依赖具体扩展。模块和诊断稳定后再做 REPL，使多次输入的名称环境、未完成语句、错误恢复和源码位置从一开始就使用正式模型。
 

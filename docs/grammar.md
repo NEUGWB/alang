@@ -569,7 +569,7 @@ Thread 状态以 Class field `thread.ready`、`thread.running`、`thread.suspend
 
 编译器在每次分配 local 或临时寄存器时记录该函数达到过的最大寄存器顶部，并把结果保存为 `FunctionPrototype::stack_size`。字节码函数进入时，VM 按这个值一次性预留完整寄存器窗口；动态展开的变参若超过静态上限，再由对应调用指令显式追加预留。预留只改变 capacity，不推进逻辑 `top`，也不把整帧初始化为 `null`。某条指令首次写到 `top` 之上且跨过尚未使用的槽时，只把这些空洞补成 `null`，保证 GC 扫描区间内始终都是有效 `Value`。
 
-值栈使用自管连续内存，分别保存逻辑 `top` 与已分配 capacity；`Value` 不再提供默认构造。函数返回、结果截断和 Thread 清理通常只移动 `top`，不调用 `Value` 构造／析构，也不立即释放容量，所以下次调用可以复用已有空间。GC 完成 mark-sweep 后才检查仍存活且没有活动调用帧的 Thread：当栈容量超过最小容量且 `top <= capacity / 4` 时，尝试把物理容量收缩到 `max(64, top * 2)`；分配失败则保留原容量。正在执行 CFunction／字节码或暂停等待恢复的栈不移动，既保留即将复用的帧空间，也避免让宿主暂存的参数引用失效。GC 只追踪 `[0, top)`，被逻辑弹出的旧值不会继续作为根。VM 分派循环使用已预留的 `_local`、`_at`、`_set_local` 和 `_set_at` 内部接口；面向 CFunction 的普通 `local`/`at` 读取要求索引严格小于当前 `top`，不会隐式扩容。
+值栈与调用帧栈共用自管连续槽容器，分别保存逻辑 `top` 与已分配 capacity；`Value` 不再提供公开默认构造，`FrameInfo` 保持 trivially-copyable。函数返回、结果截断、frame 弹出和 Thread 清理通常只移动各自的 `top`，不调用槽元素构造／析构，也不释放容量，所以下次达到相近调用深度时可以直接复用历史高水位。两种栈都只扩容、不自动收缩；容量最终随 Thread 被 GC 回收或 VM 销毁而释放。这样会让一次极深调用留下容量，但避免深度稳定的程序在 GC 后反复缩容、再扩容和搬运。GC 只把 Value 栈 `[0, top)` 与 frame 栈 `[0, frame_top)` 中的引用作为根，被逻辑弹出的旧槽不会继续保活对象。VM 分派循环使用已预留的 `_local`、`_at`、`_set_local` 和 `_set_at` 内部接口；面向 CFunction 的普通 `local`/`at` 读取要求索引严格小于当前 `top`，不会隐式扩容。
 
 `CallValue` 指令遇到 Object 时还会执行 `__call` 分派。找到元方法后，VM 在原实参区前插入 receiver，再复用普通 Closure/CFunction 调用路径；因此字节码不需要独立的元方法调用指令，返回后也统一由调用点后的 `AdjustResults` 处理接收数量。
 
