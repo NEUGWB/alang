@@ -2,10 +2,10 @@
 
 #include "alang/vm.h"
 
+#include <array>
 #include <cassert>
+#include <cstdio>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <string>
 
 using namespace alang;
@@ -15,9 +15,21 @@ namespace {
 std::string read_script() {
     const std::filesystem::path path =
         std::filesystem::path(__FILE__).parent_path() / "scripts" / "embed" / "interop.al";
-    std::ifstream input(path, std::ios::binary);
-    assert(input);
-    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    const std::string native_path = path.string();
+    std::FILE* input = std::fopen(native_path.c_str(), "rb");
+    assert(input != nullptr);
+    std::string result;
+    std::array<char, 4096> buffer{};
+    for (;;) {
+        const std::size_t count = std::fread(buffer.data(), 1, buffer.size(), input);
+        result.append(buffer.data(), count);
+        if (count != buffer.size()) {
+            assert(std::ferror(input) == 0);
+            break;
+        }
+    }
+    assert(std::fclose(input) == 0);
+    return result;
 }
 
 int native_double(VM& vm) {

@@ -6,11 +6,10 @@
 #include "alang/type.h"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
-#include <fstream>
-#include <iostream>
-#include <iterator>
+#include <cstdio>
 #include <limits>
 #include <stdexcept>
 
@@ -483,10 +482,14 @@ template <Op operation> Value _cmp_eval(const Value& lhs, const Value& rhs) {
 }
 
 int builtin_print(VM& vm) {
+    Thread& thread = *vm.current_thread();
     const Value& argument = vm.current_thread()->stack.local(0);
     const std::string text = print_text(argument);
-    std::cout.write(text.data(), static_cast<std::streamsize>(text.size()));
-    std::cout.put('\n');
+    std::FILE* output = vm.output();
+    if ((!text.empty() && std::fwrite(text.data(), 1, text.size(), output) != text.size()) ||
+        std::fputc('\n', output) == EOF) {
+        thread.set_error("ip=" + std::to_string(thread.ip) + ": print failed");
+    }
     return 0;
 }
 
@@ -849,6 +852,27 @@ VM::VM()
 
 VM::~VM() = default;
 
+void VM::set_input(std::FILE* file) {
+    if (file == nullptr) {
+        throw std::invalid_argument("VM input FILE must not be null");
+    }
+    input_file = file;
+}
+
+void VM::set_output(std::FILE* file) {
+    if (file == nullptr) {
+        throw std::invalid_argument("VM output FILE must not be null");
+    }
+    output_file = file;
+}
+
+void VM::set_error_output(std::FILE* file) {
+    if (file == nullptr) {
+        throw std::invalid_argument("VM error FILE must not be null");
+    }
+    error_file = file;
+}
+
 void VM::define_global(std::string_view name, const Value& value) {
     const Value rooted_value = value;
     auto value_root = gc.root(rooted_value);
@@ -872,11 +896,35 @@ int VM::loadstring(std::string_view source, std::string_view source_name) {
 }
 
 int VM::loadfile(std::string_view filename) {
-    std::ifstream input{std::string(filename), std::ios::binary};
-    if (!input) {
+    if (filename.find('\0') != std::string_view::npos) {
+        throw std::runtime_error("file name contains a null byte");
+    }
+    const std::string path(filename);
+    std::FILE* input = std::fopen(path.c_str(), "rb");
+    if (input == nullptr) {
         throw std::runtime_error("cannot open file '" + std::string(filename) + "'");
     }
-    const std::string source{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+
+    std::string source;
+    std::array<char, 4096> buffer{};
+    try {
+        for (;;) {
+            const std::size_t count = std::fread(buffer.data(), 1, buffer.size(), input);
+            source.append(buffer.data(), count);
+            if (count != buffer.size()) {
+                if (std::ferror(input) != 0) {
+                    throw std::runtime_error("cannot read file '" + path + "'");
+                }
+                break;
+            }
+        }
+    } catch (...) {
+        std::fclose(input);
+        throw;
+    }
+    if (std::fclose(input) != 0) {
+        throw std::runtime_error("cannot close file '" + path + "'");
+    }
     return loadstring(source, filename);
 }
 

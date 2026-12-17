@@ -84,7 +84,7 @@
 
 9. **标准库与宿主扩展边界**（高优先级，持续工作）
 
-   高优先级库是 `math`（随机数也包含在该库中）、`io`、`bytes`、`time` 和 `os`；其中 `bytes` 的可变缓冲区、String 转换和定长数值读写基础版本已经完成，后续随 `io` 补充块操作。原生类型继续采用独立 `register_xxx(VM&)` 入口，不让 VM 核心依赖具体扩展；嵌入程序可用 `register_standard_library(VM&)` 加载全部，也可按能力白名单只注册单个库。目录边界、加载约定和各库职责见 [`standard-library.md`](standard-library.md)。
+   高优先级库是 `math`（随机数也包含在该库中）、`io`、`bytes`、`time` 和 `os`；其中 `bytes` 的可变缓冲区、String／十六进制转换和定长数值读写基础版本，以及基于标准 C `FILE*` 的 `io` 最小版本已经完成。后续按实际需求补充 Bytes 块操作和更高层的文本 I/O。原生类型继续采用独立 `register_xxx(VM&)` 入口，不让 VM 核心依赖具体扩展；嵌入程序可用 `register_standard_library(VM&)` 加载全部，也可按能力白名单只注册单个库。目录边界、加载约定和各库职责见 [`standard-library.md`](standard-library.md)。
 
 10. **REPL**（中等优先级）
 

@@ -2,6 +2,7 @@
 #include "alang/loader.h"
 #include "stdlib/array.h"
 #include "stdlib/bytes.h"
+#include "stdlib/io.h"
 #include "stdlib/stdlib.h"
 #include "stdout_capture.h"
 #include "test_aux.h"
@@ -9,6 +10,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -66,7 +68,7 @@ static int native_iterator(VM& vm) {
 
 static void test_compile_and_run_program() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     Compiler compiler(vm);
     const int total_slot = loadfile(compiler, "compiler/compile_and_run.al");
     assert(vm.call(total_slot));
@@ -92,7 +94,7 @@ static void test_compile_and_run_program() {
 
 static void test_boolean_operations() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(dofile(vm, "compiler/boolean_operations.al"));
 
     assert(vm.current_thread()->error.empty());
@@ -150,7 +152,7 @@ static void test_object_boolean_conversion() {
 
 static void test_if_statement() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     Compiler compiler(vm);
     const int result_slot = loadfile(compiler, "compiler/if_statement.al");
     assert(vm.call(result_slot));
@@ -168,7 +170,7 @@ static void test_if_statement() {
 
 static void test_block_scopes_and_closed_upvalues() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     Compiler compiler(vm);
     const int chunk = loadfile(compiler, "compiler/block_scopes.al");
     CompiledUnit& unit = compiled_unit(vm, chunk);
@@ -504,7 +506,7 @@ return integer1 + integer2
 
 static void test_while_break_and_continue() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(dofile(vm, "compiler/while_break_continue.al"));
 
     assert(vm.current_thread()->error.empty());
@@ -517,7 +519,7 @@ static void test_while_break_and_continue() {
 
 static void test_nested_while() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(dofile(vm, "compiler/nested_while.al"));
 
     assert(vm.current_thread()->error.empty());
@@ -533,7 +535,7 @@ static void test_for_iterators() {
     register_array(vm);
     native_iterator_value = 0;
     vm.define_global("native_iterator", vm.make_c_function(native_iterator));
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(dofile(vm, "compiler/for_iterators.al"));
 
     assert(vm.current_thread()->error.empty());
@@ -575,7 +577,7 @@ static void test_for_iterators() {
 
 static void test_function_definition_and_call() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     Compiler compiler(vm);
     const int add_slot = loadfile(compiler, "compiler/function_definition_call.al");
     assert(vm.call(add_slot));
@@ -600,7 +602,7 @@ static void test_function_definition_and_call() {
 
 static void test_flexible_function_arguments() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(dofile(vm, "compiler/flexible_function_arguments.al"));
 
     assert(vm.current_thread()->error.empty());
@@ -625,7 +627,7 @@ static void test_flexible_function_arguments() {
 
 static void test_variadic_functions_and_forwarding() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(dofile(vm, "compiler/variadic_functions.al"));
 
     assert(vm.current_thread()->error.empty());
@@ -644,7 +646,7 @@ static void test_variadic_functions_and_forwarding() {
 static void test_variadic_c_functions_and_methods() {
     VM vm;
     register_array(vm);
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(dofile(vm, "compiler/variadic_c_functions.al"));
 
     assert(vm.current_thread()->error.empty());
@@ -661,7 +663,7 @@ static void test_variadic_c_functions_and_methods() {
 
 static void test_recursive_function() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(dofile(vm, "compiler/recursive_function.al"));
 
     assert(vm.current_thread()->error.empty());
@@ -673,7 +675,7 @@ static void test_recursive_function() {
 
 static void test_function_implicit_return_and_call_statement() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(dofile(vm, "compiler/implicit_return.al"));
 
     assert(vm.current_thread()->error.empty());
@@ -756,7 +758,7 @@ return a, b, c, d, e
 
 static void test_anonymous_functions() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(dofile(vm, "compiler/anonymous_functions.al"));
 
     assert(vm.current_thread()->error.empty());
@@ -772,7 +774,7 @@ static void test_anonymous_functions() {
 
 static void test_multiple_assignment_and_returns() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(dofile(vm, "compiler/multiple_assignment.al"));
 
     assert(vm.current_thread()->error.empty());
@@ -793,7 +795,7 @@ static void test_multiple_assignment_and_returns() {
 
 static void test_multiple_variable_declaration() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(dofile(vm, "compiler/multiple_variable_declaration.al"));
 
     assert(vm.current_thread()->error.empty());
@@ -808,7 +810,7 @@ static void test_multiple_variable_declaration() {
 
 static void test_lua_style_closures_and_multilevel_upvalues() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     Compiler compiler(vm);
     const int first_counter_slot = loadfile(compiler, "compiler/closures.al");
     assert(vm.call(first_counter_slot));
@@ -858,7 +860,7 @@ static void test_lua_style_closures_and_multilevel_upvalues() {
 
 static void test_string_members() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(dofile(vm, "compiler/string_members.al"));
 
     assert(vm.current_thread()->error.empty());
@@ -873,7 +875,7 @@ static void test_string_members() {
 
 static void test_string_library() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(dofile(vm, "compiler/string_library.al"));
 
     assert(vm.current_thread()->error.empty());
@@ -921,7 +923,7 @@ static void test_string_library() {
 
 static void test_class_and_object_runtime() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     Compiler compiler(vm);
     const int class_slot = loadfile(compiler, "compiler/class_object.al");
     const int first_slot = class_slot + 1;
@@ -1020,7 +1022,7 @@ item.use(1, 2)
 
 static void test_class_inheritance() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     Compiler compiler(vm);
     const int result_slot = loadfile(compiler, "compiler/class_inheritance.al");
     assert(vm.call(result_slot));
@@ -1054,7 +1056,7 @@ static void test_class_inheritance() {
 static void test_call_metamethod() {
     VM vm;
     vm.define_global("native_callable", vm.make_c_function(native_method_echo, 2));
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(dofile(vm, "compiler/call_metamethod.al"));
     assert(vm.current_thread()->error.empty());
     assert((output.lines() == std::vector<std::string>{
@@ -1070,7 +1072,7 @@ static void test_call_metamethod() {
 
 static void test_member_metamethods() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(dofile(vm, "compiler/member_metamethods.al"));
     assert(vm.current_thread()->error.empty());
 
@@ -1089,7 +1091,7 @@ static void test_member_metamethods() {
 
 static void test_plain_objects() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     Compiler compiler(vm);
     const int result_slot = loadfile(compiler, "compiler/plain_object.al");
     assert(vm.call(result_slot));
@@ -1120,7 +1122,7 @@ static void test_plain_objects() {
 
 static void test_object_literals_and_value_keys() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     Compiler compiler(vm);
     const int result_slot = loadfile(compiler, "compiler/object_literals.al");
     assert(vm.call(result_slot));
@@ -1143,7 +1145,7 @@ static void test_object_literals_and_value_keys() {
 
 static void test_object_index_access() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(dofile(vm, "compiler/object_index.al"));
     assert(vm.current_thread()->error.empty());
     assert((output.lines() == std::vector<std::string>{
@@ -1165,7 +1167,7 @@ static void test_object_index_access() {
 
 static void test_freeze_and_unfreeze() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     Compiler compiler(vm);
     const int result_slot = loadfile(compiler, "compiler/freeze.al");
     assert(vm.call(result_slot));
@@ -1181,7 +1183,7 @@ static void test_freeze_and_unfreeze() {
 static void test_binary_metamethods_and_stable_array_sort() {
     VM vm;
     register_array(vm);
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(dofile(vm, "compiler/binary_metamethods.al"));
     assert(vm.current_thread()->error.empty());
     assert((output.lines() == std::vector<std::string>{
@@ -1209,7 +1211,7 @@ static void test_binary_metamethods_and_stable_array_sort() {
 
 static void test_arithmetic_metamethods() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(dofile(vm, "compiler/arithmetic_metamethods.al"));
     assert(vm.current_thread()->error.empty());
     assert((output.lines() == std::vector<std::string>{
@@ -1231,7 +1233,7 @@ static void test_arithmetic_metamethods() {
 
 static void test_bitwise_and_unary_metamethods() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(dofile(vm, "compiler/bitwise_unary_metamethods.al"));
     assert(vm.current_thread()->error.empty());
     assert((output.lines() == std::vector<std::string>{
@@ -1270,7 +1272,7 @@ static void assert_bytes_runtime_error(std::string_view filename, const std::str
 
 static void test_multiple_compile_chunks() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     Compiler compiler(vm);
 
     const int first_slot = loadfile(compiler, "compiler/chunks_first.al");
@@ -1320,7 +1322,7 @@ static void test_multiple_compile_chunks() {
 
 static void test_vm_globals() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     const Value* initial_version = vm.find_global(VERSION_GLOBAL_NAME);
     assert(initial_version != nullptr);
     assert(initial_version->is_string());
@@ -1359,7 +1361,7 @@ static void test_vm_globals() {
 
 static void test_builtin_print() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     const Value* print = vm.find_global(PRINT_GLOBAL_NAME);
     assert(print != nullptr);
     assert(print->type == ValueType::CFunction);
@@ -1381,7 +1383,7 @@ static void test_builtin_print() {
 
 static void test_builtin_array() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(vm.find_global(ARRAY_GLOBAL_NAME) == nullptr);
     register_standard_library(vm);
     const Value* array_class = vm.find_global(ARRAY_GLOBAL_NAME);
@@ -1426,7 +1428,7 @@ static void test_builtin_array() {
 
 static void test_builtin_array_methods() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     register_array(vm);
 
     assert(dofile(vm, "compiler/array_methods.al"));
@@ -1470,7 +1472,7 @@ static void test_builtin_array_methods() {
 
 static void test_builtin_bytes() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(vm.find_global(BYTES_GLOBAL_NAME) == nullptr);
     register_standard_library(vm);
     const Value* bytes_class = vm.find_global(BYTES_GLOBAL_NAME);
@@ -1535,9 +1537,102 @@ static void test_builtin_bytes() {
                               }));
 }
 
+static void test_builtin_io() {
+    constexpr const char* io_test_path = "alang_io_test.bin";
+    std::remove(io_test_path);
+
+    VM vm;
+    StdoutCapture output(vm);
+    std::FILE* input = std::tmpfile();
+    assert(input != nullptr);
+    assert(std::fwrite("IN", 1, 2, input) == 2);
+    assert(std::fseek(input, 0, SEEK_SET) == 0);
+    vm.set_input(input);
+    assert(vm.find_global(IO_GLOBAL_NAME) == nullptr);
+    register_standard_library(vm);
+    const Value* io_class = vm.find_global(IO_GLOBAL_NAME);
+    assert(io_class != nullptr && io_class->is_class());
+    assert(io_class->as_class()->find_field("open") != nullptr);
+    assert(io_class->as_class()->find_field("file") != nullptr);
+    assert(io_class->as_class()->find_field("stdin") != nullptr);
+    assert(io_class->as_class()->find_field("stdout") != nullptr);
+    assert(io_class->as_class()->find_field("stderr") != nullptr);
+    const Value* file_type = io_class->as_class()->find_field("file");
+    assert(file_type != nullptr && file_type->is_class());
+    assert(file_type->as_class()->find_method("read") != nullptr);
+    assert(file_type->as_class()->find_method("write") != nullptr);
+    assert(file_type->as_class()->find_method("clearerr") != nullptr);
+    vm.define_global("io_test_path", vm.make_string(io_test_path));
+
+    assert(dofile(vm, "compiler/io.al"));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{
+                                  "true",
+                                  "true",
+                                  "true",
+                                  "true",
+                                  "IN",
+                                  "3",
+                                  "3",
+                                  "6",
+                                  "0",
+                                  "6",
+                                  "65",
+                                  "66",
+                                  "67",
+                                  "0",
+                                  "255",
+                                  "16",
+                                  "false",
+                                  "0",
+                                  "true",
+                                  "false",
+                                  "false",
+                                  "3",
+                                  "0",
+                                  "255",
+                                  "16",
+                                  "io stdout",
+                              }));
+    vm.set_input(stdin);
+    assert(std::fclose(input) == 0);
+    assert(std::remove(io_test_path) == 0);
+}
+
+static void test_io_closed_file_error() {
+    constexpr const char* io_test_path = "alang_io_closed_test.bin";
+    std::remove(io_test_path);
+
+    VM vm;
+    register_standard_library(vm);
+    vm.define_global("io_test_path", vm.make_string(io_test_path));
+    assert(!dofile(vm, "compiler/runtime_errors/io_closed_file.al"));
+    assert(vm.current_thread()->error.trace_text().find("io.read: file is closed") != std::string::npos);
+    assert(std::remove(io_test_path) == 0);
+
+    VM invalid_mode_vm;
+    register_standard_library(invalid_mode_vm);
+    invalid_mode_vm.define_global("io_test_path", invalid_mode_vm.make_string(io_test_path));
+    assert(!dofile(invalid_mode_vm, "compiler/runtime_errors/io_invalid_mode.al"));
+    assert(invalid_mode_vm.current_thread()->error.trace_text().find("mode must be a standard C fopen mode") !=
+           std::string::npos);
+}
+
+static void test_io_gc_closes_owned_files() {
+    constexpr const char* io_test_path = "alang_io_gc_test.bin";
+    std::remove(io_test_path);
+
+    VM vm;
+    register_standard_library(vm);
+    vm.define_global("io_test_path", vm.make_string(io_test_path));
+    assert(dofile(vm, "compiler/io_gc_close.al"));
+    vm.gc.collect();
+    assert(std::remove(io_test_path) == 0);
+}
+
 static void test_builtin_thread() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     const Value* thread_class = vm.find_global(THREAD_GLOBAL_NAME);
     assert(thread_class != nullptr);
     assert(thread_class->is_class());
@@ -1577,7 +1672,7 @@ static void test_builtin_thread() {
 
 static void test_thread_yield() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(dofile(vm, "compiler/thread_yield.al"));
     assert(vm.current_thread()->error.empty());
     assert((output.lines() == std::vector<std::string>{
@@ -1601,7 +1696,7 @@ static void test_thread_yield() {
 
 static void test_recursive_thread_yield() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(dofile(vm, "compiler/thread_permutations.al"));
     assert(vm.current_thread()->error.empty());
     assert((output.lines() == std::vector<std::string>{
@@ -1617,7 +1712,7 @@ static void test_recursive_thread_yield() {
 static void test_thread_array_permutations() {
     VM vm;
     register_array(vm);
-    StdoutCapture output;
+    StdoutCapture output(vm);
     assert(dofile(vm, "compiler/thread_array_permutations.al"));
     assert(vm.current_thread()->error.empty());
     assert((output.lines() == std::vector<std::string>{
@@ -1654,7 +1749,7 @@ static void test_loaded_file_can_yield() {
 
 static void test_class_temporary_root_during_method_allocation() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     Compiler compiler(vm);
     const int chunk_slot = loadfile(compiler, "compiler/class_temporary_root.al");
     vm.gc.set_next_collection(vm.gc.allocated_bytes() + sizeof(ClassObject));
@@ -1665,7 +1760,7 @@ static void test_class_temporary_root_during_method_allocation() {
 
 static void test_c_function_method_override() {
     VM vm;
-    StdoutCapture output;
+    StdoutCapture output(vm);
     Value native = vm.make_c_function(native_method_echo, 2);
     vm.define_global("nativeEcho", native);
 
@@ -2056,6 +2151,9 @@ int main() {
     test_builtin_array();
     test_builtin_array_methods();
     test_builtin_bytes();
+    test_builtin_io();
+    test_io_closed_file_error();
+    test_io_gc_closes_owned_files();
     test_builtin_thread();
     test_thread_yield();
     test_recursive_thread_yield();

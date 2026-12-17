@@ -55,6 +55,7 @@ $librarySources = @(
     "alang\embed.cpp",
     "stdlib\array.cpp",
     "stdlib\bytes.cpp",
+    "stdlib\io.cpp",
     "stdlib\stdlib.cpp"
 )
 $libraryObjects = $librarySources | ForEach-Object {
@@ -121,6 +122,7 @@ function Get-CommonCompilerArguments {
         "/EHsc",
         "/utf-8",
         "/W4",
+        "/D_CRT_SECURE_NO_WARNINGS",
         "/I$sourceRoot"
     )
     if ($Release) {

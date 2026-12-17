@@ -8,6 +8,13 @@
 #include <string_view>
 
 namespace alang {
+ByteOrder native_byte_order() noexcept {
+    const std::uint16_t value = 1;
+    std::uint8_t first_byte = 0;
+    std::memcpy(&first_byte, &value, sizeof(first_byte));
+    return first_byte == 1 ? ByteOrder::Little : ByteOrder::Big;
+}
+
 namespace {
 
 enum class IntegerFormat : std::size_t {
@@ -57,13 +64,6 @@ constexpr FloatFormatInfo FLOAT_FORMATS[] = {
 
 static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559, "bytes f32 requires IEEE-754 binary32");
 static_assert(sizeof(double) == 8 && std::numeric_limits<double>::is_iec559, "bytes f64 requires IEEE-754 binary64");
-
-ByteOrder native_byte_order() noexcept {
-    const std::uint16_t value = 1;
-    std::uint8_t first_byte = 0;
-    std::memcpy(&first_byte, &value, sizeof(first_byte));
-    return first_byte == 1 ? ByteOrder::Little : ByteOrder::Big;
-}
 
 const ByteOrder NATIVE_BYTE_ORDER = native_byte_order();
 

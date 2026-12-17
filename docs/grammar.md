@@ -566,6 +566,12 @@ global `type(value)` 返回描述该值运行时类型的 Class，而不是字�
 
 alang 的 Int 是有符号 64 位，因此 `u8/u16/u32` 都能完整表示，`u64` 只能通过普通 Int 读写 `0..INT64_MAX`。如果 `read_u64` 读到更大的无符号值会明确报错，不转为负数，也不转成会丢失整数精度的 Float。要构造或处理高半区的原始位模式，可以用较窄的读写接口分段操作；若以后加入无符号整数或大整数，再扩展 `u64` 的返回约定。
 
+标准库 `src/stdlib/io.h` 实现静态入口 `io` 和不可直接 `new` 的原生 Class `io.file`。`register_io(vm)` 会确保先注册其依赖的 `bytes`；`register_standard_library(vm)` 也按 `bytes`、`io` 的顺序加载。底层只使用标准 C `FILE*` API，不使用 C++ iostream，也不在 I/O 层解释端序。
+
+`io.open(path, mode)` 打开文件，mode 直接采用标准 C `fopen` 形式，支持 `r/w/a`、可选 `+` 和可选 `b` 的标准组合。返回的 `io.file` 提供 `read(size)`、`write(value)`、`seek(offset [, origin])`、`tell()`、`flush()`、`close()`、`eof()`、`error()` 和 `clearerr()`。`read` 最多读取 size 个字节并返回 Bytes；EOF 不是运行时错误，返回值可以短于请求长度，后续可用 `eof()` 检查。`write` 接受 String 或 Bytes，保持原始字节不变并返回写入数量。I/O 层只搬运原始字节，既不读取也不设置端序策略；返回对象沿用 Bytes 自己的默认设置。`seek` 默认相对文件开头，显式 origin 使用 `io.seek_set`、`io.seek_cur` 或 `io.seek_end`；其范围沿用标准 C `long` 和 `fseek`。脚本应显式 `close()` 自己打开的文件，GC 析构仅作为遗漏关闭时的兜底。
+
+`io.stdin`、`io.stdout`、`io.stderr` 是 VM 当前标准 `FILE*` 的借用包装，不能由脚本关闭。宿主可通过 `VM::set_input`、`set_output` 和 `set_error_output` 注入其他非空 `FILE*`，所有权仍属于宿主；内置 `print` 与 `io.stdout` 始终写入 VM 当前的 output。文件名、mode 和错误信息使用宿主 C 运行库语义，因此该最小版本暂不额外提供路径编码转换或大文件定位扩展。
+
 `value is Type` 是与比较运算符同优先级的二元运算，右操作数必须求值得到 Class。它把值的实际 Class 沿单继承链向上匹配，因此 `err is error`、`new Child is Base`、`'text' is string` 都成立，`null is string` 安全地返回 `false`。右操作数不是 Class 才会产生运行时错误；例如 `1 is 1` 非法。由于 `null_t` 不公开，通常不写 `null is null_t`，但 `null is type(null)` 仍为真。
 
 每个通过运行时标准入口创建的 Class 都有静态函数字段 `inherits`，用 `Child.inherits(Base)` 判断 Child 是否等于或派生自 Base；它只检查 Class 继承关系，不检查普通值。该字段是捕获所属 Class 的普通 CFunction，不接收隐式 receiver，参数必须是一个 Class。脚本定义、内置注册和嵌入 API 创建 Class 时都统一使用 `VM::make_class`，从而保证该字段存在；底层原生扩展也应使用此入口，而不是直接 `allocate<ClassObject>`。
@@ -755,7 +761,7 @@ String 值提供 `size()` method，返回字节长度的 `Int`，以及以下成
 - `==` 和 `!=` 支持全部当前 Value 类型；
 - 函数、Class 和 Object 相等比较使用各自的堆对象身份；调用非函数值会产生运行时错误；ClosureObject 调用不因实参与形参数量不同而报错，具体内置成员仍可自行检查参数数量和类型；
 - 编译器报告变量重复声明和未声明变量；
-- VM 运行错误通过 `vm.current_thread()->set_error(...)` 创建当前 thread 持有的 GC `ErrorObject`；内置 `print` 通过标准 C++ `std::cout` 将值的普通文本写入标准输出，不附加类型前缀。VM 不保存输出副本；测试在 VM 外部临时替换 `std::cout` 的 `streambuf`，直接检查 `print` 实际产生的输出。该捕获方式仅使用标准 C++ I/O API，不依赖平台文件描述符。
+- VM 运行错误通过 `vm.current_thread()->set_error(...)` 创建当前 thread 持有的 GC `ErrorObject`；内置 `print` 通过标准 C `fwrite`／`fputc` 将值的普通文本写入 VM 当前 output，不附加类型前缀。VM 默认使用 `stdin/stdout/stderr`，但只借用而不拥有这些 `FILE*`；宿主可以注入其他标准 C 流。测试用 `tmpfile()` 创建临时流并通过 `VM::set_output` 注入，直接检查 `print` 与 `io.stdout` 实际产生的输出，不依赖 C++ iostream 或平台文件描述符。
 
 ### Thread 执行状态
 
@@ -805,7 +811,7 @@ GC 根包括 VM 的 main/current thread、内置 thread Class、宿主 compiled 
 - `vm.h/.cpp`：指令格式、运行时接口和 VM 执行；
 - `stack.h/.cpp`：自管连续内存的运行时值栈、逻辑 top、容量预留与 GC 后按需收缩。
 
-`src/stdlib/` 当前包含 `array.h/.cpp` 原生数组扩展、`bytes.h/.cpp` 可变二进制缓冲区，以及 `stdlib.h/.cpp` 的 `register_standard_library(VM&)` 全量注册入口。未来标准库继续沿用独立 `register_xxx(VM&)` 和统一注册入口，核心 VM 不直接依赖具体扩展。
+`src/stdlib/` 当前包含 `array.h/.cpp` 原生数组扩展、`bytes.h/.cpp` 可变二进制缓冲区、`io.h/.cpp` 标准 C 文件接口，以及 `stdlib.h/.cpp` 的 `register_standard_library(VM&)` 全量注册入口。未来标准库继续沿用独立 `register_xxx(VM&)` 和统一注册入口，核心 VM 不直接依赖具体扩展。
 
 VS Code 的 `C/C++: 构建 alang 库` 任务会先把核心 `.cpp`（包括 `gc.cpp`）编译成 `build/alang.lib`；各测试编译自身及必要的测试辅助源文件，再链接该库。`C/C++: 构建 benchmark_fibonacci` 使用单独的优化版 `build/alang_release.lib`。手工构建其他宿主程序时也需要链接全部核心 `.cpp`，或链接由它们生成的静态库。
 
@@ -820,7 +826,7 @@ alang [-s] -c <code> [arguments...]
 
 编译器集成测试不在 C++ 文件中内嵌完整脚本。`tests/test_aux.h/.cpp` 提供测试脚本路径解析：测试专用 `loadfile` 保留接收指定 Compiler 的入口，便于检查编译结果；测试 `dofile` 则把完整路径交给生产代码的 `alang::aux::dofile`。只关心执行结果时使用 `dofile`。生产 AUX 同时提供 `alang::aux::dostring`。词法器和 Parser 的单 token、单表达式等细粒度输入仍直接写在对应单元测试中，以保持断言和输入相邻。
 
-`test_cli` 是命令行端到端测试。它通过 `_popen`（Windows）或 `popen`（POSIX）创建 `alang` 子进程，从管道读取真实标准输出，并检查进程退出码；错误用例把标准错误合并进同一管道后检查诊断。它不替换测试进程或 VM 内部的 `std::cout` 缓冲区。C++17 标准库本身没有跨平台的子进程 API，因此这里只把少量平台差异封装在 `tests/subprocess.cpp`。需要检查 VM 栈、对象、字节码或注入测试专用 CFunction 的用例仍保留进程内测试。
+`test_cli` 是命令行端到端测试。它通过 `_popen`（Windows）或 `popen`（POSIX）创建 `alang` 子进程，从管道读取真实标准输出，并检查进程退出码；错误用例把标准错误合并进同一管道后检查诊断。C++17 和标准 C 都没有跨平台的子进程 API，因此这里只把少量平台差异封装在 `tests/subprocess.cpp`。需要检查 VM 栈、对象、字节码或注入测试专用 CFunction 的用例仍保留进程内测试。
 
 `editors/vscode/` 是不包含可执行代码的本地扩展，通过 TextMate grammar 为 `.al` 文件提供注释、字符串、数字、声明、关键字、运算符和成员访问高亮，并配置括号、单引号和缩进。开发时把该目录 junction 到 `%USERPROFILE%\.vscode\extensions\alang-language-support-0.1.0`，再执行 `Developer: Reload Window` 即可加载，不需要先生成 VSIX。高亮规则中的关键字和运算符应与 `src/alang/token.h` 文件顶部的表同步。
 

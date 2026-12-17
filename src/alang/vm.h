@@ -307,6 +307,9 @@ private:
     Thread* active_thread{nullptr};
     std::vector<const Value*> host_roots;
     std::size_t next_string_source{1};
+    std::FILE* input_file{stdin};
+    std::FILE* output_file{stdout};
+    std::FILE* error_file{stderr};
 
     bool invoke_metamethod(const Value& callable, MetaMethod metamethod, std::string_view operation_kind,
         const Value* arguments, int argument_count, Value& result);
@@ -345,6 +348,18 @@ public:
     Thread* current_thread() noexcept { return active_thread; }
 
     const Thread* current_thread() const noexcept { return active_thread; }
+
+    std::FILE* input() const noexcept { return input_file; }
+
+    std::FILE* output() const noexcept { return output_file; }
+
+    std::FILE* error_output() const noexcept { return error_file; }
+
+    void set_input(std::FILE* file);
+
+    void set_output(std::FILE* file);
+
+    void set_error_output(std::FILE* file);
 
     template <typename T, typename... Args>
     typename std::enable_if<std::is_base_of<Object, T>::value, T*>::type allocate(Args&&... args) {

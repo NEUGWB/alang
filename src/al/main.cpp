@@ -1,7 +1,7 @@
 #include "alang/compiler.h"
 #include "stdlib/stdlib.h"
 
-#include <iostream>
+#include <cstdio>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -17,7 +17,8 @@ int run_chunk(alang::VM& vm, int chunk, int argument_count, char* arguments[], b
         vm.current_thread()->stack.push(vm.make_string(arguments[i]));
     }
     if (!vm.call(chunk, argument_count)) {
-        std::cerr << "alang: runtime error: " << vm.current_thread()->error.get()->trace_text() << '\n';
+        const std::string trace = vm.current_thread()->error.get()->trace_text();
+        std::fprintf(stderr, "alang: runtime error: %s\n", trace.c_str());
         return 1;
     }
     return 0;
@@ -36,8 +37,9 @@ int run_file(std::string_view filename, int argument_count, char* arguments[], b
 }
 
 void print_usage() {
-    std::cerr << "usage: alang [-s] <file> [arguments...]\n"
-                 "       alang [-s] -c <code> [arguments...]\n";
+    std::fputs("usage: alang [-s] <file> [arguments...]\n"
+               "       alang [-s] -c <code> [arguments...]\n",
+        stderr);
 }
 
 } // namespace
@@ -63,11 +65,11 @@ int main(int argc, char* argv[]) {
         }
         return run_file(argv[source_index], argc, argv, show_bytecode);
     } catch (const alang::ParseError& error) {
-        std::cerr << "alang: parse error: " << error.what() << '\n';
+        std::fprintf(stderr, "alang: parse error: %s\n", error.what());
     } catch (const alang::CompileError& error) {
-        std::cerr << "alang: compile error: " << error.what() << '\n';
+        std::fprintf(stderr, "alang: compile error: %s\n", error.what());
     } catch (const std::exception& error) {
-        std::cerr << "alang: " << error.what() << '\n';
+        std::fprintf(stderr, "alang: %s\n", error.what());
     }
     return 1;
 }
