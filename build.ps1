@@ -56,6 +56,7 @@ $librarySources = @(
     "stdlib\array.cpp",
     "stdlib\bytes.cpp",
     "stdlib\io.cpp",
+    "stdlib\math.cpp",
     "stdlib\stdlib.cpp"
 )
 $libraryObjects = $librarySources | ForEach-Object {

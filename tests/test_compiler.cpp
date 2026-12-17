@@ -3,6 +3,7 @@
 #include "stdlib/array.h"
 #include "stdlib/bytes.h"
 #include "stdlib/io.h"
+#include "stdlib/math.h"
 #include "stdlib/stdlib.h"
 #include "stdout_capture.h"
 #include "test_aux.h"
@@ -1630,6 +1631,100 @@ static void test_io_gc_closes_owned_files() {
     assert(std::remove(io_test_path) == 0);
 }
 
+static void test_builtin_math() {
+    constexpr const char* functions[] = {
+        "abs",
+        "fabs",
+        "acos",
+        "asin",
+        "atan",
+        "atan2",
+        "acosh",
+        "asinh",
+        "atanh",
+        "cos",
+        "sin",
+        "tan",
+        "cosh",
+        "sinh",
+        "tanh",
+        "exp",
+        "exp2",
+        "expm1",
+        "log",
+        "log10",
+        "log2",
+        "log1p",
+        "pow",
+        "sqrt",
+        "cbrt",
+        "hypot",
+        "ceil",
+        "floor",
+        "trunc",
+        "round",
+        "nearbyint",
+        "rint",
+        "fmod",
+        "remainder",
+        "copysign",
+        "nextafter",
+        "fdim",
+        "fmin",
+        "fmax",
+        "min",
+        "max",
+        "fma",
+        "clamp",
+        "frexp",
+        "ldexp",
+        "modf",
+        "scalbn",
+        "ilogb",
+        "logb",
+        "erf",
+        "erfc",
+        "tgamma",
+        "lgamma",
+        "isfinite",
+        "isinf",
+        "isnan",
+        "isnormal",
+        "signbit",
+        "seed",
+        "random",
+        "random_int",
+    };
+
+    VM vm;
+    StdoutCapture output(vm);
+    assert(vm.find_global(MATH_GLOBAL_NAME) == nullptr);
+    register_math(vm);
+    const Value* math_value = vm.find_global(MATH_GLOBAL_NAME);
+    assert(math_value != nullptr && math_value->is_class());
+    ClassObject* math = math_value->as_class();
+    assert(math->frozen && !math->newable);
+    for (const char* function : functions) {
+        const Value* field = math->find_field(function);
+        assert(field != nullptr && field->is_c_function());
+    }
+    assert(math->find_field("pi")->is_float());
+    assert(math->find_field("e")->is_float());
+    assert(math->find_field("tau")->is_float());
+    assert(math->find_field("inf")->is_float());
+    assert(math->find_field("nan")->is_float());
+
+    assert(dofile(vm, "compiler/math.al"));
+    assert(vm.current_thread()->error.empty());
+    const std::vector<std::string> lines = output.lines();
+    assert(lines.size() == 47);
+    assert(std::all_of(lines.begin(), lines.end(), [](const std::string& line) { return line == "true"; }));
+
+    VM all_vm;
+    register_standard_library(all_vm);
+    assert(all_vm.find_global(MATH_GLOBAL_NAME) != nullptr);
+}
+
 static void test_protected_call() {
     VM vm;
     StdoutCapture output(vm);
@@ -2187,6 +2282,7 @@ int main() {
     test_builtin_io();
     test_io_closed_file_error();
     test_io_gc_closes_owned_files();
+    test_builtin_math();
     test_protected_call();
     test_io_protected_close();
     test_builtin_thread();

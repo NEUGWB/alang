@@ -560,6 +560,12 @@ global `call(function, arguments...)` 提供脚本侧保护调用。成功时原
 
 global `type(value)` 返回描述该值运行时类型的 Class，而不是字符串。VM 默认暴露基本类型 Class `bool`、`int`、`float`、`function`、`cfunction`、`string`、`object` 和 `class_t`；短字符串与堆字符串都返回同一个由 `register_string` 注册的 `string` Class，CFunction 的 `cfunction` Class 继承 `function`，Class 值自身的类型是 `class_t`。ObjectInstance 返回它实际持有的 Class，因此 `type(new Child) == Child`；`error`、`thread` 和可选的 `array` 等原生 Object 也自然返回各自注册的 Class。纯字段对象没有负责 method 分派的 Class，但 `type(value)` 返回内建的类型描述 `object`，所以 `value is object` 成立。Null 对应一个内部 `null_t` Class，但该名字不放入 globals；`type(null)` 仍可取得这个 Class，用 `== null` 通常更直接。
 
+标准库 `src/stdlib/math.h` 提供独立的 `register_math(vm)`，并由 `register_standard_library(vm)` 一并加载冻结且不可 `new` 的 `math` 静态入口。常量包括 `math.pi`、`math.e`、`math.tau`、`math.inf` 和 `math.nan`。一元浮点函数包括 `acos/asin/atan`、`acosh/asinh/atanh`、`cos/sin/tan`、`cosh/sinh/tanh`、`exp/exp2/expm1`、`log/log10/log2/log1p`、`sqrt/cbrt`、`ceil/floor/trunc/round/nearbyint/rint`、`erf/erfc`、`tgamma/lgamma`、`logb` 和 `fabs`；二元浮点函数包括 `atan2`、`pow`、`hypot`、`fmod`、`remainder`、`copysign`、`nextafter`、`fdim`、`fmin/fmax`，并提供较短的 `min/max` 别名。`fma(a, b, c)` 和 `clamp(value, lower, upper)` 接收三个数值。
+
+上述浮点函数接受 Int 或 Float，先转换成宿主 `double` 并返回 Float。`math.abs` 是例外：Int 输入通常保留 Int，Float 输入返回 Float。`isfinite/isinf/isnan/isnormal/signbit` 返回 Bool；`ilogb` 返回 Int。`frexp(value)` 返回 `fraction, exponent`，`modf(value)` 返回 `fractional, integral`；`ldexp(value, exponent)` 和 `scalbn(value, exponent)` 要求 exponent 是宿主 `int` 范围内的 alang Int。参数数量、参数类型和非法的 `clamp` 边界会产生 VM 运行时错误；数学定义域和浮点范围则沿用 C `<cmath>`，例如 `sqrt(-1)` 返回 NaN、溢出的 `exp` 返回 Infinity，不检查 `errno`，也不把它们转换成 Error。
+
+随机接口为 `math.seed([seed])`、`math.random()` 和 `math.random_int(min, max)`。省略 seed 时用 `std::random_device` 重新播种，显式 seed 必须是 Int；`random()` 返回 `[0, 1)` 的 Float，`random_int` 返回闭区间 `[min, max]` 内的 Int。每个注册了 math 的 VM 都持有独立 `mt19937_64` 状态，不使用进程级 `rand/srand`，因此 VM 之间不会互相推进序列；同一运行库内用相同 seed 和相同调用顺序可重现结果，但不把不同 C++ 标准库版本之间的精确序列作为脚本兼容性承诺。
+
 核心 `ValueType` 不包含专门的 Bytes 类型。可变字节缓冲区像 Array 一样由标准库实现为原生 Object 并显式注册；GC、成员分派和脚本类型判断复用普通 Object 机制，不要求修改 Value 布局或 VM 指令。
 
 标准库 `src/stdlib/bytes.h` 实现原生 Class `bytes`，由 `register_bytes(vm)` 单独注册，也包含在 `register_standard_library(vm)` 中。`bytes.create([size [, endian]])` 创建指定长度的零填充可变缓冲区；省略 size 时创建空缓冲区，省略 endian 时采用当前宿主机端序。`bytes.from_string(value [, endian])` 按 String 的原始字节复制，并为结果指定端序；`bytes.from_hex(value [, endian])` 把可选 `0x`／`0X` 前缀之后的十六进制字符每两位转换成一个原始字节，前缀也可以完全省略，正文长度必须为偶数且不接受分隔符。这两个转换接口省略 endian 时也采用宿主机端序。实例的 `to_string()` 再按原始字节生成 String。`size()` 查询长度，`endian()` 返回该实例创建时固定的端序常量，`resize(size)` 用零填充扩大或截断缓冲区，`clear()` 清空缓冲区。Bytes 是普通 GC Object，不是新的 `ValueType`，所以 `value is bytes` 使用现有 Class 类型判断，变量复制仍共享同一个可变实例；`new bytes` 被禁止。
@@ -813,7 +819,7 @@ GC 根包括 VM 的 main/current thread、内置 thread Class、宿主 compiled 
 - `vm.h/.cpp`：指令格式、运行时接口和 VM 执行；
 - `stack.h/.cpp`：自管连续内存的运行时值栈、逻辑 top、容量预留与 GC 后按需收缩。
 
-`src/stdlib/` 当前包含 `array.h/.cpp` 原生数组扩展、`bytes.h/.cpp` 可变二进制缓冲区、`io.h/.cpp` 标准 C 文件接口，以及 `stdlib.h/.cpp` 的 `register_standard_library(VM&)` 全量注册入口。未来标准库继续沿用独立 `register_xxx(VM&)` 和统一注册入口，核心 VM 不直接依赖具体扩展。
+`src/stdlib/` 当前包含 `array.h/.cpp` 原生数组扩展、`bytes.h/.cpp` 可变二进制缓冲区、`io.h/.cpp` 标准 C 文件接口、`math.h/.cpp` 数学与随机数接口，以及 `stdlib.h/.cpp` 的 `register_standard_library(VM&)` 全量注册入口。未来标准库继续沿用独立 `register_xxx(VM&)` 和统一注册入口，核心 VM 不直接依赖具体扩展。
 
 VS Code 的 `C/C++: 构建 alang 库` 任务会先把核心 `.cpp`（包括 `gc.cpp`）编译成 `build/alang.lib`；各测试编译自身及必要的测试辅助源文件，再链接该库。`C/C++: 构建 benchmark_fibonacci` 使用单独的优化版 `build/alang_release.lib`。手工构建其他宿主程序时也需要链接全部核心 `.cpp`，或链接由它们生成的静态库。
 
