@@ -1,6 +1,7 @@
 #include "alang/compiler.h"
 #include "alang/loader.h"
 #include "stdlib/array.h"
+#include "stdlib/bytes.h"
 #include "stdlib/stdlib.h"
 #include "stdout_capture.h"
 #include "test_aux.h"
@@ -1260,6 +1261,13 @@ static void assert_array_runtime_error(std::string_view filename, const std::str
     assert(vm.current_thread()->error.trace_text().find(expected_error) != std::string::npos);
 }
 
+static void assert_bytes_runtime_error(std::string_view filename, const std::string& expected_error) {
+    VM vm;
+    register_bytes(vm);
+    assert(!dofile(vm, filename));
+    assert(vm.current_thread()->error.trace_text().find(expected_error) != std::string::npos);
+}
+
 static void test_multiple_compile_chunks() {
     VM vm;
     StdoutCapture output;
@@ -1457,6 +1465,73 @@ static void test_builtin_array_methods() {
                                   "[4, 3, 2, 1]",
                                   "true",
                                   "false",
+                              }));
+}
+
+static void test_builtin_bytes() {
+    VM vm;
+    StdoutCapture output;
+    assert(vm.find_global(BYTES_GLOBAL_NAME) == nullptr);
+    register_standard_library(vm);
+    const Value* bytes_class = vm.find_global(BYTES_GLOBAL_NAME);
+    assert(bytes_class != nullptr);
+    assert(bytes_class->is_class());
+    assert(!bytes_class->as_class()->newable);
+    assert(bytes_class->as_class()->find_field("create") != nullptr);
+    assert(bytes_class->as_class()->find_field("from_string") != nullptr);
+    assert(bytes_class->as_class()->find_field("from_hex") != nullptr);
+    assert(bytes_class->as_class()->find_field("little_endian")->as_int() == 0);
+    assert(bytes_class->as_class()->find_field("big_endian")->as_int() == 1);
+    const Value* native_endian = bytes_class->as_class()->find_field("native_endian");
+    assert(native_endian != nullptr);
+    assert(native_endian->as_int() == 0 || native_endian->as_int() == 1);
+    assert(bytes_class->as_class()->find_method("read_i8") != nullptr);
+    assert(bytes_class->as_class()->find_method("read_u64") != nullptr);
+    assert(bytes_class->as_class()->find_method("write_f64") != nullptr);
+    assert(bytes_class->as_class()->find_method("endian") != nullptr);
+
+    assert(dofile(vm, "compiler/bytes.al"));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{
+                                  "24",
+                                  "true",
+                                  "true",
+                                  "true",
+                                  "true",
+                                  "-128",
+                                  "255",
+                                  "-12345",
+                                  "54321",
+                                  "-123456789",
+                                  "4000000000",
+                                  "-5000000000",
+                                  "5000000000",
+                                  "1.5",
+                                  "-2.25",
+                                  "52",
+                                  "18",
+                                  "18",
+                                  "52",
+                                  "26",
+                                  "0",
+                                  "3",
+                                  "ABC",
+                                  "65",
+                                  "66",
+                                  "67",
+                                  "16706",
+                                  "0",
+                                  "3",
+                                  "0",
+                                  "175",
+                                  "16",
+                                  "44816",
+                                  "255",
+                                  "18",
+                                  "52",
+                                  "true",
+                                  "true",
+                                  "true",
                               }));
 }
 
@@ -1980,6 +2055,7 @@ int main() {
     test_builtin_print();
     test_builtin_array();
     test_builtin_array_methods();
+    test_builtin_bytes();
     test_builtin_thread();
     test_thread_yield();
     test_recursive_thread_yield();
@@ -2089,6 +2165,18 @@ int main() {
         "comparison operands must both be numeric or string");
     assert_array_runtime_error("compiler/runtime_errors/array_sort_incomparable.al",
         "comparison operands must both be numeric or string");
+    assert_bytes_runtime_error("compiler/runtime_errors/bytes_read_out_of_range.al",
+        "bytes.read_i32 offset out of range");
+    assert_bytes_runtime_error("compiler/runtime_errors/bytes_write_u8_out_of_range.al",
+        "bytes.write_u8 value out of range");
+    assert_bytes_runtime_error("compiler/runtime_errors/bytes_invalid_endian.al",
+        "endian must be bytes.little_endian or bytes.big_endian");
+    assert_bytes_runtime_error("compiler/runtime_errors/bytes_hex_odd_length.al",
+        "bytes.from_hex expects an even number of hexadecimal digits");
+    assert_bytes_runtime_error("compiler/runtime_errors/bytes_hex_invalid_digit.al",
+        "bytes.from_hex contains a non-hexadecimal character");
+    assert_bytes_runtime_error("compiler/runtime_errors/bytes_u64_unrepresentable.al",
+        "bytes.read_u64 value does not fit in int");
     assert_function_runtime_error("compiler/runtime_errors/main_thread_yield.al",
         "yield is not allowed on the main thread");
     assert_function_runtime_error("compiler/runtime_errors/resume_thread_with_arguments.al",

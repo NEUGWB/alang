@@ -54,6 +54,7 @@ $librarySources = @(
     "alang\loader.cpp",
     "alang\embed.cpp",
     "stdlib\array.cpp",
+    "stdlib\bytes.cpp",
     "stdlib\stdlib.cpp"
 )
 $libraryObjects = $librarySources | ForEach-Object {

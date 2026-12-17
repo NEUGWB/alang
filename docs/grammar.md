@@ -558,7 +558,13 @@ VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任�
 
 global `type(value)` 返回描述该值运行时类型的 Class，而不是字符串。VM 默认暴露基本类型 Class `bool`、`int`、`float`、`function`、`cfunction`、`string`、`object` 和 `class_t`；短字符串与堆字符串都返回同一个由 `register_string` 注册的 `string` Class，CFunction 的 `cfunction` Class 继承 `function`，Class 值自身的类型是 `class_t`。ObjectInstance 返回它实际持有的 Class，因此 `type(new Child) == Child`；`error`、`thread` 和可选的 `array` 等原生 Object 也自然返回各自注册的 Class。纯字段对象没有负责 method 分派的 Class，但 `type(value)` 返回内建的类型描述 `object`，所以 `value is object` 成立。Null 对应一个内部 `null_t` Class，但该名字不放入 globals；`type(null)` 仍可取得这个 Class，用 `== null` 通常更直接。
 
-核心 `ValueType` 不包含专门的 Bytes 类型。以后需要可变字节缓冲区时，应像 Array 一样由标准库实现为原生 Object 并显式注册；GC、成员分派和脚本类型判断复用普通 Object 机制，不要求修改 Value 布局或 VM 指令。
+核心 `ValueType` 不包含专门的 Bytes 类型。可变字节缓冲区像 Array 一样由标准库实现为原生 Object 并显式注册；GC、成员分派和脚本类型判断复用普通 Object 机制，不要求修改 Value 布局或 VM 指令。
+
+标准库 `src/stdlib/bytes.h` 实现原生 Class `bytes`，由 `register_bytes(vm)` 单独注册，也包含在 `register_standard_library(vm)` 中。`bytes.create([size [, endian]])` 创建指定长度的零填充可变缓冲区；省略 size 时创建空缓冲区，省略 endian 时采用当前宿主机端序。`bytes.from_string(value [, endian])` 按 String 的原始字节复制，并为结果指定端序；`bytes.from_hex(value [, endian])` 把可选 `0x`／`0X` 前缀之后的十六进制字符每两位转换成一个原始字节，前缀也可以完全省略，正文长度必须为偶数且不接受分隔符。这两个转换接口省略 endian 时也采用宿主机端序。实例的 `to_string()` 再按原始字节生成 String。`size()` 查询长度，`endian()` 返回该实例创建时固定的端序常量，`resize(size)` 用零填充扩大或截断缓冲区，`clear()` 清空缓冲区。Bytes 是普通 GC Object，不是新的 `ValueType`，所以 `value is bytes` 使用现有 Class 类型判断，变量复制仍共享同一个可变实例；`new bytes` 被禁止。
+
+定长数值接口是 `read_i8/u8/i16/u16/i32/u32/i64/u64/f32/f64(offset)` 与对应的 `write_xxx(offset, value)`。offset 从 0 开始，读写必须完整落在现有缓冲区内，不自动扩容；越界、类型错误和整数超出目标宽度都会产生运行时错误。端序是 Bytes 实例的固定成员，在 `create`、`from_string` 或 `from_hex` 时用 `bytes.little_endian` 或 `bytes.big_endian` 选择，此后该实例的所有多字节读写都采用同一端序，不逐次传参。`bytes.native_endian` 表示当前宿主机端序，也是省略 endian 时的默认值；运行库比较实例端序与宿主端序并自动转换，因此显式指定格式端序时，脚本行为不依赖 CPU 端序。`f32` 和 `f64` 使用 IEEE-754 binary32/binary64 位表示。
+
+alang 的 Int 是有符号 64 位，因此 `u8/u16/u32` 都能完整表示，`u64` 只能通过普通 Int 读写 `0..INT64_MAX`。如果 `read_u64` 读到更大的无符号值会明确报错，不转为负数，也不转成会丢失整数精度的 Float。要构造或处理高半区的原始位模式，可以用较窄的读写接口分段操作；若以后加入无符号整数或大整数，再扩展 `u64` 的返回约定。
 
 `value is Type` 是与比较运算符同优先级的二元运算，右操作数必须求值得到 Class。它把值的实际 Class 沿单继承链向上匹配，因此 `err is error`、`new Child is Base`、`'text' is string` 都成立，`null is string` 安全地返回 `false`。右操作数不是 Class 才会产生运行时错误；例如 `1 is 1` 非法。由于 `null_t` 不公开，通常不写 `null is null_t`，但 `null is type(null)` 仍为真。
 
@@ -799,7 +805,7 @@ GC 根包括 VM 的 main/current thread、内置 thread Class、宿主 compiled 
 - `vm.h/.cpp`：指令格式、运行时接口和 VM 执行；
 - `stack.h/.cpp`：自管连续内存的运行时值栈、逻辑 top、容量预留与 GC 后按需收缩。
 
-`src/stdlib/` 当前包含 `array.h/.cpp` 原生数组扩展，以及 `stdlib.h/.cpp` 的 `register_standard_library(VM&)` 全量注册入口。未来标准库继续沿用独立 `register_xxx(VM&)` 和统一注册入口，核心 VM 不直接依赖具体扩展。
+`src/stdlib/` 当前包含 `array.h/.cpp` 原生数组扩展、`bytes.h/.cpp` 可变二进制缓冲区，以及 `stdlib.h/.cpp` 的 `register_standard_library(VM&)` 全量注册入口。未来标准库继续沿用独立 `register_xxx(VM&)` 和统一注册入口，核心 VM 不直接依赖具体扩展。
 
 VS Code 的 `C/C++: 构建 alang 库` 任务会先把核心 `.cpp`（包括 `gc.cpp`）编译成 `build/alang.lib`；各测试编译自身及必要的测试辅助源文件，再链接该库。`C/C++: 构建 benchmark_fibonacci` 使用单独的优化版 `build/alang_release.lib`。手工构建其他宿主程序时也需要链接全部核心 `.cpp`，或链接由它们生成的静态库。
 
