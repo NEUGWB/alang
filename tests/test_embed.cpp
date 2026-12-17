@@ -78,6 +78,9 @@ int main() {
 
     Handle base = runtime.create_class("CppCreatedBaseClass");
     assert(runtime.add_method(base, "host_defined_method", host_method));
+    Handle string_class = runtime.global("string");
+    assert(!runtime.set_member(string_class, "host_field", runtime.integer(1)));
+    assert(!runtime.add_method(string_class, "host_method", host_method));
     Handle derived = runtime.create_class("CppCreatedDerivedClass", base);
     Handle inherits = runtime.member(derived, "inherits");
     CallResult inherits_base = runtime.call(inherits, {base});
@@ -113,6 +116,15 @@ int main() {
     assert(record_call && record_call.values.size() == 1);
     expect_int(record_call.values[0], 42);
 
+    CallResult frozen_record = runtime.call(runtime.global("freeze"), {record});
+    assert(frozen_record && frozen_record.values.size() == 1 && frozen_record.values[0].is_object());
+    assert(!runtime.set_member(record, "answer", runtime.integer(100)));
+    expect_int(runtime.member(record, "answer"), 42);
+    CallResult unfrozen_record = runtime.call(runtime.global("unfreeze"), {record});
+    assert(unfrozen_record && unfrozen_record.values.size() == 1 && unfrozen_record.values[0].is_object());
+    assert(runtime.set_member(record, "answer", runtime.integer(100)));
+    expect_int(runtime.member(record, "answer"), 100);
+
     Handle text = runtime.string("hello");
     CallResult text_size = runtime.call_method(text, "size");
     assert(text_size && text_size.values.size() == 1);
@@ -128,6 +140,7 @@ int main() {
     assert(!failed);
     assert(failed.error.valid());
     assert(failed.error.is_error());
+    assert(!runtime.set_member(failed.error, "message", runtime.string("changed")));
     runtime.collect_garbage();
     assert(failed.error_message().find("division by zero") != std::string_view::npos);
     assert(failed.error_trace().find("stack traceback:") != std::string::npos);

@@ -489,6 +489,9 @@ std::unique_ptr<Expr> Parser::parse_primary_atom() {
     if (is_key("fun")) {
         return parse_function_expression();
     }
+    if (is_op("{")) {
+        return parse_object_expression();
+    }
     if (is_op("...")) {
         const Token start = tokens.consume();
         return at(std::make_unique<VarargsExpr>(), start);
@@ -498,6 +501,43 @@ std::unique_ptr<Expr> Parser::parse_primary_atom() {
         return at(std::make_unique<IdentifierExpr>(start.text), start);
     }
     return parse_literal();
+}
+
+std::unique_ptr<Expr> Parser::parse_object_expression() {
+    const Token start = tokens.consume(); // {
+    std::vector<ObjectField> fields;
+    consume_newlines();
+    if (take_op("}")) {
+        return at(std::make_unique<ObjectExpr>(std::move(fields)), start);
+    }
+
+    while (true) {
+        std::unique_ptr<Expr> key;
+        if (is_op(".")) {
+            const Token dot = tokens.consume();
+            Token name = expect_type(TokenType::Id, "field name");
+            key = at(std::make_unique<LiteralExpr>(std::move(name.text)), dot);
+        } else {
+            key = parse_subexpr(0);
+        }
+
+        consume_newlines();
+        expect_op(":");
+        consume_newlines();
+        std::unique_ptr<Expr> value = parse_subexpr(0);
+        fields.emplace_back(std::move(key), std::move(value));
+
+        consume_newlines();
+        if (take_op("}")) {
+            break;
+        }
+        expect_op(",");
+        consume_newlines();
+        if (take_op("}")) {
+            break;
+        }
+    }
+    return at(std::make_unique<ObjectExpr>(std::move(fields)), start);
 }
 
 std::unique_ptr<Expr> Parser::parse_literal() {

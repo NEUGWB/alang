@@ -62,6 +62,8 @@ alang::Handle name = runtime.member(record, "name");
 
 对应的脚本入口是 `object.create()`。这种对象不属于脚本 Class，函数字段始终作为普通 callback 调用，不自动注入 receiver；若需要接收对象本身，可以显式定义 `__call`、`__get`、`__set` 等元方法。`Handle::is_object()` 对 Class 实例和纯字段对象都返回 `true`，两者可分别由 `ValueType::Object` 和 `ValueType::PlainObject` 区分。
 
+脚本调用 `freeze(object)` 后，`Runtime::set_member` 对该对象返回 `false`，不会覆盖或新增字段；对于冻结的 Class，`Runtime::add_method` 同样返回 `false`。调用 `unfreeze(object)` 后恢复写入。两个 global 都返回原对象，可以通过普通 `Runtime::call` 从宿主侧调用。冻结只约束当前 `FieldObject` 的动态 fields，不递归处理字段引用的其他对象。VM 内建 Class 和运行时创建的 Error Object 默认已经冻结；宿主若确实需要修改，可先调用脚本 global `unfreeze`。
+
 ## Handle 和 GC
 
 `Handle` 是持久 GC 根，可以复制。只要任意 Handle 存活，对应的字符串、closure、CompiledUnit、Class 或 Object 就不会被回收。不要把 `Handle::value()` 返回的引用保存到 Handle 生命周期之外。

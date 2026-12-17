@@ -48,6 +48,13 @@ static const CallExpr& call(const Expr& expr, std::size_t argument_count) {
     return result;
 }
 
+static const ObjectExpr& object(const Expr& expr, std::size_t field_count) {
+    assert(expr.type == ExprType::Object);
+    const auto& result = static_cast<const ObjectExpr&>(expr);
+    assert(result.fields.size() == field_count);
+    return result;
+}
+
 static void test_precedence() {
     const std::unique_ptr<Expr> expr = Parser("1 + 2 * 3 - 4 / 2").parse_exp();
 
@@ -93,6 +100,29 @@ static void test_identifier_expression() {
     const BinaryExpr& add = binary(*expr, "+");
     (void)identifier(*add.left, "value");
     assert(std::get<std::int64_t>(literal(*add.right).value) == 1);
+}
+
+static void test_object_expression() {
+    const auto expression = Parser("{.name: 'alang', 'count': 2, key + 1: make(),}").parse_exp();
+    const ObjectExpr& value = object(*expression, 3);
+
+    assert(std::get<std::string>(literal(*value.fields[0].key).value) == "name");
+    assert(std::get<std::string>(literal(*value.fields[0].value).value) == "alang");
+    assert(std::get<std::string>(literal(*value.fields[1].key).value) == "count");
+    assert(std::get<std::int64_t>(literal(*value.fields[1].value).value) == 2);
+    (void)binary(*value.fields[2].key, "+");
+    (void)call(*value.fields[2].value, 0);
+
+    const auto empty = Parser("{}").parse_exp();
+    (void)object(*empty, 0);
+
+    bool assignment_separator_rejected = false;
+    try {
+        (void)Parser("{.name = 'alang'}").parse_exp();
+    } catch (const ParseError& error) {
+        assignment_separator_rejected = std::string(error.what()).find("expected ':'") != std::string::npos;
+    }
+    assert(assignment_separator_rejected);
 }
 
 static void test_variable_declaration() {
@@ -721,6 +751,7 @@ int main() {
     test_parentheses_unary_and_number_conversion();
     test_literals();
     test_identifier_expression();
+    test_object_expression();
     test_variable_declaration();
     test_assignment();
     test_call_statement_and_program();

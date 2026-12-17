@@ -543,6 +543,8 @@ const char* op_name(Op op) {
             return "GetMemberConst";
         case Op::SetMember:
             return "SetMember";
+        case Op::SetField:
+            return "SetField";
         case Op::CallMember:
             return "CallMember";
         case Op::CallMemberVararg:
@@ -575,6 +577,8 @@ const char* op_name(Op op) {
             return "SetClassBase";
         case Op::NewObject:
             return "NewObject";
+        case Op::MakePlainObject:
+            return "MakePlainObject";
         case Op::GetUpvalue:
             return "GetUpvalue";
         case Op::SetUpvalue:
@@ -682,6 +686,9 @@ void dump_function(const FunctionPrototype& prototype, std::size_t function, std
             case Op::SetMember:
                 std::fprintf(output, "r%d, r%d, name=r%d", a, b, c);
                 break;
+            case Op::SetField:
+                std::fprintf(output, "r%d, r%d, key=r%d", a, b, c);
+                break;
             case Op::CallMember:
                 std::fprintf(output, "base=r%d, name=r%d, nargs=%d", a, b, c);
                 break;
@@ -704,6 +711,9 @@ void dump_function(const FunctionPrototype& prototype, std::size_t function, std
             case Op::SetClassBase:
             case Op::NewObject:
                 std::fprintf(output, "r%d, r%d", a, b);
+                break;
+            case Op::MakePlainObject:
+                std::fprintf(output, "r%d", a);
                 break;
             case Op::GetUpvalue:
                 std::fprintf(output, "r%d, U%d", a, b);
@@ -794,8 +804,9 @@ void dump_bytecode(const CompiledUnit& unit, std::FILE* output) {
 void dump_bytecode(const VM& vm, std::FILE* output) {
     std::fprintf(output, "=== globals (%zu) ===\n", vm.globals.size());
     for (const auto& global : vm.globals) {
+        const std::string name = print_text(global.first);
         const std::string value = value_text(global.second);
-        std::fprintf(output, "%s = %s\n", global.first.c_str(), value.c_str());
+        std::fprintf(output, "%s = %s\n", name.c_str(), value.c_str());
     }
 
     const CompiledUnit* unit = vm.host_unit;
@@ -884,6 +895,7 @@ ErrorObject* VM::make_error(std::string_view message) {
     ErrorObject* result = allocate<ErrorObject>(error_class, text);
     auto result_root = gc.root(result);
     result->set_field(make_string_value(ERROR_MESSAGE_FIELD_NAME), text.as_value());
+    result->frozen = true;
     return result;
 }
 
@@ -2217,6 +2229,10 @@ void VM::run_until(std::size_t call_depth) {
                 const Value receiver = stack._local(receiver_index);
                 if (receiver.is_dynamic_object()) {
                     FieldObject* object = receiver.as_dynamic_object();
+                    if (object->frozen) {
+                        error = "ip=" + std::to_string(ip) + ": cannot modify frozen object";
+                        return;
+                    }
                     ObjectInstance* instance = receiver.is_instance() ? receiver.as_instance() : nullptr;
                     const Value assigned = stack._local(source_index);
                     if (object->find_field(name) != nullptr ||
@@ -2242,6 +2258,10 @@ void VM::run_until(std::size_t call_depth) {
                     break;
                 }
                 if (receiver.is_class()) {
+                    if (receiver.as_class()->frozen) {
+                        error = "ip=" + std::to_string(ip) + ": cannot modify frozen object";
+                        return;
+                    }
                     receiver.as_class()->set_field(name, stack._local(source_index));
                     ++ip;
                     break;
@@ -2249,6 +2269,23 @@ void VM::run_until(std::size_t call_depth) {
                 error = "ip=" + std::to_string(ip) + ": cannot assign member '" + host_string(name) + "' on " +
                         type_name(receiver.type);
                 return;
+            }
+
+            case Op::SetField: {
+                const int receiver_index = GET_A(ins);
+                const int source_index = GET_B(ins);
+                const int key_index = GET_C(ins);
+                const Value receiver = stack._local(receiver_index);
+                if (!receiver.is_dynamic_object()) {
+                    error = "ip=" + std::to_string(ip) + ": field initialization target must be object";
+                    return;
+                }
+                if (!receiver.as_dynamic_object()->set_field(stack._local(key_index), stack._local(source_index))) {
+                    error = "ip=" + std::to_string(ip) + ": cannot modify frozen object";
+                    return;
+                }
+                ++ip;
+                break;
             }
 
             case Op::CallMember:
@@ -2524,6 +2561,13 @@ void VM::run_until(std::size_t call_depth) {
                 }
                 Value value = Value::from_instance(allocate<ObjectInstance>(class_value.as_class()));
                 stack._set_local(destination, value);
+                ++ip;
+                break;
+            }
+
+            case Op::MakePlainObject: {
+                const int destination = GET_A(ins);
+                stack._set_local(destination, Value::from_plain_object(allocate<PlainObject>()));
                 ++ip;
                 break;
             }

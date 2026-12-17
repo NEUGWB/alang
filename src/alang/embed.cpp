@@ -262,8 +262,12 @@ bool Runtime::add_method(const Handle& class_value, std::string_view name, const
     if (!owns(class_value) || !class_value.value().is_class() || !owns(function) || !function.value().is_function()) {
         return false;
     }
+    ClassObject* class_object = class_value.value().as_class();
+    if (class_object->frozen) {
+        return false;
+    }
     const StringValue method_name = state->vm.make_string_value(name);
-    class_value.value().as_class()->add_method(method_name, function.value().as_closure());
+    class_object->add_method(method_name, function.value().as_closure());
     return true;
 }
 
@@ -314,12 +318,10 @@ bool Runtime::set_member(const Handle& receiver, std::string_view name, const Ha
     const StringValue member_name = state->vm.make_string_value(name);
     if (receiver.value().is_dynamic_object()) {
         FieldObject* object = receiver.value().as_dynamic_object();
-        object->set_field(member_name, value.value());
-        return true;
+        return object->set_field(member_name, value.value());
     }
     if (receiver.value().is_class()) {
-        receiver.value().as_class()->set_field(member_name, value.value());
-        return true;
+        return receiver.value().as_class()->set_field(member_name, value.value());
     }
     return false;
 }

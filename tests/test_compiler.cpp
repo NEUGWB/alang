@@ -1126,6 +1126,44 @@ static void test_plain_objects() {
                               }));
 }
 
+static void test_object_literals_and_value_keys() {
+    VM vm;
+    StdoutCapture output;
+    Compiler compiler(vm);
+    const int result_slot = loadfile(compiler, "compiler/object_literals.al");
+    assert(vm.call(result_slot));
+    assert(vm.current_thread()->error.empty());
+
+    const Value& object_value = vm.current_thread()->stack.at(result_slot);
+    const Value& identity = vm.current_thread()->stack.at(result_slot + 1);
+    assert(object_value.is_plain_object());
+    assert(identity.is_plain_object());
+    const PlainObject* object = object_value.as_plain_object();
+    assert(object->fields.size() == 6);
+    assert(object->find_field("a")->as_string_view() == "overwritten");
+    assert(object->find_field("b")->as_string_view() == "quoted");
+    assert(object->find_field(Value(static_cast<std::int64_t>(42)))->as_string_view() == "integer");
+    assert(object->find_field(Value(42.0))->as_string_view() == "float");
+    assert(object->find_field(Value(true))->as_string_view() == "boolean");
+    assert(object->find_field(identity)->as_string_view() == "identity");
+    assert((output.lines() == std::vector<std::string>{"overwritten", "quoted", "old", "7"}));
+}
+
+static void test_freeze_and_unfreeze() {
+    VM vm;
+    StdoutCapture output;
+    Compiler compiler(vm);
+    const int result_slot = loadfile(compiler, "compiler/freeze.al");
+    assert(vm.call(result_slot));
+    assert(vm.current_thread()->error.empty());
+
+    const Value& result = vm.current_thread()->stack.at(result_slot);
+    assert(result.is_plain_object());
+    assert(result.as_plain_object()->frozen);
+    assert(result.as_plain_object()->find_field("name")->as_string_view() == "result");
+    assert((output.lines() == std::vector<std::string>{"true", "true", "2", "3", "true", "true", "42"}));
+}
+
 static void test_binary_metamethods_and_stable_array_sort() {
     VM vm;
     register_array(vm);
@@ -1745,6 +1783,24 @@ static void test_type_system_and_error_objects() {
     assert_type_global("bytes", type_vm.bytes_class);
     assert_type_global("class_t", type_vm.class_class);
     assert_type_global("object", type_vm.object_class);
+    ClassObject* builtin_type_classes[] = {
+        type_vm.null_class,
+        type_vm.bool_class,
+        type_vm.int_class,
+        type_vm.float_class,
+        type_vm.function_class,
+        type_vm.c_function_class,
+        type_vm.string_class,
+        type_vm.bytes_class,
+        type_vm.class_class,
+        type_vm.object_class,
+        type_vm.thread_class,
+        type_vm.error_class,
+    };
+    for (const ClassObject* class_value : builtin_type_classes) {
+        assert(class_value != nullptr && class_value->frozen);
+    }
+    assert(!type_vm.main_thread->frozen);
     assert(type_vm.find_global("null_t") == nullptr);
     assert(type_vm.type_of(Value::null()) == type_vm.null_class);
     Value bytes = Value::from_bytes(type_vm.allocate<BytesObject>());
@@ -1801,6 +1857,7 @@ leaf()
     assert(!error_vm.call(failing));
     ErrorObject* raised = error_vm.current_thread()->error.get();
     assert(raised != nullptr);
+    assert(raised->frozen);
     assert(raised->class_value == error_vm.error_class);
     assert(raised->message() == "explicit failure");
     assert(raised->frames.size() == 3);
@@ -1906,6 +1963,8 @@ int main() {
     test_call_metamethod();
     test_member_metamethods();
     test_plain_objects();
+    test_object_literals_and_value_keys();
+    test_freeze_and_unfreeze();
     test_binary_metamethods_and_stable_array_sort();
     test_arithmetic_metamethods();
     test_bitwise_and_unary_metamethods();
@@ -1945,6 +2004,12 @@ int main() {
         "'__get' field must be function");
     assert_function_runtime_error("compiler/runtime_errors/set_metamethod_non_function.al",
         "'__set' field must be function");
+    assert_function_runtime_error("compiler/runtime_errors/freeze_modify_field.al", "cannot modify frozen object");
+    assert_function_runtime_error("compiler/runtime_errors/freeze_add_field.al", "cannot modify frozen object");
+    assert_function_runtime_error("compiler/runtime_errors/freeze_class_field.al", "cannot modify frozen object");
+    assert_function_runtime_error("compiler/runtime_errors/freeze_non_object.al", "freeze expects 1 object argument");
+    assert_function_runtime_error("compiler/runtime_errors/frozen_builtin_class.al", "cannot modify frozen object");
+    assert_array_runtime_error("compiler/runtime_errors/frozen_array_class.al", "cannot modify frozen object");
     assert_function_runtime_error("compiler/runtime_errors/comparison_metamethod_non_function.al",
         "'__lt' field must be function");
     assert_function_runtime_error("compiler/runtime_errors/arithmetic_metamethod_non_function.al",

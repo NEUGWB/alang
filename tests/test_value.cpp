@@ -191,6 +191,29 @@ int main() {
     assert(vm.is_instance_of(plain_value, vm.object_class));
     print_value(plain_value);
 
+    plain_object->set_field(Value(static_cast<std::int64_t>(1)), vm.make_string("int"));
+    plain_object->set_field(Value(1.0), vm.make_string("float"));
+    plain_object->set_field(Value(true), vm.make_string("bool"));
+    plain_object->set_field(v_instance, vm.make_string("object-key"));
+    assert(plain_object->find_field(Value(static_cast<std::int64_t>(1)))->as_string_view() == "int");
+    assert(plain_object->find_field(Value(1.0))->as_string_view() == "float");
+    assert(plain_object->find_field(Value(true))->as_string_view() == "bool");
+    assert(plain_object->find_field(v_instance)->as_string_view() == "object-key");
+    assert(plain_object->fields.size() == 5);
+
+    Value long_key = vm.make_string("123456789012345");
+    plain_object->set_field(long_key, Value(static_cast<std::int64_t>(9)));
+    assert(plain_object->find_field(vm.make_string("123456789012345"))->as_int() == 9);
+
+    plain_object->frozen = true;
+    assert(!plain_object->set_field("score", Value(static_cast<std::int64_t>(100))));
+    assert(!plain_object->set_field("new", Value(static_cast<std::int64_t>(1))));
+    assert(plain_object->find_field("score")->as_int() == 42);
+    assert(plain_object->find_field("new") == nullptr);
+    plain_object->frozen = false;
+    assert(plain_object->set_field("score", Value(static_cast<std::int64_t>(100))));
+    assert(plain_object->find_field("score")->as_int() == 100);
+
     ClassObject* cached_class = vm.allocate<ClassObject>("Cached");
     auto cached_class_root = vm.gc.root(cached_class);
     ObjectInstance* cached_instance = vm.allocate<ObjectInstance>(cached_class);
@@ -249,6 +272,19 @@ int main() {
     }
     plain_gc_vm.gc.collect();
     assert(plain_gc_vm.gc.object_count() == plain_permanent_roots);
+
+    VM key_gc_vm;
+    const std::size_t key_permanent_roots = key_gc_vm.gc.object_count();
+    PlainObject* key_owner = key_gc_vm.allocate<PlainObject>();
+    PlainObject* key_object = key_gc_vm.allocate<PlainObject>();
+    key_owner->set_field(Value::from_plain_object(key_object), Value::null());
+    {
+        auto owner_root = key_gc_vm.gc.root(key_owner);
+        key_gc_vm.gc.collect();
+        assert(key_gc_vm.gc.object_count() == key_permanent_roots + 2);
+    }
+    key_gc_vm.gc.collect();
+    assert(key_gc_vm.gc.object_count() == key_permanent_roots);
 
     printf("\ntrace GC cycle collection OK\n");
     printf("sizeof(Value) = %zu bytes\n", sizeof(Value));

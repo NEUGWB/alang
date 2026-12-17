@@ -25,6 +25,21 @@ int builtin_type(VM& vm) {
     return 1;
 }
 
+int set_frozen(VM& vm, bool frozen, std::string_view function_name) {
+    Thread& thread = *vm.current_thread();
+    if (thread.argument_count() != 1 || !thread.stack.local(0).is_field_object()) {
+        type_runtime_error(vm, std::string(function_name) + " expects 1 object argument");
+        return 0;
+    }
+
+    thread.stack.local(0).as_field_object()->frozen = frozen;
+    return 1;
+}
+
+int builtin_freeze(VM& vm) { return set_frozen(vm, true, FREEZE_GLOBAL_NAME); }
+
+int builtin_unfreeze(VM& vm) { return set_frozen(vm, false, UNFREEZE_GLOBAL_NAME); }
+
 int builtin_class_inherits(VM& vm) {
     Thread& thread = *vm.current_thread();
     ClosureObject* closure = thread.current_closure();
@@ -132,6 +147,21 @@ void register_types(VM& vm) {
     auto object_create_root = vm.gc.root(object_create);
     vm.object_class->set_field(vm.make_string_value("create"), object_create);
 
+    ClassObject* type_classes[] = {
+        vm.null_class,
+        vm.bool_class,
+        vm.int_class,
+        vm.float_class,
+        vm.function_class,
+        vm.c_function_class,
+        vm.bytes_class,
+        vm.class_class,
+        vm.object_class,
+    };
+    for (ClassObject* class_value : type_classes) {
+        class_value->frozen = true;
+    }
+
     expose_type(vm, BOOL_TYPE_GLOBAL_NAME, vm.bool_class);
     expose_type(vm, INT_TYPE_GLOBAL_NAME, vm.int_class);
     expose_type(vm, FLOAT_TYPE_GLOBAL_NAME, vm.float_class);
@@ -141,6 +171,8 @@ void register_types(VM& vm) {
     expose_type(vm, CLASS_TYPE_GLOBAL_NAME, vm.class_class);
     expose_type(vm, OBJECT_TYPE_GLOBAL_NAME, vm.object_class);
     vm.define_global(TYPE_GLOBAL_NAME, vm.make_c_function(builtin_type, 1));
+    vm.define_global(FREEZE_GLOBAL_NAME, vm.make_c_function(builtin_freeze, 1));
+    vm.define_global(UNFREEZE_GLOBAL_NAME, vm.make_c_function(builtin_unfreeze, 1));
 }
 
 } // namespace alang

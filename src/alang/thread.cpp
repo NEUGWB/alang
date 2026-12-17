@@ -22,12 +22,10 @@ void Thread::trace(GarbageCollector& collector) {
 
 void Thread::set_state(ThreadState value) {
     state = value;
-    set_field(StringValue::from_short(THREAD_STATE_FIELD_NAME), Value(static_cast<std::int64_t>(value)));
+    set_field_unchecked(StringValue::from_short(THREAD_STATE_FIELD_NAME), Value(static_cast<std::int64_t>(value)));
 }
 
-void Thread::set_error(std::string_view message) {
-    error.set(owner->make_error(*this, message));
-}
+void Thread::set_error(std::string_view message) { error.set(owner->make_error(*this, message)); }
 
 namespace {
 
@@ -135,6 +133,7 @@ void register_thread(VM& vm) {
     class_value.set_field(vm.make_string_value("running"), Value(static_cast<std::int64_t>(ThreadState::Running)));
     class_value.set_field(vm.make_string_value("suspended"), Value(static_cast<std::int64_t>(ThreadState::Suspended)));
     class_value.set_field(vm.make_string_value("dead"), Value(static_cast<std::int64_t>(ThreadState::Dead)));
+    class_value.frozen = true;
     vm.define_global(THREAD_GLOBAL_NAME, thread_class);
 }
 

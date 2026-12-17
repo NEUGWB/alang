@@ -110,6 +110,6 @@
 
 空 `vector` 只初始化起点、终点和容量终点三个指针，构造成本很低。当前 MSVC 的空 `unordered_map` 会立即建立 bucket 存储和内部链表哨兵，因此即使永远不插入元素也会进行两次堆分配。一个同时内嵌空 fields 和 methods map 的 Class，仅这两个容器就占用 128 字节对象内存、至少 344 字节外部堆内存和 4 次堆分配；Object 自身的空 fields 也承担同类成本。
 
-未来可以项目自己的开放寻址 hash map 替换运行时长期保存的 `std::unordered_map`，优先覆盖 Class fields、Object fields 和 Class methods；这同样属于低优先级内存优化，不阻塞元方法协议实现。目标不是复刻 STL 接口，而是针对 VM 的固定需求提供紧凑容器：空表不分配堆内存，第一次插入才创建连续 bucket；删除使用 tombstone 或后移策略；支持以 `StringValue` 存储键并用 `std::string_view` 直接查找，避免为了查询创建临时 GC string；扩容时把 capacity 计入 GC 外部内存阈值；提供明确的 trace 遍历入口以标记 Value、Closure 和其他对象引用。当前代码不会跨表修改长期保存迭代器或元素指针，因此自有表不需要承诺 rehash 后的引用稳定性。
+未来可以项目自己的开放寻址 hash map 替换运行时长期保存的 `std::unordered_map`，优先覆盖 Class fields、Object fields 和 Class methods；这同样属于低优先级内存优化，不阻塞元方法协议实现。目标不是复刻 STL 接口，而是针对 VM 的固定需求提供紧凑容器：空表不分配堆内存，第一次插入才创建连续 bucket；删除使用 tombstone 或后移策略；fields 支持任意 `Value` key，同时为字符串查询提供 `std::string_view` 异构查找，避免为了查询创建临时 GC string；扩容时把 capacity 计入 GC 外部内存阈值；提供明确的 trace 遍历入口以标记 key、Value、Closure 和其他对象引用。当前代码不会跨表修改长期保存迭代器或元素指针，因此自有表不需要承诺 rehash 后的引用稳定性。
 
 在自有 hash map 完成前，不通过组合出多种 `ClassObject` C++ 派生类型来减少空表开销；Class 可以在运行时增加静态字段、宿主 method 和元方法，保持单一且地址稳定的 `ClassObject` 更重要。若空容器内存先成为实际问题，可以把现有 fields 和 methods 临时改为惰性分配，但这只是过渡方案，最终仍由自有 hash map 统一解决空表、节点分配、缓存局部性和 GC 外部内存计量。

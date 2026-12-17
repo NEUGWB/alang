@@ -7,6 +7,8 @@ namespace alang {
 struct VM;
 
 inline constexpr std::string_view TYPE_GLOBAL_NAME = "type";
+inline constexpr std::string_view FREEZE_GLOBAL_NAME = "freeze";
+inline constexpr std::string_view UNFREEZE_GLOBAL_NAME = "unfreeze";
 inline constexpr std::string_view BOOL_TYPE_GLOBAL_NAME = "bool";
 inline constexpr std::string_view INT_TYPE_GLOBAL_NAME = "int";
 inline constexpr std::string_view FLOAT_TYPE_GLOBAL_NAME = "float";

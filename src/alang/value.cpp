@@ -3,9 +3,20 @@
 #include "alang/gc.h"
 #include "alang/vm.h"
 
+#include <cmath>
+#include <functional>
+
 namespace alang {
 
 namespace {
+
+std::size_t combine_hash(std::size_t type, std::size_t payload) noexcept {
+    constexpr std::size_t golden_ratio =
+        sizeof(std::size_t) == 8 ? std::size_t{0x9e3779b97f4a7c15ULL} : std::size_t{0x9e3779b9UL};
+    return type ^ (payload + golden_ratio + (type << 6) + (type >> 2));
+}
+
+std::size_t key_type_hash(ValueType type) noexcept { return std::hash<std::uint8_t>{}(value_type_bits(type)); }
 
 const char* const METAMETHOD_NAMES[] = {
     CALL_METAMETHOD_NAME,
@@ -48,8 +59,11 @@ const Value* find_local_metamethod(const ValueFields& fields, std::uint32_t& mis
     return result;
 }
 
-void invalidate_metamethod_cache(std::uint32_t& missing, const StringValue& name) {
-    const std::string_view view = name.view();
+void invalidate_metamethod_cache(std::uint32_t& missing, const Value& key) {
+    if (!key.is_string()) {
+        return;
+    }
+    const std::string_view view = key.as_string_view();
     if (view.size() < 4 || view[0] != '_' || view[1] != '_') {
         return;
     }
@@ -61,6 +75,73 @@ void invalidate_metamethod_cache(std::uint32_t& missing, const StringValue& name
 }
 
 } // namespace
+
+std::size_t ValueHash::operator()(const Value& value) const noexcept {
+    // Short and heap strings deliberately share one type discriminator so
+    // equal text always hashes identically.
+    if (value.is_string()) {
+        return combine_hash(key_type_hash(ValueType::String), std::hash<std::string_view>{}(value.as_string_view()));
+    }
+
+    const std::size_t type = key_type_hash(value.type);
+    switch (value.type) {
+        case ValueType::Null:
+            return type;
+        case ValueType::Bool:
+            return combine_hash(type, std::hash<bool>{}(value.as_bool()));
+        case ValueType::Int:
+            return combine_hash(type, std::hash<std::int64_t>{}(value.as_int()));
+        case ValueType::Float: {
+            const double number = value.as_float();
+            // All NaNs are one stable key class. std::hash<double> already
+            // guarantees the same result for +0.0 and -0.0.
+            const std::size_t payload = std::isnan(number) ? std::size_t{0x7ff80000U} : std::hash<double>{}(number);
+            return combine_hash(type, payload);
+        }
+        case ValueType::Function:
+        case ValueType::CFunction:
+        case ValueType::Bytes:
+        case ValueType::Class:
+        case ValueType::Object:
+        case ValueType::PlainObject:
+            return combine_hash(type, std::hash<Object*>{}(value.as_object()));
+        case ValueType::ShortString:
+        case ValueType::String:
+            break;
+    }
+    return type;
+}
+
+bool ValueEqual::operator()(const Value& left, const Value& right) const noexcept {
+    if (left.is_string() && right.is_string()) {
+        return left.as_string_view() == right.as_string_view();
+    }
+    if (left.type != right.type) {
+        return false;
+    }
+
+    switch (left.type) {
+        case ValueType::Null:
+            return true;
+        case ValueType::Bool:
+            return left.as_bool() == right.as_bool();
+        case ValueType::Int:
+            return left.as_int() == right.as_int();
+        case ValueType::Float:
+            return left.as_float() == right.as_float() || (std::isnan(left.as_float()) && std::isnan(right.as_float()));
+        case ValueType::Function:
+        case ValueType::CFunction:
+        case ValueType::Bytes:
+        case ValueType::Class:
+        case ValueType::Object:
+        case ValueType::PlainObject:
+            return left.as_object() == right.as_object();
+        case ValueType::ShortString:
+        case ValueType::String:
+            break;
+    }
+    return false;
+}
 
 const char* metamethod_name(MetaMethod method) noexcept {
     const std::size_t index = static_cast<std::size_t>(method);
@@ -110,9 +191,23 @@ const Value* FieldObject::find_metamethod(MetaMethod method) const {
     return find_local_metamethod(fields, missing_metamethods, method);
 }
 
-void FieldObject::set_field(const StringValue& name, const Value& value) {
-    invalidate_metamethod_cache(missing_metamethods, name);
-    set_value_field(fields, name, value);
+bool FieldObject::set_field(const Value& key, const Value& value) {
+    if (frozen) {
+        return false;
+    }
+    set_field_unchecked(key, value);
+    return true;
+}
+
+bool FieldObject::set_field(const StringValue& name, const Value& value) { return set_field(name.as_value(), value); }
+
+void FieldObject::set_field_unchecked(const Value& key, const Value& value) {
+    invalidate_metamethod_cache(missing_metamethods, key);
+    set_value_field(fields, key, value);
+}
+
+void FieldObject::set_field_unchecked(const StringValue& name, const Value& value) {
+    set_field_unchecked(name.as_value(), value);
 }
 
 void ObjectInstance::trace(GarbageCollector& collector) {
@@ -161,7 +256,7 @@ void ClosureObject::trace(GarbageCollector& collector) {
 
 Value* find_value_field(ValueFields& fields, std::string_view name) {
     for (auto& field : fields) {
-        if (field.first == name) {
+        if (field.first.is_string() && field.first.as_string_view() == name) {
             return &field.second;
         }
     }
@@ -170,19 +265,19 @@ Value* find_value_field(ValueFields& fields, std::string_view name) {
 
 const Value* find_value_field(const ValueFields& fields, std::string_view name) {
     for (const auto& field : fields) {
-        if (field.first == name) {
+        if (field.first.is_string() && field.first.as_string_view() == name) {
             return &field.second;
         }
     }
     return nullptr;
 }
 
-void set_value_field(ValueFields& fields, const StringValue& name, const Value& value) {
-    if (Value* field = find_value_field(fields, name)) {
+void set_value_field(ValueFields& fields, const Value& key, const Value& value) {
+    if (Value* field = find_value_field(fields, key)) {
         *field = value;
         return;
     }
-    fields.emplace(name, value);
+    fields.emplace(key, value);
 }
 
 const char* type_name(ValueType t) noexcept {

@@ -721,6 +721,7 @@ void register_string(VM& vm) {
     add_string_method(vm, class_value, "upper", builtin_string_method<string_upper_member>);
     add_string_method(vm, class_value, "trim", builtin_string_method<string_trim_member>);
     add_string_method(vm, class_value, "to_number", builtin_string_method<string_to_number_member>);
+    class_value.frozen = true;
     vm.define_global(STRING_GLOBAL_NAME, string_class);
 }
 

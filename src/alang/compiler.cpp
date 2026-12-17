@@ -79,6 +79,7 @@ bool may_change_variables(const Expr& expression) {
         }
         case ExprType::Member:
         case ExprType::Call:
+        case ExprType::Object:
             return true;
         case ExprType::Literal:
         case ExprType::Identifier:
@@ -462,6 +463,8 @@ int Compiler::compile_expr_raw(const Expr& expression, int destination) {
             return compile_varargs(destination);
         case ExprType::New:
             return compile_new(static_cast<const NewExpr&>(expression), destination);
+        case ExprType::Object:
+            return compile_object(static_cast<const ObjectExpr&>(expression), destination);
         case ExprType::Function:
             return compile_function_expression(static_cast<const FunctionExpr&>(expression), destination);
         case ExprType::Unary:
@@ -538,6 +541,25 @@ int Compiler::compile_new(const NewExpr& expression, int destination) {
     const int class_value = compile_identifier(expression.class_variable);
     const int result = destination >= 0 ? destination : allocate_register();
     emit(iNewObject(result, class_value));
+    return result;
+}
+
+int Compiler::compile_object(const ObjectExpr& expression, int destination) {
+    // Building the object evaluates child expressions after allocation. Do
+    // not overwrite a destination local yet: an initializer such as
+    // `value = {.old: value}` must still observe the previous local value.
+    const int result = destination >= active_context->local_register_top ? destination : allocate_register();
+    emit(iMakePlainObject(result));
+
+    const int field_register_base = active_context->next_register;
+    for (const ObjectField& field : expression.fields) {
+        const int key = allocate_register();
+        compile_expr_into(*field.key, key);
+        const int value = allocate_register();
+        compile_expr_into(*field.value, value);
+        emit(iSetField(result, value, key));
+        restore_register_top(field_register_base);
+    }
     return result;
 }
 

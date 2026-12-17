@@ -370,7 +370,7 @@ static void test_primitive_class_method() {
 static void test_dynamic_and_constant_name_lookup() {
     VM vm;
     vm.define_global("answer", Value(static_cast<std::int64_t>(42)));
-    vm.string_class->set_field(vm.make_string_value("marker"), Value(static_cast<std::int64_t>(5)));
+    vm.string_class->set_field_unchecked(vm.make_string_value("marker"), Value(static_cast<std::int64_t>(5)));
     vm.constants = {
         vm.make_string("answer"),
         vm.make_string("marker"),

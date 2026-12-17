@@ -80,9 +80,8 @@ void error_runtime_error(VM& vm, std::string_view message) {
 
 int builtin_error_trace(VM& vm) {
     Thread& thread = *vm.current_thread();
-    ErrorObject* object = thread.stack.local(0).is_instance()
-                              ? dynamic_cast<ErrorObject*>(thread.stack.local(0).as_instance())
-                              : nullptr;
+    ErrorObject* object =
+        thread.stack.local(0).is_instance() ? dynamic_cast<ErrorObject*>(thread.stack.local(0).as_instance()) : nullptr;
     if (object == nullptr) {
         error_runtime_error(vm, "error.trace receiver must be error");
         return 0;
@@ -121,8 +120,7 @@ void add_error_method(VM& vm, ClassObject& class_value, const char* name, CFunct
     class_value.add_method(member_name, callable.as_closure());
 }
 
-void add_error_class_member(VM& vm, ClassObject& class_value, const char* name, CFunction function,
-    std::size_t arity) {
+void add_error_class_member(VM& vm, ClassObject& class_value, const char* name, CFunction function, std::size_t arity) {
     Value callable = vm.make_c_function(function, arity);
     auto callable_root = vm.gc.root(callable);
     const StringValue member_name = vm.make_string_value(name);
@@ -137,6 +135,7 @@ void register_error(VM& vm) {
     vm.error_class = vm.make_class(class_name, false);
     add_error_class_member(vm, *vm.error_class, "raise", builtin_error_raise, 1);
     add_error_method(vm, *vm.error_class, "trace", builtin_error_trace, 1);
+    vm.error_class->frozen = true;
     vm.define_global(ERROR_GLOBAL_NAME, Value::from_class(vm.error_class));
 }
 

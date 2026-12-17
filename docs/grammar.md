@@ -649,9 +649,23 @@ fun outer(start) {
 
 Class 分开保存两类成员：`fields` 是从 Class 值本身访问的动态静态成员；`methods` 是自动接收实例值作为参数 0 的实例方法。methods 沿单继承链查找。运行时目前没有 property/getter 协议；需要计算结果的成员统一写成零参数 method，例如 `text.size()`。
 
-用户定义 Object 的动态字段来自实例自己的 `ValueFields`（即以 `StringValue` 为键、`Value` 为值的 `std::unordered_map`），methods 则保存在继承链中的各个 Class 上。Class 实例读取顺序为“Object field → Class method”；只读取 method 会提示必须调用。`SetMember` 会覆盖已有 Object field，或者按名称动态创建一个新 field。基础值不能动态写 field，只能查找对应 Class 的 method。
+用户定义 Object 的动态字段来自实例自己的 `ValueFields`（即以 `Value` 为键和值的 `std::unordered_map`），methods 则保存在继承链中的各个 Class 上。基本类型键按“类型和值”区分，因此 `1`、`1.0` 和 `true` 是三个不同的键；短字符串与堆字符串统一按内容比较；Function、Bytes、Class 和 Object 等堆对象按“运行时类型和对象指针”区分。字段哈希与相等判断不会调用脚本元方法。Class 实例读取顺序为“Object field → Class method”；只读取 method 会提示必须调用。`SetMember` 会覆盖已有 Object field，或者按名称动态创建一个新 field。基础值不能动态写 field，只能查找对应 Class 的 method。
 
-`object.create()` 创建一个不属于任何脚本 Class 的纯字段对象。它没有 `class_value`、继承链或 methods 表，不能用于 `new`；成员读取和赋值只操作自身 fields。字段仍可保存任意 Value，包括 Function 和 CFunction；`value.callback(arguments)` 把函数字段当普通 callback 调用，不注入 `value`。纯字段对象可以在自身 fields 中定义 `__get`、`__set`、`__call`、`__iter` 及运算元方法，这些协议仍显式接收对象本身。`object` global 是不可 `new` 的内建类型描述及 `create` 静态函数的承载者，不参与所创建对象的成员分派。纯字段对象适合模块导出、配置、记录和临时命名空间；当前不提供对象字面量。
+`object.create()` 创建一个不属于任何脚本 Class 的纯字段对象。它没有 `class_value`、继承链或 methods 表，不能用于 `new`；成员读取和赋值只操作自身 fields。字段仍可保存任意 Value，包括 Function 和 CFunction；`value.callback(arguments)` 把函数字段当普通 callback 调用，不注入 `value`。纯字段对象可以在自身 fields 中定义 `__get`、`__set`、`__call`、`__iter` 及运算元方法，这些协议仍显式接收对象本身。`object` global 是不可 `new` 的内建类型描述及 `create` 静态函数的承载者，不参与所创建对象的成员分派。纯字段对象适合模块导出、配置、记录和临时命名空间。
+
+对象字面量直接创建纯字段对象，语法为 `{ ObjectFieldList? }`，字段之间用逗号分隔并允许末尾逗号：
+
+```text
+ObjectField     ::= '.' Id ':' Expr
+                  | Expr ':' Expr
+ObjectFieldList ::= ObjectField (',' ObjectField)* ','?
+```
+
+`.name: value` 把 `name` 直接作为 String key；`'name': value` 中字符串字面量自然也产生 String key。没有点号或引号时，冒号左侧是普通表达式并在运行时求值，所以 `{key: value}` 使用变量 `key` 的当前值，而不是字符串 `'key'`。冒号表示 key/value 对应关系，与对象创建后的赋值 `object.name = value` 明确区分。key 与 value 都严格从左到右求值；重复 key 由后面的项覆盖。初始化使用内部的直接字段写入，不触发新对象中先前字段定义的 `__set`。现有 `object.name` 语法仍只访问 String key；任意 Value key 已可由运行时底层保存，为后续动态下标语法提供基础。
+
+每个 `FieldObject` 都有内部 `frozen` 状态。global `freeze(object)` 将 Class、Class 实例或纯字段对象冻结，`unfreeze(object)` 将其解冻；两者都返回传入的同一个 Value，因此可以直接写 `var config = freeze({...})`。冻结是浅层的：它禁止新增字段和覆盖已有字段，并且在 `__set` 分派之前拒绝赋值，但不会递归冻结字段中引用的其他对象。解冻后可恢复普通字段写入。传入基础值或其他不含 fields 的值会产生运行时错误。原生对象由 VM 自己维护的内部状态不属于动态 fields，必要时可通过内部 unchecked 写入口更新。
+
+VM 注册完成后会默认冻结所有内建 Class，包括基本类型、`object`、`string`、`thread`、`error` 和可选的 `array`，避免脚本意外覆盖内建静态字段；显式调用 `unfreeze` 仍可重新开放。运行错误产生的 Error Object 也是冻结的错误快照。用户定义的 Class、普通 Object、Array 实例和 Thread 实例不默认冻结：它们仍可承载脚本自己的动态字段，Array 与 Thread 的原生状态也继续由各自接口维护。
 
 Object 成员缺失时支持 `__get(self, name)` 和 `__set(self, name, value)` 元方法，两者必须是 Function 或 CFunction。读取严格按“Object field → Class method → Object `__get` field → Class 继承链中的 `__get` field”处理；字段即使显式保存 `null` 也算命中，不会调用 `__get`。调用缺失成员时先用相同规则取得值，再把它当普通 callback 调用，不额外注入 receiver。赋值会先直接覆盖已有 Object field；与 Class method 同名时仍直接创建 Object field 以遮蔽 method；只有全新名称才按“Object `__set` field → Class 继承链中的 `__set` field”调用 setter，没有 setter 时创建普通 Object field。Class 自身的静态成员读写不触发这两个实例元方法。
 

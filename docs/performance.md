@@ -132,7 +132,7 @@
 
 1. 为 member、method 和元方法查找增加调用点缓存，并正确处理 Class 继承链和运行时字段覆盖导致的失效。
 2. 当 profile 证明字符串哈希是热点后，把已知元方法名映射为紧凑枚举；只给实际定义元方法的 Class 建立稀疏槽，避免所有类型承担完整占位数组。
-3. 评估面向 VM 固定需求的开放寻址 hash map，优先替换 Class/Object fields 和 methods：空表不分配、支持 `StringValue`/`string_view` 查找，并能向 GC 报告外部容量。
+3. 评估面向 VM 固定需求的开放寻址 hash map，优先替换 Class/Object fields 和 methods：空表不分配、fields 支持任意 `Value` key 和 `string_view` 异构查找，并能向 GC 报告外部容量。
 4. 研究函数调用 fast path，包括字节码 closure、CFunction 和带 `__call` 对象的分层入口；不能破坏动态替换 method 或元方法的行为。
 
 ### P2：内存与 GC

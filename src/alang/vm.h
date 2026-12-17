@@ -83,6 +83,7 @@ enum class Op : uint8_t {
     GetMember,        // iABC  A,B,C  : local[A] = local[B][local[C]]
     GetMemberConst,   // iABx  A,Bx   : in place: local[A] = local[A][constants[Bx]]
     SetMember,        // iABC  A,B,C  : local[A][local[C]] = local[B]
+    SetField,         // iABC  A,B,C  : directly set local[A].fields[local[C]] = local[B]
     CallMember,       // iABC  A,B,C  : call local[A][local[B]] with C arguments
     CallMemberVararg, // iABC A,B,C : call member with C fixed arguments followed by ...
     Eq,               // iABC  A,B,C  : local[A] = local[B] == local[C]
@@ -99,6 +100,7 @@ enum class Op : uint8_t {
     MakeClass,        // iABx  A,Bx   : local[A] = class(class_prototypes[Bx])
     SetClassBase,     // iABC  A,B    : local[A].base = local[B]
     NewObject,        // iABC  A,B    : local[A] = new local[B]
+    MakePlainObject,  // iABC  A      : local[A] = a new classless field object
     GetUpvalue,       // iABC  A,B    : local[A] = current_closure.upvalues[B]
     SetUpvalue,       // iABC  A,B    : current_closure.upvalues[A] = local[B]
     CloseUpvalues,    // iABC  A      : close open upvalues for local[A..]
@@ -168,6 +170,7 @@ inline Instruction iNot(int dst, int src) { return makeABC(Op::Not, dst, src, 0)
 inline Instruction iGetMember(int dst, int receiver, int name) { return makeABC(Op::GetMember, dst, receiver, name); }
 inline Instruction iGetMemberConst(int target, int name) { return makeABx(Op::GetMemberConst, target, name); }
 inline Instruction iSetMember(int receiver, int src, int name) { return makeABC(Op::SetMember, receiver, src, name); }
+inline Instruction iSetField(int receiver, int src, int key) { return makeABC(Op::SetField, receiver, src, key); }
 inline Instruction iCallMember(int base, int name, int nargs) { return makeABC(Op::CallMember, base, name, nargs); }
 inline Instruction iCallMemberVararg(int base, int name, int fixed_count) {
     return makeABC(Op::CallMemberVararg, base, name, fixed_count);
@@ -188,6 +191,7 @@ inline Instruction iSetClassBase(int class_value, int base_value) {
     return makeABC(Op::SetClassBase, class_value, base_value, 0);
 }
 inline Instruction iNewObject(int dst, int class_value) { return makeABC(Op::NewObject, dst, class_value, 0); }
+inline Instruction iMakePlainObject(int dst) { return makeABC(Op::MakePlainObject, dst, 0, 0); }
 inline Instruction iGetUpvalue(int dst, int upvalue) { return makeABC(Op::GetUpvalue, dst, upvalue, 0); }
 inline Instruction iSetUpvalue(int upvalue, int src) { return makeABC(Op::SetUpvalue, upvalue, src, 0); }
 inline Instruction iCloseUpvalues(int first) { return makeABC(Op::CloseUpvalues, first, 0, 0); }

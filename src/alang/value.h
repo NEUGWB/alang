@@ -207,6 +207,7 @@ public:
     bool is_instance() const noexcept { return type == ValueType::Object; }
     bool is_plain_object() const noexcept { return type == ValueType::PlainObject; }
     bool is_dynamic_object() const noexcept { return is_instance() || is_plain_object(); }
+    bool is_field_object() const noexcept { return is_class() || is_dynamic_object(); }
 
     // 是否是 GC 堆对象类型
     bool is_object() const noexcept {
@@ -251,6 +252,7 @@ public:
     ObjectInstance* as_instance() const noexcept;
     PlainObject* as_plain_object() const noexcept;
     FieldObject* as_dynamic_object() const noexcept;
+    FieldObject* as_field_object() const noexcept;
 
     Object* as_object() const noexcept {
         assert(is_object());
@@ -329,7 +331,18 @@ struct StringValueHash {
     }
 };
 
-using ValueFields = std::unordered_map<StringValue, Value, StringValueHash>;
+// Field keys use value identity without invoking script metamethods. Primitive
+// values are compared by type and value, strings by contents, and GC objects
+// by their tagged pointer identity.
+struct ValueHash {
+    std::size_t operator()(const Value& value) const noexcept;
+};
+
+struct ValueEqual {
+    bool operator()(const Value& left, const Value& right) const noexcept;
+};
+
+using ValueFields = std::unordered_map<Value, Value, ValueHash, ValueEqual>;
 
 enum class MetaMethod : std::uint8_t {
     Call,
@@ -389,34 +402,48 @@ constexpr std::uint32_t metamethod_mask(MetaMethod method) noexcept {
 
 static_assert(static_cast<std::uint8_t>(MetaMethod::Count) <= 32, "metamethod absence cache must fit in 32 bits");
 
-inline Value* find_value_field(ValueFields& fields, const StringValue& name) {
-    const auto found = fields.find(name);
+inline Value* find_value_field(ValueFields& fields, const Value& key) {
+    const auto found = fields.find(key);
     return found == fields.end() ? nullptr : &found->second;
 }
 
-inline const Value* find_value_field(const ValueFields& fields, const StringValue& name) {
-    const auto found = fields.find(name);
+inline const Value* find_value_field(const ValueFields& fields, const Value& key) {
+    const auto found = fields.find(key);
     return found == fields.end() ? nullptr : &found->second;
+}
+
+inline Value* find_value_field(ValueFields& fields, const StringValue& name) {
+    return find_value_field(fields, name.as_value());
+}
+
+inline const Value* find_value_field(const ValueFields& fields, const StringValue& name) {
+    return find_value_field(fields, name.as_value());
 }
 
 Value* find_value_field(ValueFields& fields, std::string_view name);
 const Value* find_value_field(const ValueFields& fields, std::string_view name);
-void set_value_field(ValueFields& fields, const StringValue& name, const Value& value);
+void set_value_field(ValueFields& fields, const Value& key, const Value& value);
+inline void set_value_field(ValueFields& fields, const StringValue& name, const Value& value) {
+    set_value_field(fields, name.as_value(), value);
+}
 
 // Shared storage and own-field behavior for Class values, Class instances,
 // and classless plain objects. Derived types keep their distinct lookup rules.
 struct FieldObject : Object {
     mutable std::uint32_t missing_metamethods{0};
+    bool frozen{false};
     ValueFields fields;
 
     void trace(GarbageCollector& collector) override;
 
+    Value* find_field(const Value& key) { return find_value_field(fields, key); }
     Value* find_field(const StringValue& name) { return find_value_field(fields, name); }
     Value* find_field(std::string_view name) { return find_value_field(fields, name); }
     template <std::size_t Size> Value* find_field(const char (&name)[Size]) {
         return find_field(std::string_view(name, Size - 1));
     }
 
+    const Value* find_field(const Value& key) const { return find_value_field(fields, key); }
     const Value* find_field(const StringValue& name) const { return find_value_field(fields, name); }
     const Value* find_field(std::string_view name) const { return find_value_field(fields, name); }
     template <std::size_t Size> const Value* find_field(const char (&name)[Size]) const {
@@ -424,7 +451,10 @@ struct FieldObject : Object {
     }
 
     const Value* find_metamethod(MetaMethod method) const;
-    void set_field(const StringValue& name, const Value& value);
+    bool set_field(const Value& key, const Value& value);
+    bool set_field(const StringValue& name, const Value& value);
+    void set_field_unchecked(const Value& key, const Value& value);
+    void set_field_unchecked(const StringValue& name, const Value& value);
 };
 
 // Class 是可赋值的运行时值，分别保存动态静态字段和实例 method。
@@ -515,6 +545,11 @@ inline PlainObject* Value::as_plain_object() const noexcept {
 inline FieldObject* Value::as_dynamic_object() const noexcept {
     assert(is_dynamic_object());
     return is_instance() ? static_cast<FieldObject*>(as_instance()) : static_cast<FieldObject*>(as_plain_object());
+}
+
+inline FieldObject* Value::as_field_object() const noexcept {
+    assert(is_field_object());
+    return is_class() ? static_cast<FieldObject*>(as_class()) : as_dynamic_object();
 }
 
 // Upvalue 在函数活动时保存所属 thread 和栈的绝对下标；对应调用帧返回时，

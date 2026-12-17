@@ -898,6 +898,7 @@ void register_array(VM& vm) {
     add_native_class_member(vm, class_value, EQUAL_METAMETHOD_NAME, builtin_array_equal, 2, false);
     add_native_class_member(vm, class_value, LESS_METAMETHOD_NAME, builtin_array_less, 2, false);
     add_native_class_member(vm, class_value, LESS_EQUAL_METAMETHOD_NAME, builtin_array_less_equal, 2, false);
+    class_value.frozen = true;
     vm.define_global(ARRAY_GLOBAL_NAME, array_class);
 }
 } // namespace alang

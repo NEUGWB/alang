@@ -58,6 +58,7 @@ enum class ExprType {
     Identifier,
     Varargs,
     New,
+    Object,
     Function,
     Unary,
     Binary,
@@ -99,6 +100,20 @@ struct NewExpr final : Expr {
     explicit NewExpr(std::string class_variable) : Expr(ExprType::New), class_variable(std::move(class_variable)) {}
 
     std::string class_variable;
+};
+
+struct ObjectField {
+    ObjectField(std::unique_ptr<Expr> key, std::unique_ptr<Expr> value)
+        : key(std::move(key)), value(std::move(value)) {}
+
+    std::unique_ptr<Expr> key;
+    std::unique_ptr<Expr> value;
+};
+
+struct ObjectExpr final : Expr {
+    explicit ObjectExpr(std::vector<ObjectField> fields) : Expr(ExprType::Object), fields(std::move(fields)) {}
+
+    std::vector<ObjectField> fields;
 };
 
 struct UnaryExpr final : Expr {
@@ -383,6 +398,8 @@ private:
     std::unique_ptr<Expr> parse_priority_primary();
 
     std::unique_ptr<Expr> parse_primary_atom();
+
+    std::unique_ptr<Expr> parse_object_expression();
 
     std::unique_ptr<Expr> parse_literal();
 
