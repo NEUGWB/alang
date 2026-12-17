@@ -140,16 +140,6 @@ static void test_object_boolean_conversion() {
     VM vm;
     const char* error = nullptr;
 
-    Value empty_bytes = Value::from_bytes(vm.allocate<BytesObject>());
-    Value empty_result = bool_eval(empty_bytes, error);
-    assert(error == nullptr);
-    assert(empty_result.is_bool() && !empty_result.as_bool());
-
-    Value bytes = Value::from_bytes(vm.allocate<BytesObject>(std::vector<std::uint8_t>{1, 2, 3}));
-    Value bytes_result = bool_eval(bytes, error);
-    assert(error == nullptr);
-    assert(bytes_result.is_bool() && bytes_result.as_bool());
-
     Value object = Value::from_class(vm.allocate<ClassObject>("Example"));
     Value object_result = bool_eval(object, error);
     assert(error == nullptr);
@@ -1149,6 +1139,28 @@ static void test_object_literals_and_value_keys() {
     assert((output.lines() == std::vector<std::string>{"overwritten", "quoted", "old", "7"}));
 }
 
+static void test_object_index_access() {
+    VM vm;
+    StdoutCapture output;
+    assert(dofile(vm, "compiler/object_index.al"));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{
+                                  "integer",
+                                  "second",
+                                  "third",
+                                  "boolean",
+                                  "identity",
+                                  "42",
+                                  "instance",
+                                  "dot",
+                                  "base static",
+                                  "5",
+                                  "13",
+                                  "original receiver",
+                                  "original key",
+                              }));
+}
+
 static void test_freeze_and_unfreeze() {
     VM vm;
     StdoutCapture output;
@@ -1356,13 +1368,6 @@ static void test_builtin_print() {
                                   "null",
                                   print_name,
                               }));
-
-    vm.current_thread()->stack.push(*print);
-    Value bytes = Value::from_bytes(vm.allocate<BytesObject>(std::vector<std::uint8_t>{1, 2, 3}));
-    vm.current_thread()->stack.push(bytes);
-    assert(vm.call(0, 1));
-    assert(vm.current_thread()->stack.size() == 0);
-    assert(output.lines().back() == "[3 bytes]");
 }
 
 static void test_builtin_array() {
@@ -1780,7 +1785,6 @@ static void test_type_system_and_error_objects() {
     assert_type_global("function", type_vm.function_class);
     assert_type_global("cfunction", type_vm.c_function_class);
     assert_type_global("string", type_vm.string_class);
-    assert_type_global("bytes", type_vm.bytes_class);
     assert_type_global("class_t", type_vm.class_class);
     assert_type_global("object", type_vm.object_class);
     ClassObject* builtin_type_classes[] = {
@@ -1791,7 +1795,6 @@ static void test_type_system_and_error_objects() {
         type_vm.function_class,
         type_vm.c_function_class,
         type_vm.string_class,
-        type_vm.bytes_class,
         type_vm.class_class,
         type_vm.object_class,
         type_vm.thread_class,
@@ -1803,9 +1806,6 @@ static void test_type_system_and_error_objects() {
     assert(!type_vm.main_thread->frozen);
     assert(type_vm.find_global("null_t") == nullptr);
     assert(type_vm.type_of(Value::null()) == type_vm.null_class);
-    Value bytes = Value::from_bytes(type_vm.allocate<BytesObject>());
-    auto bytes_root = type_vm.gc.root(bytes);
-    assert(type_vm.type_of(bytes) == type_vm.bytes_class);
     const int type_chunk =
         type_vm.loadstring("class Base {}\n"
                            "class Child extends Base {}\n"
@@ -1964,6 +1964,7 @@ int main() {
     test_member_metamethods();
     test_plain_objects();
     test_object_literals_and_value_keys();
+    test_object_index_access();
     test_freeze_and_unfreeze();
     test_binary_metamethods_and_stable_array_sort();
     test_arithmetic_metamethods();
@@ -2006,6 +2007,7 @@ int main() {
         "'__set' field must be function");
     assert_function_runtime_error("compiler/runtime_errors/freeze_modify_field.al", "cannot modify frozen object");
     assert_function_runtime_error("compiler/runtime_errors/freeze_add_field.al", "cannot modify frozen object");
+    assert_function_runtime_error("compiler/runtime_errors/freeze_index_field.al", "cannot modify frozen object");
     assert_function_runtime_error("compiler/runtime_errors/freeze_class_field.al", "cannot modify frozen object");
     assert_function_runtime_error("compiler/runtime_errors/freeze_non_object.al", "freeze expects 1 object argument");
     assert_function_runtime_error("compiler/runtime_errors/frozen_builtin_class.al", "cannot modify frozen object");

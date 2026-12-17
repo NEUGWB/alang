@@ -38,10 +38,9 @@ enum class ValueType : uint8_t {
     CFunction = 3,     // C/C++ 宿主函数（共用 ClosureObject）
     ShortString = 4,   // 最多 14 字节的内联字符串
     String = 5,        // 字符串（堆对象指针）
-    Bytes = 6,         // 字节数组（堆对象指针）
-    Class = 7,         // 类实例（可赋值的类值，堆对象指针）
-    Object = 8,        // new Class 生成的对象实例（堆对象指针）
-    PlainObject = 9,   // 不属于任何 Class 的纯字段对象（堆对象指针）
+    Class = 6,         // 类实例（可赋值的类值，堆对象指针）
+    Object = 7,        // new Class 生成的对象实例（堆对象指针）
+    PlainObject = 8,   // 不属于任何 Class 的纯字段对象（堆对象指针）
     Int = 0b01 << 6,   // 整数（64 位有符号）
     Float = 0b11 << 6, // 浮点（64 位 double）
 };
@@ -64,13 +63,13 @@ static_assert((value_type_bits(ValueType::Float) & VALUE_TYPE_FLOAT_BIT) != 0);
 static_assert(((value_type_bits(ValueType::Null) | value_type_bits(ValueType::Bool) |
                    value_type_bits(ValueType::Function) | value_type_bits(ValueType::CFunction) |
                    value_type_bits(ValueType::ShortString) | value_type_bits(ValueType::String) |
-                   value_type_bits(ValueType::Bytes) | value_type_bits(ValueType::Class) |
-                   value_type_bits(ValueType::Object) | value_type_bits(ValueType::PlainObject)) &
+                   value_type_bits(ValueType::Class) | value_type_bits(ValueType::Object) |
+                   value_type_bits(ValueType::PlainObject)) &
                   (VALUE_TYPE_NUMBER_BIT | VALUE_TYPE_FLOAT_BIT)) == 0);
 
 // ============================================================================
 // 堆对象基类：由每个 VM 自己的追踪式 GC 管理
-// Function / CFunction / String / Bytes / Class 都继承自它，Value 里只存指针。
+// Function / CFunction / String / Class 都继承自它，Value 里只存指针。
 // ============================================================================
 struct Object {
     // GC 内部使用的对象大小和标记位。
@@ -109,20 +108,12 @@ struct StringObject final : Object {
     std::string_view view() const noexcept { return {data, length}; }
 };
 
-// 字节数组对象
-struct BytesObject : Object {
-    std::vector<uint8_t> data;
-
-    BytesObject() = default;
-    explicit BytesObject(std::vector<uint8_t> b) : data(std::move(b)) {}
-};
-
 // ============================================================================
 // Value：15 字节 payload + 1 字节类型
 //   - Int/Float/Bool : 通过 memcpy 在 payload 开头读写，避免未对齐访问
 //   - Null  : payload 全零
 //   - ShortString : payload 内联保存最多 14 字节和结尾 '\0'
-//   - Function/CFunction/String/Bytes/Class : payload 开头保存堆对象指针
+//   - Function/CFunction/String/Class : payload 开头保存堆对象指针
 // ============================================================================
 struct Value {
     static constexpr std::size_t PAYLOAD_SIZE = 15;
@@ -186,8 +177,6 @@ public:
 
     static Value from_string(StringObject* s) noexcept;
 
-    static Value from_bytes(BytesObject* b) noexcept { return from_object(b, ValueType::Bytes); }
-
     static Value from_class(ClassObject* class_value) noexcept;
     static Value from_instance(ObjectInstance* instance) noexcept;
     static Value from_plain_object(PlainObject* object) noexcept;
@@ -202,7 +191,6 @@ public:
     bool is_function() const noexcept { return is_bytecode_function() || is_c_function(); }
     bool is_short_string() const noexcept { return type == ValueType::ShortString; }
     bool is_string() const noexcept { return is_short_string() || type == ValueType::String; }
-    bool is_bytes() const noexcept { return type == ValueType::Bytes; }
     bool is_class() const noexcept { return type == ValueType::Class; }
     bool is_instance() const noexcept { return type == ValueType::Object; }
     bool is_plain_object() const noexcept { return type == ValueType::PlainObject; }
@@ -212,8 +200,7 @@ public:
     // 是否是 GC 堆对象类型
     bool is_object() const noexcept {
         return type == ValueType::Function || type == ValueType::CFunction || type == ValueType::String ||
-               type == ValueType::Bytes || type == ValueType::Class || type == ValueType::Object ||
-               type == ValueType::PlainObject;
+               type == ValueType::Class || type == ValueType::Object || type == ValueType::PlainObject;
     }
 
     // ---- 值访问 ----
@@ -242,11 +229,6 @@ public:
     }
 
     std::string_view as_string_view() const noexcept;
-
-    BytesObject* as_bytes() const noexcept {
-        assert(is_bytes());
-        return static_cast<BytesObject*>(as_object());
-    }
 
     ClassObject* as_class() const noexcept;
     ObjectInstance* as_instance() const noexcept;
@@ -481,11 +463,13 @@ struct ClassObject : FieldObject {
     template <std::size_t Size> bool find_class_member(const char (&name)[Size], Value& result) const {
         return find_class_member(std::string_view(name, Size - 1), result);
     }
+    Value* find_field(const Value& key);
     Value* find_field(const StringValue& name);
     Value* find_field(std::string_view name);
     template <std::size_t Size> Value* find_field(const char (&name)[Size]) {
         return find_field(std::string_view(name, Size - 1));
     }
+    const Value* find_field(const Value& key) const;
     const Value* find_field(const StringValue& name) const;
     const Value* find_field(std::string_view name) const;
     template <std::size_t Size> const Value* find_field(const char (&name)[Size]) const {

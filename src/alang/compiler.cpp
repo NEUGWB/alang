@@ -55,7 +55,6 @@ std::string constant_key(const Value& value) {
         case ValueType::Function:
         case ValueType::CFunction:
         case ValueType::String:
-        case ValueType::Bytes:
         case ValueType::Class:
         case ValueType::Object:
         case ValueType::PlainObject: {
@@ -78,6 +77,7 @@ bool may_change_variables(const Expr& expression) {
             return may_change_variables(*binary.left) || may_change_variables(*binary.right);
         }
         case ExprType::Member:
+        case ExprType::Index:
         case ExprType::Call:
         case ExprType::Object:
             return true;
@@ -128,6 +128,9 @@ void Compiler::compile_statement(const Statement& statement) {
             break;
         case StatementType::MemberAssign:
             compile_member_assignment(static_cast<const MemberAssignStatement&>(statement));
+            break;
+        case StatementType::IndexAssign:
+            compile_index_assignment(static_cast<const IndexAssignStatement&>(statement));
             break;
         case StatementType::Block:
             compile_scoped_statements(static_cast<const BlockStatement&>(statement).body);
@@ -473,6 +476,8 @@ int Compiler::compile_expr_raw(const Expr& expression, int destination) {
             return compile_binary(static_cast<const BinaryExpr&>(expression), destination);
         case ExprType::Member:
             return compile_member(static_cast<const MemberExpr&>(expression), destination);
+        case ExprType::Index:
+            return compile_index(static_cast<const IndexExpr&>(expression), destination);
         case ExprType::Call:
             return compile_call(static_cast<const CallExpr&>(expression));
     }
@@ -675,6 +680,30 @@ int Compiler::compile_member(const MemberExpr& expression, int destination) {
     const int result = destination >= 0 ? destination : allocate_register();
     compile_expr_into(*expression.object, result);
     emit(iGetMemberConst(result, add_string_constant(expression.name)));
+    return result;
+}
+
+int Compiler::compile_index(const IndexExpr& expression, int destination) {
+    const int operand_base = active_context->next_register;
+    int receiver = compile_expr(*expression.object);
+    if (receiver < operand_base && may_change_variables(*expression.key)) {
+        const int snapshot = allocate_register();
+        emit(iMove(snapshot, receiver));
+        receiver = snapshot;
+    }
+    const int key = compile_expr(*expression.key);
+
+    int result = destination;
+    if (result < 0) {
+        if (receiver >= operand_base) {
+            result = receiver;
+        } else if (key >= operand_base) {
+            result = key;
+        } else {
+            result = allocate_register();
+        }
+    }
+    emit(iGetMember(result, receiver, key));
     return result;
 }
 
@@ -887,6 +916,27 @@ void Compiler::compile_member_assignment(const MemberAssignStatement& statement)
     const int name = allocate_register();
     emit(iLoadConst(name, add_string_constant(statement.name)));
     emit(iSetMember(receiver, value, name));
+}
+
+void Compiler::compile_index_assignment(const IndexAssignStatement& statement) {
+    const int receiver_base = active_context->next_register;
+    int receiver = compile_expr(*statement.object);
+    if (receiver < receiver_base) {
+        const int snapshot = allocate_register();
+        emit(iMove(snapshot, receiver));
+        receiver = snapshot;
+    }
+
+    const int key_base = active_context->next_register;
+    int key = compile_expr(*statement.key);
+    if (key < key_base && may_change_variables(*statement.value)) {
+        const int snapshot = allocate_register();
+        emit(iMove(snapshot, key));
+        key = snapshot;
+    }
+
+    const int value = compile_expr(*statement.value);
+    emit(iSetMember(receiver, value, key));
 }
 
 void Compiler::compile_if(const IfStatement& statement) {

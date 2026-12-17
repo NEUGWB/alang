@@ -32,9 +32,6 @@ static void print_value(const Value& v) {
         case ValueType::String:
             printf("\"%.*s\"\n", static_cast<int>(v.as_string_view().size()), v.as_string_view().data());
             break;
-        case ValueType::Bytes:
-            printf("[%zu bytes]\n", v.as_bytes()->data.size());
-            break;
         case ValueType::Class:
             printf("class %s\n", v.as_class()->class_name.c_str());
             break;
@@ -112,11 +109,6 @@ int main() {
     // ---- GC 堆对象类型 ----
     Value v_str = vm.make_string("hello alang string");
     print_value(v_str);
-
-    BytesObject* b = vm.allocate<BytesObject>();
-    b->data = {0x01, 0x02, 0x03, 0x04};
-    Value v_bytes = Value::from_bytes(b);
-    print_value(v_bytes);
 
     ClassObject* c = vm.allocate<ClassObject>("Player");
     Value v_class = Value::from_class(c);

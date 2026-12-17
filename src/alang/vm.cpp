@@ -169,9 +169,6 @@ std::string value_text(const Value& v) {
         case ValueType::ShortString:
         case ValueType::String:
             return "type=string \"" + std::string(v.as_string_view()) + "\"";
-        case ValueType::Bytes:
-            std::snprintf(buffer, sizeof(buffer), "type=bytes [%zu bytes]", v.as_bytes()->data.size());
-            return buffer;
         case ValueType::Class:
             return "type=class class " + host_string(v.as_class()->class_name);
         case ValueType::Object:
@@ -206,9 +203,6 @@ std::string print_text(const Value& value) {
         case ValueType::ShortString:
         case ValueType::String:
             return std::string(value.as_string_view());
-        case ValueType::Bytes:
-            std::snprintf(buffer, sizeof(buffer), "[%zu bytes]", value.as_bytes()->data.size());
-            return buffer;
         case ValueType::Class:
             return "class " + host_string(value.as_class()->class_name);
         case ValueType::Object:
@@ -229,8 +223,6 @@ Value bool_eval(const Value& value, const char*& out_error) {
         case ValueType::ShortString:
         case ValueType::String:
             return Value(!value.as_string_view().empty());
-        case ValueType::Bytes:
-            return Value(!value.as_bytes()->data.empty());
         case ValueType::Class:
         case ValueType::Object:
         case ValueType::PlainObject:
@@ -444,7 +436,6 @@ bool values_equal(const Value& lhs, const Value& rhs) {
         case ValueType::Function:
         case ValueType::CFunction:
             return lhs.as_closure() == rhs.as_closure();
-        case ValueType::Bytes:
         case ValueType::Class:
         case ValueType::Object:
         case ValueType::PlainObject:
@@ -2155,24 +2146,24 @@ void VM::run_until(std::size_t call_depth) {
                 const Op member_op = GET_OP(ins);
                 const int destination = GET_A(ins);
                 const Value receiver = stack._local(member_op == Op::GetMemberConst ? destination : GET_B(ins));
-                const Value name_value = member_op == Op::GetMemberConst
-                                             ? constant_pool[static_cast<std::size_t>(GET_Bx(ins))]
-                                             : stack._local(GET_C(ins));
-                if (!name_value.is_string()) {
+                const Value key = member_op == Op::GetMemberConst ? constant_pool[static_cast<std::size_t>(GET_Bx(ins))]
+                                                                  : stack._local(GET_C(ins));
+                if (member_op == Op::GetMemberConst && !key.is_string()) {
                     error = "ip=" + std::to_string(ip) + ": member name must be string";
                     return;
                 }
-                const StringValue name = StringValue::from_value(name_value);
+                const bool string_key = key.is_string();
+                const StringValue name = string_key ? StringValue::from_value(key) : StringValue();
                 if (receiver.is_dynamic_object()) {
                     const FieldObject* object = receiver.as_dynamic_object();
                     const ObjectInstance* instance = receiver.is_instance() ? receiver.as_instance() : nullptr;
-                    const Value* field = object->find_field(name);
+                    const Value* field = object->find_field(key);
                     if (field != nullptr) {
                         stack._set_local(destination, *field);
                         ++ip;
                         break;
                     }
-                    if (instance != nullptr && instance->find_method(name) != nullptr) {
+                    if (string_key && instance != nullptr && instance->find_method(name) != nullptr) {
                         error = "ip=" + std::to_string(ip) + ": member '" + host_string(name) +
                                 "' is a method and must be called";
                         return;
@@ -2180,7 +2171,7 @@ void VM::run_until(std::size_t call_depth) {
                     const Value* getter = dynamic_object_metamethod(receiver, MetaMethod::Get);
                     if (getter != nullptr) {
                         Value result = Value::null();
-                        const Value arguments[] = {receiver, name.as_value()};
+                        const Value arguments[] = {receiver, key};
                         if (!invoke_metamethod(*getter, MetaMethod::Get, "member get", arguments, 2, result)) {
                             return;
                         }
@@ -2190,42 +2181,53 @@ void VM::run_until(std::size_t call_depth) {
                     }
                     const std::string description =
                         instance == nullptr ? "object" : "object " + host_string(instance->class_value->class_name);
-                    error =
-                        "ip=" + std::to_string(ip) + ": " + description + " has no member '" + host_string(name) + "'";
+                    error = string_key ? "ip=" + std::to_string(ip) + ": " + description + " has no member '" +
+                                             host_string(name) + "'"
+                                       : "ip=" + std::to_string(ip) + ": " + description + " has no field for key " +
+                                             print_text(key);
                     return;
                 }
                 if (receiver.is_class()) {
                     const ClassObject* class_value = receiver.as_class();
                     Value member = Value::null();
-                    if (class_value->find_class_member(name, member)) {
+                    if (string_key && class_value->find_class_member(name, member)) {
                         stack._set_local(destination, member);
                         ++ip;
                         break;
+                    }
+                    if (!string_key) {
+                        if (const Value* field = class_value->find_field(key)) {
+                            stack._set_local(destination, *field);
+                            ++ip;
+                            break;
+                        }
+                        error = "ip=" + std::to_string(ip) + ": class " + host_string(class_value->class_name) +
+                                " has no field for key " + print_text(key);
+                        return;
                     }
                     error = "ip=" + std::to_string(ip) + ": class " + host_string(class_value->class_name) +
                             " has no member '" + host_string(name) + "'";
                     return;
                 }
                 ClassObject* type = type_of(receiver);
-                if (type->find_method(name) != nullptr) {
+                if (string_key && type->find_method(name) != nullptr) {
                     error = "ip=" + std::to_string(ip) + ": member '" + host_string(name) +
                             "' is a method and must be called";
                     return;
                 }
-                error = "ip=" + std::to_string(ip) + ": " + type_name(receiver.type) + " has no member '" +
-                        host_string(name) + "'";
+                error = string_key ? "ip=" + std::to_string(ip) + ": " + type_name(receiver.type) + " has no member '" +
+                                         host_string(name) + "'"
+                                   : "ip=" + std::to_string(ip) + ": cannot index " + type_name(receiver.type) +
+                                         " with " + print_text(key);
                 return;
             }
 
             case Op::SetMember: {
                 const int receiver_index = GET_A(ins);
                 const int source_index = GET_B(ins);
-                const Value name_value = stack._local(GET_C(ins));
-                if (!name_value.is_string()) {
-                    error = "ip=" + std::to_string(ip) + ": member name must be string";
-                    return;
-                }
-                const StringValue name = StringValue::from_value(name_value);
+                const Value key = stack._local(GET_C(ins));
+                const bool string_key = key.is_string();
+                const StringValue name = string_key ? StringValue::from_value(key) : StringValue();
                 const Value receiver = stack._local(receiver_index);
                 if (receiver.is_dynamic_object()) {
                     FieldObject* object = receiver.as_dynamic_object();
@@ -2235,9 +2237,9 @@ void VM::run_until(std::size_t call_depth) {
                     }
                     ObjectInstance* instance = receiver.is_instance() ? receiver.as_instance() : nullptr;
                     const Value assigned = stack._local(source_index);
-                    if (object->find_field(name) != nullptr ||
-                        (instance != nullptr && instance->find_method(name) != nullptr)) {
-                        object->set_field(name, assigned);
+                    if (object->find_field(key) != nullptr ||
+                        (string_key && instance != nullptr && instance->find_method(name) != nullptr)) {
+                        object->set_field(key, assigned);
                         ++ip;
                         break;
                     }
@@ -2245,7 +2247,7 @@ void VM::run_until(std::size_t call_depth) {
                     const Value* setter = dynamic_object_metamethod(receiver, MetaMethod::Set);
                     if (setter != nullptr) {
                         Value ignored = Value::null();
-                        const Value arguments[] = {receiver, name.as_value(), assigned};
+                        const Value arguments[] = {receiver, key, assigned};
                         if (!invoke_metamethod(*setter, MetaMethod::Set, "member set", arguments, 3, ignored)) {
                             return;
                         }
@@ -2253,7 +2255,7 @@ void VM::run_until(std::size_t call_depth) {
                         break;
                     }
 
-                    object->set_field(name, assigned);
+                    object->set_field(key, assigned);
                     ++ip;
                     break;
                 }
@@ -2262,12 +2264,14 @@ void VM::run_until(std::size_t call_depth) {
                         error = "ip=" + std::to_string(ip) + ": cannot modify frozen object";
                         return;
                     }
-                    receiver.as_class()->set_field(name, stack._local(source_index));
+                    receiver.as_class()->set_field(key, stack._local(source_index));
                     ++ip;
                     break;
                 }
-                error = "ip=" + std::to_string(ip) + ": cannot assign member '" + host_string(name) + "' on " +
-                        type_name(receiver.type);
+                error = string_key ? "ip=" + std::to_string(ip) + ": cannot assign member '" + host_string(name) +
+                                         "' on " + type_name(receiver.type)
+                                   : "ip=" + std::to_string(ip) + ": cannot assign indexed field on " +
+                                         type_name(receiver.type);
                 return;
             }
 

@@ -112,8 +112,6 @@ ClassObject* VM::type_of(const Value& value) const noexcept {
         case ValueType::ShortString:
         case ValueType::String:
             return string_class;
-        case ValueType::Bytes:
-            return bytes_class;
         case ValueType::Class:
             return class_class;
         case ValueType::Object:
@@ -139,7 +137,6 @@ void register_types(VM& vm) {
     if (!vm.c_function_class->set_base(vm.function_class)) {
         throw std::logic_error("failed to establish cfunction type inheritance");
     }
-    vm.bytes_class = create_type_class(vm, BYTES_TYPE_GLOBAL_NAME);
     vm.class_class = create_type_class(vm, CLASS_TYPE_GLOBAL_NAME);
     vm.object_class = create_type_class(vm, OBJECT_TYPE_GLOBAL_NAME);
 
@@ -154,7 +151,6 @@ void register_types(VM& vm) {
         vm.float_class,
         vm.function_class,
         vm.c_function_class,
-        vm.bytes_class,
         vm.class_class,
         vm.object_class,
     };
@@ -167,7 +163,6 @@ void register_types(VM& vm) {
     expose_type(vm, FLOAT_TYPE_GLOBAL_NAME, vm.float_class);
     expose_type(vm, FUNCTION_TYPE_GLOBAL_NAME, vm.function_class);
     expose_type(vm, C_FUNCTION_TYPE_GLOBAL_NAME, vm.c_function_class);
-    expose_type(vm, BYTES_TYPE_GLOBAL_NAME, vm.bytes_class);
     expose_type(vm, CLASS_TYPE_GLOBAL_NAME, vm.class_class);
     expose_type(vm, OBJECT_TYPE_GLOBAL_NAME, vm.object_class);
     vm.define_global(TYPE_GLOBAL_NAME, vm.make_c_function(builtin_type, 1));

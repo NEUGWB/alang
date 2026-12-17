@@ -63,6 +63,7 @@ enum class ExprType {
     Unary,
     Binary,
     Member,
+    Index,
     Call,
 };
 
@@ -141,6 +142,14 @@ struct MemberExpr final : Expr {
     std::string name;
 };
 
+struct IndexExpr final : Expr {
+    IndexExpr(std::unique_ptr<Expr> object, std::unique_ptr<Expr> key)
+        : Expr(ExprType::Index), object(std::move(object)), key(std::move(key)) {}
+
+    std::unique_ptr<Expr> object;
+    std::unique_ptr<Expr> key;
+};
+
 struct CallExpr final : Expr {
     CallExpr(std::unique_ptr<Expr> callee, std::vector<std::unique_ptr<Expr>> arguments)
         : Expr(ExprType::Call), callee(std::move(callee)), arguments(std::move(arguments)) {}
@@ -153,6 +162,7 @@ enum class StatementType {
     VarDecl,
     Assign,
     MemberAssign,
+    IndexAssign,
     Block,
     If,
     While,
@@ -200,6 +210,16 @@ struct MemberAssignStatement final : Statement {
 
     std::unique_ptr<Expr> object;
     std::string name;
+    std::unique_ptr<Expr> value;
+};
+
+struct IndexAssignStatement final : Statement {
+    IndexAssignStatement(std::unique_ptr<Expr> object, std::unique_ptr<Expr> key, std::unique_ptr<Expr> value)
+        : Statement(StatementType::IndexAssign), object(std::move(object)), key(std::move(key)),
+          value(std::move(value)) {}
+
+    std::unique_ptr<Expr> object;
+    std::unique_ptr<Expr> key;
     std::unique_ptr<Expr> value;
 };
 

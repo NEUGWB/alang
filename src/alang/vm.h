@@ -297,7 +297,6 @@ struct VM {
     ClassObject* function_class{nullptr};
     ClassObject* c_function_class{nullptr};
     ClassObject* string_class{nullptr};
-    ClassObject* bytes_class{nullptr};
     ClassObject* class_class{nullptr};
     ClassObject* object_class{nullptr};
     ClassObject* thread_class{nullptr};

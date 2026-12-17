@@ -211,7 +211,14 @@ std::unique_ptr<Statement> Parser::parse_assignment_or_expression_statement() {
             std::unique_ptr<Expr> value = parse_subexpr(0);
             return std::make_unique<MemberAssignStatement>(std::move(object), std::move(name), std::move(value));
         }
-        throw ParseError(start.line, start.column, "assignment target must be a variable or member");
+        if (target->type == ExprType::Index) {
+            auto& index = static_cast<IndexExpr&>(*target);
+            std::unique_ptr<Expr> object = std::move(index.object);
+            std::unique_ptr<Expr> key = std::move(index.key);
+            std::unique_ptr<Expr> value = parse_subexpr(0);
+            return std::make_unique<IndexAssignStatement>(std::move(object), std::move(key), std::move(value));
+        }
+        throw ParseError(start.line, start.column, "assignment target must be a variable, member, or index");
     }
     if (target->type != ExprType::Call) {
         if (target->type == ExprType::Identifier) {
@@ -452,6 +459,13 @@ std::unique_ptr<Expr> Parser::parse_priority_primary() {
             const Token start = tokens.consume();
             std::string name = expect_type(TokenType::Id, "member name").text;
             expression = at(std::make_unique<MemberExpr>(std::move(expression), std::move(name)), start);
+            continue;
+        }
+        if (is_op("[")) {
+            const Token start = tokens.consume();
+            std::unique_ptr<Expr> key = parse_subexpr(0);
+            expect_op("]");
+            expression = at(std::make_unique<IndexExpr>(std::move(expression), std::move(key)), start);
             continue;
         }
         if (is_op("(")) {

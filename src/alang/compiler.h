@@ -201,6 +201,8 @@ private:
 
     int compile_member(const MemberExpr& expression, int destination);
 
+    int compile_index(const IndexExpr& expression, int destination);
+
     int compile_member_call(const MemberExpr& member, const std::vector<std::unique_ptr<Expr>>& argument_expressions,
         std::size_t result_count);
 
@@ -214,6 +216,8 @@ private:
     void compile_assignment(const AssignStatement& statement);
 
     void compile_member_assignment(const MemberAssignStatement& statement);
+
+    void compile_index_assignment(const IndexAssignStatement& statement);
 
     void compile_if(const IfStatement& statement);
 

@@ -218,10 +218,11 @@ BinaryOp       = "+" | "-" | "*" | "/" | "//" | "%"
                | "==" | "!=" | "<" | "<=" | ">" | ">="
                | "is"
                | "and" | "or" ;
-Postfix        = Primary, { MemberAccess | CallArguments } ;
+Postfix        = Primary, { MemberAccess | IndexAccess | CallArguments } ;
 MemberAccess   = ".", Identifier ;
+IndexAccess    = "[", Exp, "]" ;
 CallArguments  = "(", [ Exp, { ",", Exp } ], ")" ;
-CallExpression = Primary, { MemberAccess | CallArguments }, CallArguments ;
+CallExpression = Primary, { MemberAccess | IndexAccess | CallArguments }, CallArguments ;
 Primary        = Literal
                | Identifier
                | VarargsExpression
@@ -234,7 +235,7 @@ VarargsExpression = "..." ;
 Literal        = Number | String | "null" | "true" | "false" ;
 ```
 
-函数调用和成员访问属于最高优先级的后缀表达式，可以任意连续组合，例如 `factory().value.size`、`text.sub(0, 2)` 和 `add(1, 2) * 3`。普通调用目标在运行时必须求值得到 `Function` Value；成员方法调用由接收值的成员表分派。
+函数调用、成员访问和动态下标属于最高优先级的后缀表达式，可以任意连续组合，例如 `factory().value[key]`、`text.sub(0, 2)` 和 `callbacks[name](value)`。普通调用目标在运行时必须求值得到 `Function` Value；成员方法调用由接收值的成员表分派。
 
 `new` 后面只接受保存 Class Value 的变量名，例如 `new Counter` 或 `new Alias`。语言有意不设置专门的构造函数语法，当前也不接受参数和括号；`new Counter()` 会在解析阶段报错。创建结果是一个 Object Value，仍可继续使用成员后缀，例如 `(new Counter).value`。用户现在可以显式调用普通 `init` 方法；以后若需要自动初始化，可由统一的元方法协议接管 `new`，而不增加独立构造函数机制。
 
@@ -317,7 +318,7 @@ Program        = { Separator }, [ StatementList ], { Separator } ;
 StatementList  = Statement, { Separators, Statement } ;
 Separators     = Separator, { Separator } ;
 Separator      = Newline | ";" ;
-Statement      = VarDecl | Assign | MemberAssign | BlockStatement | IfStatement
+Statement      = VarDecl | Assign | MemberAssign | IndexAssign | BlockStatement | IfStatement
                | WhileStatement | ForStatement | BreakStatement | ContinueStatement
                | FunctionDefinition | ClassDefinition | ReturnStatement | YieldStatement
                | ExpressionStatement ;
@@ -326,7 +327,9 @@ Assign         = IdentifierList, "=", ExpressionList ;
 IdentifierList = Identifier, { ",", Identifier } ;
 ExpressionList = Exp, { ",", Exp } ;
 MemberAssign   = MemberTarget, "=", Exp ;
-MemberTarget   = Primary, { MemberAccess | CallArguments }, MemberAccess ;
+MemberTarget   = Primary, { MemberAccess | IndexAccess | CallArguments }, MemberAccess ;
+IndexAssign    = IndexTarget, "=", Exp ;
+IndexTarget    = Primary, { MemberAccess | IndexAccess | CallArguments }, IndexAccess ;
 IfStatement    = "if", "(", Exp, ")", Block,
                  { "elseif", "(", Exp, ")", Block },
                  [ "else", Block ] ;
@@ -350,6 +353,8 @@ Block          = "{", { Separator }, [ StatementList ],
                  { Separator }, "}" ;
 Identifier     = IdentifierStart, { IdentifierBody } ;
 ```
+
+赋值只属于语句语法，不属于 `Exp`，因此没有返回值，也不能嵌入下标、参数或其他表达式；`object[key] = value` 同样是一条独立的下标赋值语句。
 
 示例：
 
@@ -496,12 +501,14 @@ Expr
 ├── UnaryExpr    运算符 + 一个操作数
 ├── BinaryExpr   运算符 + 左右操作数
 ├── MemberExpr   接收表达式 + 成员名
+├── IndexExpr    接收表达式 + 动态 key 表达式
 └── CallExpr     被调用表达式 + 实参数组
 
 Statement
 ├── VarDeclStatement    变量名数组 + 初始值表达式数组
 ├── AssignStatement     变量名数组 + 右值表达式数组
 ├── MemberAssignStatement 接收表达式 + 字段名 + 右值表达式
+├── IndexAssignStatement  接收表达式 + 动态 key 表达式 + 右值表达式
 ├── BlockStatement      块内语句列表
 ├── IfStatement         一个或多个条件分支 + 可选 else 分支
 ├── WhileStatement      条件表达式 + 循环体语句列表
@@ -549,7 +556,9 @@ VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任�
 
 运行时失败统一保存为内置 `error` Class 的 `ErrorObject`，而不是把字符串压回值栈。对象的 `message` 字段只含原始消息，内部 `frames` 保存从出错帧到最外层调用者的稳定结构化快照；`trace()` 按需返回 `source:line: message` 与 `stack traceback` 组成的完整字符串。chunk 显示为 `in chunk`，命名函数显示为 `in function 'name'`，CFunction 边界显示为 `[C]: in cfunction@0x...`。调用栈在错误展开前复制，因此 worker Thread 进入 `Dead` 并清空执行栈后仍可读取 Error；没有源码元数据的宿主手写字节码只输出原始消息。`error.raise(message)` 是普通静态 CFunction，接受 String 并立即创建 Error、捕获当前调用栈、终止调用链；它也可以重新抛出已有 Error，此时若 Error 已有 frames 就保留最初现场。`raise` 不是关键字，不存在专用 AST 或字节码。当前尚无 `try/catch/finally`，因此脚本不能在同一调用链中捕获错误。列、完整 source span 和 CFunction 的注册名称仍留待后续诊断模型实现。
 
-global `type(value)` 返回描述该值运行时类型的 Class，而不是字符串。VM 默认暴露基本类型 Class `bool`、`int`、`float`、`function`、`cfunction`、`string`、`bytes`、`object` 和 `class_t`；短字符串与堆字符串都返回同一个由 `register_string` 注册的 `string` Class，CFunction 的 `cfunction` Class 继承 `function`，Class 值自身的类型是 `class_t`。ObjectInstance 返回它实际持有的 Class，因此 `type(new Child) == Child`；`error`、`thread` 和可选的 `array` 等原生 Object 也自然返回各自注册的 Class。纯字段对象没有负责 method 分派的 Class，但 `type(value)` 返回内建的类型描述 `object`，所以 `value is object` 成立。Null 对应一个内部 `null_t` Class，但该名字不放入 globals；`type(null)` 仍可取得这个 Class，用 `== null` 通常更直接。
+global `type(value)` 返回描述该值运行时类型的 Class，而不是字符串。VM 默认暴露基本类型 Class `bool`、`int`、`float`、`function`、`cfunction`、`string`、`object` 和 `class_t`；短字符串与堆字符串都返回同一个由 `register_string` 注册的 `string` Class，CFunction 的 `cfunction` Class 继承 `function`，Class 值自身的类型是 `class_t`。ObjectInstance 返回它实际持有的 Class，因此 `type(new Child) == Child`；`error`、`thread` 和可选的 `array` 等原生 Object 也自然返回各自注册的 Class。纯字段对象没有负责 method 分派的 Class，但 `type(value)` 返回内建的类型描述 `object`，所以 `value is object` 成立。Null 对应一个内部 `null_t` Class，但该名字不放入 globals；`type(null)` 仍可取得这个 Class，用 `== null` 通常更直接。
+
+核心 `ValueType` 不包含专门的 Bytes 类型。以后需要可变字节缓冲区时，应像 Array 一样由标准库实现为原生 Object 并显式注册；GC、成员分派和脚本类型判断复用普通 Object 机制，不要求修改 Value 布局或 VM 指令。
 
 `value is Type` 是与比较运算符同优先级的二元运算，右操作数必须求值得到 Class。它把值的实际 Class 沿单继承链向上匹配，因此 `err is error`、`new Child is Base`、`'text' is string` 都成立，`null is string` 安全地返回 `false`。右操作数不是 Class 才会产生运行时错误；例如 `1 is 1` 非法。由于 `null_t` 不公开，通常不写 `null is null_t`，但 `null is type(null)` 仍为真。
 
@@ -649,7 +658,7 @@ fun outer(start) {
 
 Class 分开保存两类成员：`fields` 是从 Class 值本身访问的动态静态成员；`methods` 是自动接收实例值作为参数 0 的实例方法。methods 沿单继承链查找。运行时目前没有 property/getter 协议；需要计算结果的成员统一写成零参数 method，例如 `text.size()`。
 
-用户定义 Object 的动态字段来自实例自己的 `ValueFields`（即以 `Value` 为键和值的 `std::unordered_map`），methods 则保存在继承链中的各个 Class 上。基本类型键按“类型和值”区分，因此 `1`、`1.0` 和 `true` 是三个不同的键；短字符串与堆字符串统一按内容比较；Function、Bytes、Class 和 Object 等堆对象按“运行时类型和对象指针”区分。字段哈希与相等判断不会调用脚本元方法。Class 实例读取顺序为“Object field → Class method”；只读取 method 会提示必须调用。`SetMember` 会覆盖已有 Object field，或者按名称动态创建一个新 field。基础值不能动态写 field，只能查找对应 Class 的 method。
+用户定义 Object 的动态字段来自实例自己的 `ValueFields`（即以 `Value` 为键和值的 `std::unordered_map`），methods 则保存在继承链中的各个 Class 上。基本类型键按“类型和值”区分，因此 `1`、`1.0` 和 `true` 是三个不同的键；短字符串与堆字符串统一按内容比较；Function、Class 和 Object 等堆对象按“运行时类型和对象指针”区分。字段哈希与相等判断不会调用脚本元方法。Class 实例读取顺序为“Object field → Class method”；只读取 method 会提示必须调用。`SetMember` 会覆盖已有 Object field，或者按名称动态创建一个新 field。基础值不能动态写 field，只能查找对应 Class 的 method。
 
 `object.create()` 创建一个不属于任何脚本 Class 的纯字段对象。它没有 `class_value`、继承链或 methods 表，不能用于 `new`；成员读取和赋值只操作自身 fields。字段仍可保存任意 Value，包括 Function 和 CFunction；`value.callback(arguments)` 把函数字段当普通 callback 调用，不注入 `value`。纯字段对象可以在自身 fields 中定义 `__get`、`__set`、`__call`、`__iter` 及运算元方法，这些协议仍显式接收对象本身。`object` global 是不可 `new` 的内建类型描述及 `create` 静态函数的承载者，不参与所创建对象的成员分派。纯字段对象适合模块导出、配置、记录和临时命名空间。
 
@@ -661,7 +670,9 @@ ObjectField     ::= '.' Id ':' Expr
 ObjectFieldList ::= ObjectField (',' ObjectField)* ','?
 ```
 
-`.name: value` 把 `name` 直接作为 String key；`'name': value` 中字符串字面量自然也产生 String key。没有点号或引号时，冒号左侧是普通表达式并在运行时求值，所以 `{key: value}` 使用变量 `key` 的当前值，而不是字符串 `'key'`。冒号表示 key/value 对应关系，与对象创建后的赋值 `object.name = value` 明确区分。key 与 value 都严格从左到右求值；重复 key 由后面的项覆盖。初始化使用内部的直接字段写入，不触发新对象中先前字段定义的 `__set`。现有 `object.name` 语法仍只访问 String key；任意 Value key 已可由运行时底层保存，为后续动态下标语法提供基础。
+`.name: value` 把 `name` 直接作为 String key；`'name': value` 中字符串字面量自然也产生 String key。没有点号或引号时，冒号左侧是普通表达式并在运行时求值，所以 `{key: value}` 使用变量 `key` 的当前值，而不是字符串 `'key'`。冒号表示 key/value 对应关系，与对象创建后的赋值 `object.name = value` 明确区分。key 与 value 都严格从左到右求值；重复 key 由后面的项覆盖。初始化使用内部的直接字段写入，不触发新对象中先前字段定义的 `__set`。
+
+动态下标使用 `object[key]` 读取、`object[key] = value` 写入，key 是任意可求值为 `Value` 的表达式。字符串 key 与点号成员共享同一个字段，例如 `object['name']` 与 `object.name` 互通；非字符串 key 只参与 fields 查找，不参与 Class method 名称查找。缺失字段仍按现有规则调用 `__get(self, key)` 或 `__set(self, key, value)`，传入的是未经转换的原始 key；冻结检查同样适用于下标赋值。Class 的非字符串静态字段沿单继承链读取，写入当前 Class 自身。`object[key]()` 先按普通下标取得值，再作为普通 callable 调用，不自动注入 receiver。编译器直接复用 `GetMember` 和 `SetMember`，点号访问继续使用字符串常量版本 `GetMemberConst`，没有增加方括号专用字节码。
 
 每个 `FieldObject` 都有内部 `frozen` 状态。global `freeze(object)` 将 Class、Class 实例或纯字段对象冻结，`unfreeze(object)` 将其解冻；两者都返回传入的同一个 Value，因此可以直接写 `var config = freeze({...})`。冻结是浅层的：它禁止新增字段和覆盖已有字段，并且在 `__set` 分派之前拒绝赋值，但不会递归冻结字段中引用的其他对象。解冻后可恢复普通字段写入。传入基础值或其他不含 fields 的值会产生运行时错误。原生对象由 VM 自己维护的内部状态不属于动态 fields，必要时可通过内部 unchecked 写入口更新。
 
@@ -723,7 +734,6 @@ String 值提供 `size()` method，返回字节长度的 `Int`，以及以下成
 - `Bool` 保持原值；
 - `Null` 转换为 `false`；
 - `String` 中空字符串为 `false`，非空字符串为 `true`；
-- `Bytes` 中空容器为 `false`，非空容器为 `true`；
 - `Class` 和 `Object` 当前恒为 `true`，以后可以在这里接入 `__bool__` 协议；
 - `Function` 恒为 `true`；
 - `Int` 和 `Float` 禁止转换为布尔值，进入布尔上下文会产生运行时错误。

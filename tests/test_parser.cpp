@@ -41,6 +41,11 @@ static const MemberExpr& member(const Expr& expr, const char* name) {
     return result;
 }
 
+static const IndexExpr& index(const Expr& expr) {
+    assert(expr.type == ExprType::Index);
+    return static_cast<const IndexExpr&>(expr);
+}
+
 static const CallExpr& call(const Expr& expr, std::size_t argument_count) {
     assert(expr.type == ExprType::Call);
     const auto& result = static_cast<const CallExpr&>(expr);
@@ -480,6 +485,20 @@ static void test_member_access_and_call() {
     const auto statement = Parser("text.sub(2)").parse_statement();
     assert(statement->type == StatementType::Expression);
     (void)call(*static_cast<const ExpressionStatement&>(*statement).expression, 1);
+
+    const auto indexed = Parser("values[40 + 2].name['suffix']").parse_exp();
+    const IndexExpr& suffix = index(*indexed);
+    assert(std::get<std::string>(literal(*suffix.key).value) == "suffix");
+    const MemberExpr& indexed_name = member(*suffix.object, "name");
+    const IndexExpr& answer = index(*indexed_name.object);
+    (void)identifier(*answer.object, "values");
+    (void)binary(*answer.key, "+");
+
+    const auto indexed_call = Parser("callbacks[key](42)").parse_exp();
+    const CallExpr& callback = call(*indexed_call, 1);
+    const IndexExpr& callback_index = index(*callback.callee);
+    (void)identifier(*callback_index.object, "callbacks");
+    (void)identifier(*callback_index.key, "key");
 }
 
 static void test_class_new_and_member_assignment() {
@@ -519,6 +538,13 @@ class Counter {
     assert(member_assignment.name == "value");
     (void)identifier(*member_assignment.object, "object");
     assert(std::get<std::int64_t>(literal(*member_assignment.value).value) == 42);
+
+    const auto index_assignment = Parser("object[40 + 2] = 'answer'").parse_statement();
+    assert(index_assignment->type == StatementType::IndexAssign);
+    const auto& indexed = static_cast<const IndexAssignStatement&>(*index_assignment);
+    (void)identifier(*indexed.object, "object");
+    (void)binary(*indexed.key, "+");
+    assert(std::get<std::string>(literal(*indexed.value).value) == "answer");
 
     const auto inherited = Parser("class Child extends Counter {}").parse_statement();
     const auto& child = static_cast<const ClassDefinitionStatement&>(*inherited);

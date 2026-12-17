@@ -100,7 +100,6 @@ std::size_t ValueHash::operator()(const Value& value) const noexcept {
         }
         case ValueType::Function:
         case ValueType::CFunction:
-        case ValueType::Bytes:
         case ValueType::Class:
         case ValueType::Object:
         case ValueType::PlainObject:
@@ -131,7 +130,6 @@ bool ValueEqual::operator()(const Value& left, const Value& right) const noexcep
             return left.as_float() == right.as_float() || (std::isnan(left.as_float()) && std::isnan(right.as_float()));
         case ValueType::Function:
         case ValueType::CFunction:
-        case ValueType::Bytes:
         case ValueType::Class:
         case ValueType::Object:
         case ValueType::PlainObject:
@@ -297,8 +295,6 @@ const char* type_name(ValueType t) noexcept {
         case ValueType::ShortString:
         case ValueType::String:
             return "string";
-        case ValueType::Bytes:
-            return "bytes";
         case ValueType::Class:
             return "class";
         case ValueType::Object:
@@ -404,6 +400,15 @@ bool ClassObject::find_class_member(std::string_view name, Value& result) const 
     return false;
 }
 
+Value* ClassObject::find_field(const Value& key) {
+    for (ClassObject* current = this; current != nullptr; current = current->base) {
+        if (Value* field = current->FieldObject::find_field(key)) {
+            return field;
+        }
+    }
+    return nullptr;
+}
+
 Value* ClassObject::find_field(const StringValue& name) {
     for (ClassObject* current = this; current != nullptr; current = current->base) {
         if (Value* field = find_value_field(current->fields, name)) {
@@ -416,6 +421,15 @@ Value* ClassObject::find_field(const StringValue& name) {
 Value* ClassObject::find_field(std::string_view name) {
     for (ClassObject* current = this; current != nullptr; current = current->base) {
         if (Value* field = find_value_field(current->fields, name)) {
+            return field;
+        }
+    }
+    return nullptr;
+}
+
+const Value* ClassObject::find_field(const Value& key) const {
+    for (const ClassObject* current = this; current != nullptr; current = current->base) {
+        if (const Value* field = current->FieldObject::find_field(key)) {
             return field;
         }
     }
