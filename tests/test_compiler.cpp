@@ -1375,7 +1375,7 @@ static void test_builtin_array() {
     VM vm;
     StdoutCapture output;
     assert(vm.find_global(ARRAY_GLOBAL_NAME) == nullptr);
-    load_standard_library(vm);
+    register_standard_library(vm);
     const Value* array_class = vm.find_global(ARRAY_GLOBAL_NAME);
     assert(array_class != nullptr);
     assert(array_class->is_class());

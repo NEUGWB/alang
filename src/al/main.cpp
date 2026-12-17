@@ -25,13 +25,13 @@ int run_chunk(alang::VM& vm, int chunk, int argument_count, char* arguments[], b
 
 int run_string(std::string_view source, int argument_count, char* arguments[], bool show_bytecode) {
     alang::VM vm;
-    alang::load_standard_library(vm);
+    alang::register_standard_library(vm);
     return run_chunk(vm, vm.loadstring(source), argument_count, arguments, show_bytecode);
 }
 
 int run_file(std::string_view filename, int argument_count, char* arguments[], bool show_bytecode) {
     alang::VM vm;
-    alang::load_standard_library(vm);
+    alang::register_standard_library(vm);
     return run_chunk(vm, vm.loadfile(filename), argument_count, arguments, show_bytecode);
 }
 

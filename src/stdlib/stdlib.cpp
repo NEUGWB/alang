@@ -4,6 +4,6 @@
 
 namespace alang {
 
-void load_standard_library(VM& vm) { register_array(vm); }
+void register_standard_library(VM& vm) { register_array(vm); }
 
 } // namespace alang
