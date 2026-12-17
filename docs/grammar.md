@@ -564,7 +564,7 @@ global `type(value)` 返回描述该值运行时类型的 Class，而不是字�
 
 每个通过运行时标准入口创建的 Class 都有静态函数字段 `inherits`，用 `Child.inherits(Base)` 判断 Child 是否等于或派生自 Base；它只检查 Class 继承关系，不检查普通值。该字段是捕获所属 Class 的普通 CFunction，不接收隐式 receiver，参数必须是一个 Class。脚本定义、内置注册和嵌入 API 创建 Class 时都统一使用 `VM::make_class`，从而保证该字段存在；底层原生扩展也应使用此入口，而不是直接 `allocate<ClassObject>`。
 
-`src/alang/array.h` 提供可选的原生 Class `array`。裸 `VM` 不认识数组；宿主应在编译使用数组的脚本前显式执行 `register_array(vm)`，由扩展自行向 globals 注册类型，不修改 VM 实现。数组由 `array.create(values...)` 创建，初始元素按实参顺序保存，零参数时仍创建空数组；`array.from(iterable)` 依照统一迭代器协议把每轮第一个返回值收集到新数组。实例提供 `push(value)`、`extend(iterable)`、`pop()`、`set(index, value)`、`get(index)`、`size()`、`find(value)`、`find_if(predicate)`、`insert(index, value)`、`remove_at(index)`、`remove_if(predicate)`、`resize(size)`、`clear()`、`tostring()`、`sort([less])` 和 `sort_by(key)`。`push`、`extend`、`insert` 原地修改且不返回值；`extend` 接受任意 iterable，自身扩展自身时复制调用开始时的元素；`pop` 删除并返回末尾元素，空数组上调用会报错；`remove_at(index)` 按下标删除并返回指定元素；`remove_if(predicate)` 删除所有谓词为真的元素并返回删除数量。`find(value)` 使用 `==` 查找，`find`、`find_if` 都返回首个匹配元素的 0 基下标，未找到返回 `null`；predicate 接收一个元素，其第一个返回值按普通布尔转换规则处理，零返回值等价于 `null`。`find_if` 和 `remove_if` 的 predicate 及 `find` 的相等比较元方法不得改变数组长度。`insert` 的合法下标范围是 `0..size`，其余基于元素的下标要求是范围内的非负 `Int`。`set` 只替换已有元素，追加使用 `push`。`resize` 缩小时释放被移除的值，扩大时用 `null` 填充新位置。`tostring()` 返回 `[value1, value2]` 形式的浅层字符串，各元素使用与 `print` 相同的表示；嵌套 Array 暂不递归展开，后续可改为统一的字符串转换元方法。`sort()` 使用语言的 `<` 比较规则原地升序排列，`sort(less)` 则调用 `less(left, right)` 判断前者是否应排在后者之前，因此可以定义降序或其他顺序；`sort_by(key)` 先按原顺序对每个元素恰好调用一次 `key(value)`，缓存其第一个返回值，再使用这些 key 的 `<` 做排序，适合计算成本较高的映射。三种形式底层都使用 `std::stable_sort`，在比较规则或 key 下等价的元素保持原有先后顺序；key 函数不得改变目标数组长度。Array 自身实现 `==`、`<` 和 `<=` 元方法：相等比较要求长度相同且元素逐项 `==`，顺序比较逐项使用元素的 `<`，等价前缀之后由长度决定，因此 `!=`、`>` 和 `>=` 也自然获得字典序语义；与非 Array 比较是否相等为 `false`，顺序比较则报错。数组可保存任意 `Value`，变量复制数组时共享同一实例。Array 原生实现 `__iter`，所以可以直接写 `for value in arrayValue { ... }`；每次进入循环都会创建独立的 CFunction iterator closure，其 closed upvalue 保存目标 Array 和从 0 开始的当前下标，因此嵌套遍历互不干扰，数组中的真实 `null` 也会正常产出。`array.create` 与 `array.from` 是 Class 静态 CFunction 字段，不接收 receiver；其余操作是实例 method，VM 会把 Array Object 放入参数 0。原生实例沿用普通 Object 的成员分派，但由宿主派生的 `ArrayObject` 保存实际数据；`new array` 会在运行时报错，避免生成不带原生存储的普通 `ObjectInstance`。
+`src/stdlib/array.h` 提供可选的原生 Class `array`。裸 `VM` 不认识数组；宿主应在编译使用数组的脚本前显式执行 `register_array(vm)`，或通过 `load_standard_library(vm)` 加载当前实现的全部标准库，由扩展自行向 globals 注册类型，不修改 VM 实现。数组由 `array.create(values...)` 创建，初始元素按实参顺序保存，零参数时仍创建空数组；`array.from(iterable)` 依照统一迭代器协议把每轮第一个返回值收集到新数组。实例提供 `push(value)`、`extend(iterable)`、`pop()`、`set(index, value)`、`get(index)`、`size()`、`find(value)`、`find_if(predicate)`、`insert(index, value)`、`remove_at(index)`、`remove_if(predicate)`、`resize(size)`、`clear()`、`tostring()`、`sort([less])` 和 `sort_by(key)`。`push`、`extend`、`insert` 原地修改且不返回值；`extend` 接受任意 iterable，自身扩展自身时复制调用开始时的元素；`pop` 删除并返回末尾元素，空数组上调用会报错；`remove_at(index)` 按下标删除并返回指定元素；`remove_if(predicate)` 删除所有谓词为真的元素并返回删除数量。`find(value)` 使用 `==` 查找，`find`、`find_if` 都返回首个匹配元素的 0 基下标，未找到返回 `null`；predicate 接收一个元素，其第一个返回值按普通布尔转换规则处理，零返回值等价于 `null`。`find_if` 和 `remove_if` 的 predicate 及 `find` 的相等比较元方法不得改变数组长度。`insert` 的合法下标范围是 `0..size`，其余基于元素的下标要求是范围内的非负 `Int`。`set` 只替换已有元素，追加使用 `push`。`resize` 缩小时释放被移除的值，扩大时用 `null` 填充新位置。`tostring()` 返回 `[value1, value2]` 形式的浅层字符串，各元素使用与 `print` 相同的表示；嵌套 Array 暂不递归展开，后续可改为统一的字符串转换元方法。`sort()` 使用语言的 `<` 比较规则原地升序排列，`sort(less)` 则调用 `less(left, right)` 判断前者是否应排在后者之前，因此可以定义降序或其他顺序；`sort_by(key)` 先按原顺序对每个元素恰好调用一次 `key(value)`，缓存其第一个返回值，再使用这些 key 的 `<` 做排序，适合计算成本较高的映射。三种形式底层都使用 `std::stable_sort`，在比较规则或 key 下等价的元素保持原有先后顺序；key 函数不得改变目标数组长度。Array 自身实现 `==`、`<` 和 `<=` 元方法：相等比较要求长度相同且元素逐项 `==`，顺序比较逐项使用元素的 `<`，等价前缀之后由长度决定，因此 `!=`、`>` 和 `>=` 也自然获得字典序语义；与非 Array 比较是否相等为 `false`，顺序比较则报错。数组可保存任意 `Value`，变量复制数组时共享同一实例。Array 原生实现 `__iter`，所以可以直接写 `for value in arrayValue { ... }`；每次进入循环都会创建独立的 CFunction iterator closure，其 closed upvalue 保存目标 Array 和从 0 开始的当前下标，因此嵌套遍历互不干扰，数组中的真实 `null` 也会正常产出。`array.create` 与 `array.from` 是 Class 静态 CFunction 字段，不接收 receiver；其余操作是实例 method，VM 会把 Array Object 放入参数 0。原生实例沿用普通 Object 的成员分派，但由宿主派生的 `ArrayObject` 保存实际数据；`new array` 会在运行时报错，避免生成不带原生存储的普通 `ObjectInstance`。
 
 内置 Class `thread` 使用相同的原生 Object 扩展方式，但由 VM 自动注册。`thread.create(function)` 接收字节码 closure 或 CFunction，并返回持有该入口函数的 Thread Object；`thread.current()` 返回正在执行调用的 Thread Object，在顶层代码中是 main thread，在 worker 入口及其普通函数调用中是该 worker。对应的 C++ API 是 `VM::current_thread()`。`new thread` 不合法。Ready Thread 的第一次 `threadObject.run(arguments...)` 把所有显式实参转交入口函数；执行到 `yield` 时，本次 `run` 得到 yield 的零个、一个或多个值，Thread 保留完整调用栈并进入 `Suspended`。对 Suspended Thread 执行无参 `run()` 会继续运行，最终入口函数 `return` 的值由最后一次 `run` 得到，状态进入 `Dead`。嵌套 `run` 返回后，`thread.current()` 会重新指向调用方。Dead 或正在 Running 的 Thread 不能再次运行。
 
@@ -779,6 +779,7 @@ GC 根包括 VM 的 main/current thread、内置 thread Class、宿主 compiled 
 
 - `src/alang/`：alang 库的头文件与实现；
 - `src/al/`：`alang` 命令行程序；
+- `src/stdlib/`：可选标准库扩展及其统一加载入口；
 - `tests/`：C++ 正确性和回归测试；
 - `tests/scripts/`：由集成测试执行的 alang 源码，统一使用 `.al` 扩展名；
 - `benchmarks/`：性能测试；
@@ -787,7 +788,7 @@ GC 根包括 VM 的 main/current thread、内置 thread Class、宿主 compiled 
 - `.vscode/`：MSVC 2022 的构建、调试和 IntelliSense 配置；
 - `build/`：本地构建产物，不提交到 Git。
 
-库内部及宿主代码统一使用 `#include "alang/name.h"`，并把 `src` 作为 include 根目录。`src/alang/` 内的主要文件职责如下：
+库内部及宿主代码以 `src` 作为 include 根目录；核心使用 `#include "alang/name.h"`，标准库使用 `#include "stdlib/name.h"`。`src/alang/` 内的主要文件职责如下：
 
 - `token.h/.cpp`：Token 定义与词法状态机；
 - `parser.h/.cpp`：AST 定义与语法分析；
@@ -796,8 +797,9 @@ GC 根包括 VM 的 main/current thread、内置 thread Class、宿主 compiled 
 - `gc.h/.cpp`：对象分配、临时根与 mark-sweep；
 - `thread.h/.cpp`：独立的值栈、调用帧、open upvalue、错误与 Thread 生命周期；
 - `vm.h/.cpp`：指令格式、运行时接口和 VM 执行；
-- `array.h/.cpp`：独立的原生数组扩展及其注册入口；
 - `stack.h/.cpp`：自管连续内存的运行时值栈、逻辑 top、容量预留与 GC 后按需收缩。
+
+`src/stdlib/` 当前包含 `array.h/.cpp` 原生数组扩展，以及 `stdlib.h/.cpp` 的 `load_standard_library(VM&)` 全量注册入口。未来标准库继续沿用独立 `register_xxx(VM&)` 和统一加载入口，核心 VM 不直接依赖具体扩展。
 
 VS Code 的 `C/C++: 构建 alang 库` 任务会先把核心 `.cpp`（包括 `gc.cpp`）编译成 `build/alang.lib`；各测试编译自身及必要的测试辅助源文件，再链接该库。`C/C++: 构建 benchmark_fibonacci` 使用单独的优化版 `build/alang_release.lib`。手工构建其他宿主程序时也需要链接全部核心 `.cpp`，或链接由它们生成的静态库。
 

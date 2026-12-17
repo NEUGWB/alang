@@ -1,6 +1,7 @@
-#include "alang/array.h"
 #include "alang/compiler.h"
 #include "alang/loader.h"
+#include "stdlib/array.h"
+#include "stdlib/stdlib.h"
 #include "stdout_capture.h"
 #include "test_aux.h"
 
@@ -1374,7 +1375,7 @@ static void test_builtin_array() {
     VM vm;
     StdoutCapture output;
     assert(vm.find_global(ARRAY_GLOBAL_NAME) == nullptr);
-    register_array(vm);
+    load_standard_library(vm);
     const Value* array_class = vm.find_global(ARRAY_GLOBAL_NAME);
     assert(array_class != nullptr);
     assert(array_class->is_class());

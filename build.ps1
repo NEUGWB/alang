@@ -40,22 +40,25 @@ $projectRoot = $PSScriptRoot
 $sourceRoot = Join-Path $projectRoot "src"
 $buildRoot = Join-Path $projectRoot "build"
 $librarySources = @(
-    "token.cpp",
-    "parser.cpp",
-    "compiler.cpp",
-    "value.cpp",
-    "gc.cpp",
-    "type.cpp",
-    "error.cpp",
-    "thread.cpp",
-    "stack.cpp",
-    "vm.cpp",
-    "array.cpp",
-    "string.cpp",
-    "loader.cpp",
-    "embed.cpp"
+    "alang\token.cpp",
+    "alang\parser.cpp",
+    "alang\compiler.cpp",
+    "alang\value.cpp",
+    "alang\gc.cpp",
+    "alang\type.cpp",
+    "alang\error.cpp",
+    "alang\thread.cpp",
+    "alang\stack.cpp",
+    "alang\vm.cpp",
+    "alang\string.cpp",
+    "alang\loader.cpp",
+    "alang\embed.cpp",
+    "stdlib\array.cpp",
+    "stdlib\stdlib.cpp"
 )
-$libraryObjects = $librarySources | ForEach-Object { [System.IO.Path]::ChangeExtension($_, ".obj") }
+$libraryObjects = $librarySources | ForEach-Object {
+    [System.IO.Path]::ChangeExtension([System.IO.Path]::GetFileName($_), ".obj")
+}
 $builtTargets = @{}
 
 function Enter-Vs2022Environment {
@@ -137,7 +140,7 @@ function Build-Library {
 
     $arguments = @(Get-CommonCompilerArguments -Release:$Release)
     $arguments += "/c"
-    $arguments += @($librarySources | ForEach-Object { Join-Path $sourceRoot "alang\$_" })
+    $arguments += @($librarySources | ForEach-Object { Join-Path $sourceRoot $_ })
     Invoke-Native "cl.exe" $arguments
 
     $libraryName = if ($Release) { "alang_release.lib" } else { "alang.lib" }

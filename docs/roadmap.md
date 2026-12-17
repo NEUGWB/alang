@@ -82,9 +82,13 @@
 
    保留现有 fields 传参能力，同时把 `yield` 扩展为可接收多值结果的表达式：Ready Thread 的 `run(arguments...)` 把参数交给入口 closure，Suspended Thread 的 `run(arguments...)` 把参数写回上一次 `yield` 的结果区；数量不匹配沿用多返回值的截断和补 `null` 规则。之后再评估取消／关闭、错误传播策略，以及允许 CFunction 通过 continuation 安全 yield。恢复值应直接写入暂停帧的连续栈区，不能覆盖当前函数最初保存的 `varargs`。
 
-9. **标准库、宿主扩展边界与 REPL**（持续工作）
+9. **标准库与宿主扩展边界**（高优先级，持续工作）
 
-   按真实脚本需求增加文件、路径、时间和基础文本处理等库；原生类型继续采用独立 `register_xxx(VM&)` 入口，不让 VM 核心依赖具体扩展。模块和诊断稳定后再做 REPL，使多次输入的名称环境、未完成语句、错误恢复和源码位置从一开始就使用正式模型。
+   优先实现 `math`（随机数也包含在该库中）、`io`、`bytes`、`time` 和 `os`。原生类型继续采用独立 `register_xxx(VM&)` 入口，不让 VM 核心依赖具体扩展；嵌入程序可用 `load_standard_library(VM&)` 加载全部，也可按能力白名单只注册单个库。目录边界、加载约定和各库职责见 [`standard-library.md`](standard-library.md)。
+
+10. **REPL**（中等优先级）
+
+   模块和诊断稳定后再做 REPL，使多次输入的名称环境、未完成语句、错误恢复和源码位置从一开始就使用正式模型。
 
 ## P3：优化、工具与可选语法
 

@@ -26,6 +26,7 @@ alang 是一个使用 C++17 实现的实验性动态脚本语言。目前包含�
 - [实现路线图与 TODO 优先级](docs/roadmap.md)
 - [性能优化记录与计划](docs/performance.md)
 - [模块与 chunk 加载设计](docs/module-design.md)
+- [标准库结构与实现优先级](docs/standard-library.md)
 - [CFunction 扩展指南](docs/cfunction-extension.md)
 - [在 C++ 中嵌入 alang](docs/embedding.md)
 - [VS Code 语法高亮](editors/vscode/README.md)

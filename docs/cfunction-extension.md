@@ -1,6 +1,6 @@
 # 用 CFunction 扩展脚本
 
-本文说明如何用 C++ 函数向 alang 脚本提供原生能力，覆盖固定参数、变参、多返回值，以及 global、Class 静态字段和实例 method 的注册方式。完整的原生类型示例可参考 [`array.h`](../src/alang/array.h) 和 [`array.cpp`](../src/alang/array.cpp)。
+本文说明如何用 C++ 函数向 alang 脚本提供原生能力，覆盖固定参数、变参、多返回值，以及 global、Class 静态字段和实例 method 的注册方式。完整的原生类型示例可参考 [`array.h`](../src/stdlib/array.h) 和 [`array.cpp`](../src/stdlib/array.cpp)。
 
 ## 1. CFunction ABI
 

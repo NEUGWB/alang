@@ -1,4 +1,4 @@
-#include "alang/array.h"
+#include "stdlib/array.h"
 
 #include <algorithm>
 #include <cassert>
