@@ -493,6 +493,35 @@ int builtin_print(VM& vm) {
     return 0;
 }
 
+int builtin_call(VM& vm) {
+    Thread& thread = *vm.current_thread();
+    Stack& stack = thread.stack;
+    const int argument_count = static_cast<int>(thread.argument_count());
+    const int saved_top = stack.size();
+    const int function_slot = saved_top;
+
+    // local(0) is null when call() has no arguments, so an absent or invalid
+    // target is handled like every other protected call failure.
+    stack.push(stack.local(0));
+    for (int index = 1; index < argument_count; ++index) {
+        stack.push(stack.local(index));
+    }
+
+    int result_count = 0;
+    if (vm.call_from_c_function(function_slot, std::max(argument_count - 1, 0), result_count)) {
+        vm.move_stack_values(thread, function_slot, stack.fp, result_count);
+        stack.truncate(std::max(saved_top, stack.fp + result_count));
+        return result_count;
+    }
+
+    ErrorObject* captured = thread.error.get();
+    assert(captured != nullptr);
+    stack.truncate(saved_top);
+    stack.set_local(0, Value::from_instance(captured));
+    thread.clear_error();
+    return 1;
+}
+
 const char* op_name(Op op) {
     switch (op) {
         case Op::Move:
@@ -845,6 +874,7 @@ VM::VM()
     register_error(*this);
     define_global(VERSION_GLOBAL_NAME, make_string(version_string()));
     define_global(PRINT_GLOBAL_NAME, make_c_function(builtin_print, 1));
+    define_global(CALL_GLOBAL_NAME, make_c_function(builtin_call, 1));
     register_loaders(*this);
     register_string(*this);
     register_thread(*this);

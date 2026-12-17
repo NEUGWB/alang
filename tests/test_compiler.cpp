@@ -1630,6 +1630,39 @@ static void test_io_gc_closes_owned_files() {
     assert(std::remove(io_test_path) == 0);
 }
 
+static void test_protected_call() {
+    VM vm;
+    StdoutCapture output(vm);
+    assert(dofile(vm, "compiler/protected_call.al"));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{
+                                  "40",
+                                  "2",
+                                  "true",
+                                  "true",
+                                  "protected failure",
+                                  "still alive",
+                                  "true",
+                              }));
+}
+
+static void test_io_protected_close() {
+    constexpr const char* io_test_path = "alang_io_protected_close_test.bin";
+    std::remove(io_test_path);
+
+    VM vm;
+    StdoutCapture output(vm);
+    register_standard_library(vm);
+    vm.define_global("io_test_path", vm.make_string(io_test_path));
+    assert(dofile(vm, "compiler/io_protected_close.al"));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{"true", "write failed"}));
+
+    // On Windows this also verifies that the protected failure did not leave
+    // the FILE handle open: an open file cannot be removed here.
+    assert(std::remove(io_test_path) == 0);
+}
+
 static void test_builtin_thread() {
     VM vm;
     StdoutCapture output(vm);
@@ -2154,6 +2187,8 @@ int main() {
     test_builtin_io();
     test_io_closed_file_error();
     test_io_gc_closes_owned_files();
+    test_protected_call();
+    test_io_protected_close();
     test_builtin_thread();
     test_thread_yield();
     test_recursive_thread_yield();

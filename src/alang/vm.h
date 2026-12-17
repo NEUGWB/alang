@@ -18,6 +18,7 @@ namespace alang {
 
 inline constexpr char VERSION_GLOBAL_NAME[] = "__version__";
 inline constexpr char PRINT_GLOBAL_NAME[] = "print";
+inline constexpr char CALL_GLOBAL_NAME[] = "call";
 
 int builtin_print(VM& vm);
 
