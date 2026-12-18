@@ -25,6 +25,8 @@ std::int64_t answer = result.values[0].as_int();
 
 ## 调试与标准流重定向
 
+完整的 CLI 命令、断点和单步语义、自定义 instruction hook 以及脚本 `debug` 接口参见[调试器使用指南](debugger.md)。
+
 embed 程序可以在调用 closure 前把 `Debugger` 挂到当前 Thread。调试器和 Runtime 分别借用宿主提供的标准 C `FILE*`，都不会关闭它们，因此没有控制台的 GUI、服务或测试程序可以使用临时文件、管道或宿主自己的流：
 
 ```cpp
