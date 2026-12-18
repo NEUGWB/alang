@@ -83,6 +83,28 @@ void expect_int(const Handle& value, std::int64_t expected) {
     assert(value.as_int() == expected);
 }
 
+void test_debug_io_helpers() {
+    TemporaryFile input;
+    TemporaryFile output;
+    Debugger debugger(input.get(), output.get());
+    const std::string long_line(8192, 'x');
+    input.provide_input("first\r\n\n" + long_line + "\nlast");
+
+    std::string line;
+    assert(debugger.read(line) == Debugger::ReadResult::Line && line == "first");
+    assert(debugger.read(line) == Debugger::ReadResult::Line && line.empty());
+    assert(debugger.read(line) == Debugger::ReadResult::Line && line == long_line);
+    assert(debugger.read(line) == Debugger::ReadResult::Line && line == "last");
+    assert(debugger.read(line) == Debugger::ReadResult::End && line.empty());
+
+    assert(debugger.write("(alangdb) "));
+    assert(debugger.write("ready"));
+    assert(output.contents() == "(alangdb) ready");
+    Debugger invalid(nullptr, nullptr);
+    assert(invalid.read(line) == Debugger::ReadResult::Error);
+    assert(!invalid.write("text"));
+}
+
 void test_embedded_debugger_with_redirected_stdio() {
     TemporaryFile runtime_input;
     TemporaryFile runtime_output;
@@ -119,6 +141,7 @@ void test_embedded_debugger_with_redirected_stdio() {
 } // namespace
 
 int main() {
+    test_debug_io_helpers();
     test_embedded_debugger_with_redirected_stdio();
 
     Runtime runtime;

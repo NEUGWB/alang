@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <cstdarg>
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <vector>
 
 namespace alang {
 namespace {
@@ -27,6 +29,17 @@ std::string_view trim(std::string_view value) noexcept {
 std::uint32_t frame_line(const DebugFrameView& frame) noexcept {
     const FunctionPrototype* function = frame.prototype();
     return function != nullptr && frame.pc() < function->lines.size() ? function->lines[frame.pc()] : 0;
+}
+
+std::size_t bytecode_frame_depth(const Thread& thread) noexcept {
+    std::size_t result = 0;
+    for (std::size_t i = 0; i < thread.call_stack.size(); ++i) {
+        const ClosureObject* closure = thread.call_stack[i].closure;
+        if (closure != nullptr && closure->is_bytecode()) {
+            ++result;
+        }
+    }
+    return result;
 }
 
 bool parse_line(std::string_view text, std::uint32_t& result) noexcept {
@@ -113,6 +126,51 @@ int builtin_debug_getupvalue(VM& vm) {
 }
 
 } // namespace
+
+Debugger::ReadResult Debugger::read(std::string& line) {
+    line.clear();
+    if (input == nullptr) {
+        return ReadResult::Error;
+    }
+    for (;;) {
+        const int character = std::fgetc(input);
+        if (character == EOF) {
+            if (std::ferror(input) != 0) {
+                return ReadResult::Error;
+            }
+            return line.empty() ? ReadResult::End : ReadResult::Line;
+        }
+        if (character == '\n') {
+            if (!line.empty() && line.back() == '\r') {
+                line.pop_back();
+            }
+            return ReadResult::Line;
+        }
+        line.push_back(static_cast<char>(character));
+    }
+}
+
+bool Debugger::write(std::string_view text) const noexcept {
+    return output != nullptr && (text.empty() || std::fwrite(text.data(), 1, text.size(), output) == text.size()) &&
+           std::fflush(output) == 0;
+}
+
+void Debugger::write_format(const char* format, ...) const {
+    std::va_list arguments;
+    va_start(arguments, format);
+    std::va_list measured_arguments;
+    va_copy(measured_arguments, arguments);
+    const int length = std::vsnprintf(nullptr, 0, format, measured_arguments);
+    va_end(measured_arguments);
+    if (length < 0) {
+        va_end(arguments);
+        return;
+    }
+    std::vector<char> buffer(static_cast<std::size_t>(length) + 1);
+    std::vsnprintf(buffer.data(), buffer.size(), format, arguments);
+    va_end(arguments);
+    (void)write(std::string_view(buffer.data(), static_cast<std::size_t>(length)));
+}
 
 std::size_t DebugFrameView::local_count() const noexcept {
     if (function == nullptr) {
@@ -208,6 +266,7 @@ void Debugger::attach(Thread& thread) noexcept {
     previous_function = nullptr;
     previous_pc = std::numeric_limits<std::size_t>::max();
     previous_line = 0;
+    step_mode = StepMode::Continue;
     stop_at_entry = true;
 }
 
@@ -240,11 +299,52 @@ void Debugger::on_instruction(VM& vm, Thread& thread) {
 
     const std::string_view source = frame.unit()->source_name.view();
     const bool breakpoint_hit = new_line && line != 0 && has_breakpoint(source, line);
-    if (!stop_at_entry && !breakpoint_hit) {
+    const bool step_hit = should_stop_for_step(thread, frame);
+    if (!stop_at_entry && !breakpoint_hit && !step_hit) {
         return;
     }
     stop_at_entry = false;
-    prompt(vm, frame, breakpoint_hit);
+    step_mode = StepMode::Continue;
+    prompt(vm, thread, frame, breakpoint_hit);
+}
+
+bool Debugger::should_stop_for_step(const Thread& thread, const DebugFrameView& frame) const noexcept {
+    if (step_mode == StepMode::Continue) {
+        return false;
+    }
+    if (step_mode == StepMode::Instruction) {
+        return true;
+    }
+
+    const std::size_t depth = bytecode_frame_depth(thread);
+    if (step_mode == StepMode::Out) {
+        return depth < step_depth;
+    }
+    if (step_mode == StepMode::LineInto && depth > step_depth) {
+        return frame_line(frame) != 0;
+    }
+    if (depth > step_depth) {
+        return false;
+    }
+    if (depth < step_depth) {
+        return frame_line(frame) != 0;
+    }
+
+    const std::uint32_t line = frame_line(frame);
+    if (line == 0) {
+        return false;
+    }
+    return frame.unit() != step_unit || frame.prototype() != step_function || line != step_line ||
+           frame.pc() <= step_pc;
+}
+
+void Debugger::start_step(StepMode mode, const Thread& thread, const DebugFrameView& frame) noexcept {
+    step_mode = mode;
+    step_depth = bytecode_frame_depth(thread);
+    step_unit = frame.unit();
+    step_function = frame.prototype();
+    step_pc = frame.pc();
+    step_line = frame_line(frame);
 }
 
 bool Debugger::has_breakpoint(std::string_view source, std::uint32_t line) const noexcept {
@@ -252,35 +352,66 @@ bool Debugger::has_breakpoint(std::string_view source, std::uint32_t line) const
         [&](const Breakpoint& breakpoint) { return breakpoint.source == source && breakpoint.line == line; });
 }
 
-void Debugger::prompt(VM& vm, const DebugFrameView& frame, bool breakpoint_hit) {
+void Debugger::prompt(VM& vm, Thread& thread, const DebugFrameView& frame, bool breakpoint_hit) {
     print_location(frame, breakpoint_hit);
-    char buffer[4096];
     while (true) {
-        std::fputs("(alangdb) ", output);
-        std::fflush(output);
-        if (std::fgets(buffer, static_cast<int>(sizeof(buffer)), input) == nullptr) {
-            std::fputc('\n', output);
+        (void)write("(alangdb) ");
+        std::string input_line;
+        if (read(input_line) != ReadResult::Line) {
+            (void)write("\n");
             detach();
             return;
         }
 
-        const std::string_view line = trim(buffer);
+        const std::string_view line = trim(input_line);
         const std::size_t separator = line.find_first_of(" \t");
         const std::string_view command = line.substr(0, separator);
         const std::string_view argument =
             separator == std::string_view::npos ? std::string_view{} : trim(line.substr(separator + 1));
         if (command == "continue" || command == "c") {
             if (!argument.empty()) {
-                std::fputs("continue does not accept an argument\n", output);
+                (void)write("continue does not accept an argument\n");
                 continue;
             }
+            return;
+        }
+        if (command == "next" || command == "n") {
+            if (!argument.empty()) {
+                (void)write("next does not accept an argument\n");
+                continue;
+            }
+            start_step(StepMode::LineOver, thread, frame);
+            return;
+        }
+        if (command == "stepi" || command == "si") {
+            if (!argument.empty()) {
+                (void)write("stepi does not accept an argument\n");
+                continue;
+            }
+            start_step(StepMode::Instruction, thread, frame);
+            return;
+        }
+        if (command == "step" || command == "s") {
+            if (!argument.empty()) {
+                (void)write("step does not accept an argument\n");
+                continue;
+            }
+            start_step(StepMode::LineInto, thread, frame);
+            return;
+        }
+        if (command == "finish" || command == "f" || command == "out" || command == "o") {
+            if (!argument.empty()) {
+                (void)write("finish does not accept an argument\n");
+                continue;
+            }
+            start_step(StepMode::Out, thread, frame);
             return;
         }
         if (command == "print" || command == "p") {
             if (argument.empty()) {
                 print_variables(frame);
             } else if (argument.find_first_of(" \t") != std::string_view::npos) {
-                std::fputs("print expects one variable name\n", output);
+                (void)write("print expects one variable name\n");
             } else {
                 print_variable(vm, frame, argument);
             }
@@ -291,30 +422,33 @@ void Debugger::prompt(VM& vm, const DebugFrameView& frame, bool breakpoint_hit) 
             continue;
         }
         if (command == "help" || command == "h" || command == "?") {
-            std::fputs("print|p [name]       print one variable or list frame variables\n"
-                       "continue|c           continue execution\n"
-                       "break|b [line]       toggle a breakpoint in the current source\n"
-                       "break|b source:line  toggle a breakpoint in another source\n",
-                output);
+            (void)write("print|p [name]       print one variable or list frame variables\n"
+                        "continue|c           continue execution\n"
+                        "next|n               step over one source line\n"
+                        "stepi|si             execute one bytecode instruction\n"
+                        "step|s               step into a function on this source line\n"
+                        "finish|f             run until the current function returns\n"
+                        "break|b [line]       toggle a breakpoint in the current source\n"
+                        "break|b source:line  toggle a breakpoint in another source\n");
             continue;
         }
         if (!command.empty()) {
-            std::fputs("unknown command; use help\n", output);
+            (void)write("unknown command; use help\n");
         }
     }
 }
 
 void Debugger::print_location(const DebugFrameView& frame, bool breakpoint_hit) const {
-    std::fprintf(output, "%s at %s:%u", breakpoint_hit ? "Breakpoint" : "Stopped", frame.unit()->source_name.c_str(),
+    write_format("%s at %s:%u", breakpoint_hit ? "Breakpoint" : "Stopped", frame.unit()->source_name.c_str(),
         static_cast<unsigned>(frame_line(frame)));
     const ClosureObject* closure = frame.closure();
     const FunctionPrototype* function = frame.prototype();
     if (closure != nullptr && closure->function == 0) {
-        std::fputs(" in chunk\n", output);
+        write_format(" in chunk (pc %zu)\n", frame.pc());
     } else if (function != nullptr && !function->name.empty()) {
-        std::fprintf(output, " in function '%s'\n", function->name.c_str());
+        write_format(" in function '%s' (pc %zu)\n", function->name.c_str(), frame.pc());
     } else {
-        std::fprintf(output, " in anonymous function #%zu\n", closure == nullptr ? 0 : closure->function);
+        write_format(" in anonymous function #%zu (pc %zu)\n", closure == nullptr ? 0 : closure->function, frame.pc());
     }
 }
 
@@ -347,12 +481,11 @@ void Debugger::print_variable(VM& vm, const DebugFrameView& frame, std::string_v
         }
     }
     if (!found) {
-        std::fprintf(output, "variable '%.*s' was not found\n", static_cast<int>(requested_name.size()),
-            requested_name.data());
+        write_format("variable '%.*s' was not found\n", static_cast<int>(requested_name.size()), requested_name.data());
         return;
     }
     const std::string text = print_text(value);
-    std::fprintf(output, "%.*s = %s\n", static_cast<int>(requested_name.size()), requested_name.data(), text.c_str());
+    write_format("%.*s = %s\n", static_cast<int>(requested_name.size()), requested_name.data(), text.c_str());
 }
 
 void Debugger::print_variables(const DebugFrameView& frame) const {
@@ -362,7 +495,7 @@ void Debugger::print_variables(const DebugFrameView& frame) const {
         Value value = Value::null();
         if (frame.get_local(i, name, value)) {
             const std::string text = print_text(value);
-            std::fprintf(output, "%s = %s\n", name.c_str(), text.c_str());
+            write_format("%s = %s\n", name.c_str(), text.c_str());
             found = true;
         }
     }
@@ -371,12 +504,12 @@ void Debugger::print_variables(const DebugFrameView& frame) const {
         Value value = Value::null();
         if (frame.get_upvalue(i, name, value)) {
             const std::string text = print_text(value);
-            std::fprintf(output, "%s = %s\n", name.c_str(), text.c_str());
+            write_format("%s = %s\n", name.c_str(), text.c_str());
             found = true;
         }
     }
     if (!found) {
-        std::fputs("no local or upvalue variables\n", output);
+        (void)write("no local or upvalue variables\n");
     }
 }
 
@@ -392,7 +525,7 @@ void Debugger::toggle_breakpoint(const DebugFrameView& frame, std::string_view a
     if (colon != std::string_view::npos) {
         const std::string_view specified_source = trim(argument.substr(0, colon));
         if (specified_source.empty()) {
-            std::fputs("break expects line or source:line\n", output);
+            (void)write("break expects line or source:line\n");
             return;
         }
         source.assign(specified_source);
@@ -401,7 +534,7 @@ void Debugger::toggle_breakpoint(const DebugFrameView& frame, std::string_view a
 
     std::uint32_t line = 0;
     if (!parse_line(line_text, line)) {
-        std::fputs("break expects a positive line number\n", output);
+        (void)write("break expects a positive line number\n");
         return;
     }
 
@@ -409,20 +542,20 @@ void Debugger::toggle_breakpoint(const DebugFrameView& frame, std::string_view a
         [&](const Breakpoint& breakpoint) { return breakpoint.source == source && breakpoint.line == line; });
     if (existing == breakpoints.end()) {
         breakpoints.push_back({source, line});
-        std::fprintf(output, "Breakpoint set at %s:%u\n", source.c_str(), static_cast<unsigned>(line));
+        write_format("Breakpoint set at %s:%u\n", source.c_str(), static_cast<unsigned>(line));
     } else {
         breakpoints.erase(existing);
-        std::fprintf(output, "Breakpoint removed at %s:%u\n", source.c_str(), static_cast<unsigned>(line));
+        write_format("Breakpoint removed at %s:%u\n", source.c_str(), static_cast<unsigned>(line));
     }
 }
 
 void Debugger::list_breakpoints() const {
     if (breakpoints.empty()) {
-        std::fputs("No breakpoints.\n", output);
+        (void)write("No breakpoints.\n");
         return;
     }
     for (const Breakpoint& breakpoint : breakpoints) {
-        std::fprintf(output, "%s:%u\n", breakpoint.source.c_str(), static_cast<unsigned>(breakpoint.line));
+        write_format("%s:%u\n", breakpoint.source.c_str(), static_cast<unsigned>(breakpoint.line));
     }
 }
 

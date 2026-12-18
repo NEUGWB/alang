@@ -15,6 +15,16 @@ std::filesystem::path script_path(const char* filename) {
     return std::filesystem::path(__FILE__).parent_path() / "scripts" / "cli" / filename;
 }
 
+std::size_t occurrence_count(std::string_view text, std::string_view value) {
+    std::size_t result = 0;
+    std::size_t position = 0;
+    while ((position = text.find(value, position)) != std::string_view::npos) {
+        ++result;
+        position += value.size();
+    }
+    return result;
+}
+
 void test_file(const std::filesystem::path& executable) {
     const std::filesystem::path script = script_path("file.al");
     const ProcessResult result = run_process(executable, {script.string(), "first", "second"});
@@ -87,6 +97,39 @@ void test_debugger(const std::filesystem::path& executable) {
     assert(eof_result.output.find("\n42\n") != std::string::npos);
 }
 
+void test_debugger_steps(const std::filesystem::path& executable) {
+    const std::filesystem::path script = script_path("debugger_steps.al");
+
+    ProcessResult result = run_process_with_input(executable, {"-d", script.string()}, "si\nc\n", true);
+    assert(result.exit_code == 0);
+    assert(occurrence_count(result.output, "Stopped at " + script.string() + ":1 in chunk") == 2);
+    assert(result.output.find(":1 in chunk (pc 0)") != std::string::npos);
+    assert(result.output.find(":1 in chunk (pc 1)") != std::string::npos);
+    assert(result.output.find("41\n") != std::string::npos);
+
+    result = run_process_with_input(executable, {"-d", script.string()}, "b 10\nc\nb 10\nn\np answer\nc\n", true);
+    assert(result.exit_code == 0);
+    assert(result.output.find("Breakpoint at " + script.string() + ":10 in chunk") != std::string::npos);
+    assert(result.output.find("Stopped at " + script.string() + ":11 in chunk") != std::string::npos);
+    assert(result.output.find("answer = 41") != std::string::npos);
+
+    result = run_process_with_input(executable, {"-d", script.string()},
+        "b 10\nc\nb 10\ns\np value\nf\nn\np answer\nc\n", true);
+    assert(result.exit_code == 0);
+    assert(result.output.find("Stopped at " + script.string() + ":6 in function 'middle'") != std::string::npos);
+    assert(result.output.find("value = 20") != std::string::npos);
+    assert(result.output.find("Stopped at " + script.string() + ":10 in chunk") != std::string::npos);
+    assert(result.output.find("Stopped at " + script.string() + ":11 in chunk") != std::string::npos);
+    assert(result.output.find("answer = 41") != std::string::npos);
+
+    result = run_process_with_input(executable, {"-d", script.string()}, "h\nc\n", true);
+    assert(result.exit_code == 0);
+    assert(result.output.find("next|n               step over one source line") != std::string::npos);
+    assert(result.output.find("stepi|si             execute one bytecode instruction") != std::string::npos);
+    assert(result.output.find("step|s               step into a function on this source line") != std::string::npos);
+    assert(result.output.find("finish|f             run until the current function returns") != std::string::npos);
+}
+
 void test_file_error(const std::filesystem::path& executable) {
     const ProcessResult result = run_process(executable, {script_path("missing.al").string()}, true);
     assert(result.exit_code != 0);
@@ -149,6 +192,7 @@ int main(int argc, char* argv[]) {
     test_disassembly(executable);
     test_usage_errors(executable);
     test_debugger(executable);
+    test_debugger_steps(executable);
     test_file_error(executable);
     test_parse_error(executable);
     test_compile_error(executable);

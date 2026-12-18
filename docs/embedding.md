@@ -23,6 +23,41 @@ std::int64_t answer = result.values[0].as_int();
 
 `compile` 只生成 chunk closure，不会自动执行。`call` 保留脚本实际返回的全部值；失败时 `succeeded` 为 `false`，`error` Handle 持有 GC 管理的 Error Object。`error_message()` 只返回原始消息，`error_trace()` 返回包含源码位置和调用栈的格式化文本，`Handle::is_error()` 可判断 Handle 是否为 Error。Error 内部还保存结构化 frames，使用底层 API 的宿主可以将 Handle 转成 `ErrorObject` 后逐帧读取。
 
+## 调试与标准流重定向
+
+embed 程序可以在调用 closure 前把 `Debugger` 挂到当前 Thread。调试器和 Runtime 分别借用宿主提供的标准 C `FILE*`，都不会关闭它们，因此没有控制台的 GUI、服务或测试程序可以使用临时文件、管道或宿主自己的流：
+
+```cpp
+#include "alang/debug.h"
+#include "alang/embed.h"
+
+alang::Runtime runtime;
+runtime.set_input(script_input);
+runtime.set_output(script_output);
+runtime.set_error_output(script_error);
+
+alang::Handle chunk = runtime.compile("var value = 42\nprint(value)\n");
+alang::Debugger debugger(debug_commands, debug_output);
+debugger.attach(*runtime.vm().current_thread());
+alang::CallResult result = runtime.call(chunk);
+debugger.detach();
+```
+
+`debug_commands` 可以预先写入 `"n\np value\nc\n"`，也可以连接宿主 UI 的命令管道。调试输出与脚本的 `print` 输出相互独立。支持的运行控制命令是：`c` 继续，`n` 单步越过源码行，`si` 单步一条字节码，`s` 进入脚本函数，`f` 运行到当前函数返回。一个 `Debugger` 只挂接一个 Thread；脚本新建的 Thread 不自动继承调试 hook。重新调用 `attach` 会清空当前单步计划并再次在入口暂停，但保留已经设置的断点。
+
+`Debugger` 还公开它自身使用的文本 I/O，因此宿主可以用同一个对象构造额外的交互逻辑：
+
+```cpp
+alang::Debugger debugger(debug_input, debug_output);
+std::string command;
+debugger.write("(alangdb) ");
+if (debugger.read(command) == alang::Debugger::ReadResult::Line) {
+    // 解析并执行 command
+}
+```
+
+`Debugger::read` 从构造时传入的 input 读取任意长度的一行，去掉结尾 LF 及其前面的可选 CR，并以 `Line`、`End`、`Error` 区分成功、正常 EOF 和 I/O 错误；EOF 前最后一行没有换行符时仍先返回 `Line`。`Debugger::write` 向构造时传入的 output 原样写入，不自动追加换行，并在成功后 flush，适合立即显示提示符。两者都只借用 `FILE*`，不关闭流。内置命令循环本身也调用这两个公开方法，因此 `alang.exe -d` 的输入输出和命令行为不变。
+
 ## global、Class 和 Object
 
 global 必须在编译引用它的脚本之前注册，因为编译器会验证未解析名字：

@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace alang {
@@ -52,6 +53,12 @@ bool get_debug_frame(const Thread& thread, std::size_t level, DebugFrameView& re
 
 class Debugger final {
 public:
+    enum class ReadResult : std::uint8_t {
+        Line,
+        End,
+        Error,
+    };
+
     explicit Debugger(std::FILE* input = stdin, std::FILE* output = stderr) noexcept : input(input), output(output) {}
 
     ~Debugger();
@@ -64,7 +71,22 @@ public:
 
     void detach() noexcept;
 
+    // These functions operate on the borrowed streams supplied to the
+    // constructor. read removes one trailing LF and its optional CR; write
+    // never appends a newline and flushes successful writes.
+    ReadResult read(std::string& line);
+
+    bool write(std::string_view text) const noexcept;
+
 private:
+    enum class StepMode : std::uint8_t {
+        Continue,
+        Instruction,
+        LineOver,
+        LineInto,
+        Out,
+    };
+
     struct Breakpoint {
         std::string source;
         std::uint32_t line;
@@ -76,9 +98,15 @@ private:
 
     bool has_breakpoint(std::string_view source, std::uint32_t line) const noexcept;
 
-    void prompt(VM& vm, const DebugFrameView& frame, bool breakpoint_hit);
+    void prompt(VM& vm, Thread& thread, const DebugFrameView& frame, bool breakpoint_hit);
+
+    bool should_stop_for_step(const Thread& thread, const DebugFrameView& frame) const noexcept;
+
+    void start_step(StepMode mode, const Thread& thread, const DebugFrameView& frame) noexcept;
 
     void print_location(const DebugFrameView& frame, bool breakpoint_hit) const;
+
+    void write_format(const char* format, ...) const;
 
     void print_variable(VM& vm, const DebugFrameView& frame, std::string_view name) const;
 
@@ -96,6 +124,12 @@ private:
     const FunctionPrototype* previous_function{nullptr};
     std::size_t previous_pc{std::numeric_limits<std::size_t>::max()};
     std::uint32_t previous_line{0};
+    StepMode step_mode{StepMode::Continue};
+    std::size_t step_depth{0};
+    const CompiledUnit* step_unit{nullptr};
+    const FunctionPrototype* step_function{nullptr};
+    std::size_t step_pc{0};
+    std::uint32_t step_line{0};
     bool stop_at_entry{true};
 };
 
