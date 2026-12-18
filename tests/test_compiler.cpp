@@ -5,6 +5,7 @@
 #include "stdlib/io.h"
 #include "stdlib/math.h"
 #include "stdlib/stdlib.h"
+#include "stdlib/time.h"
 #include "stdout_capture.h"
 #include "test_aux.h"
 
@@ -1725,6 +1726,49 @@ static void test_builtin_math() {
     assert(all_vm.find_global(MATH_GLOBAL_NAME) != nullptr);
 }
 
+static void test_builtin_time() {
+    constexpr const char* functions[] = {
+        "now",
+        "local",
+        "gmt",
+        "format",
+    };
+
+    VM vm;
+    StdoutCapture output(vm);
+    assert(vm.find_global(TIME_GLOBAL_NAME) == nullptr);
+    register_time(vm);
+    const Value* time_value = vm.find_global(TIME_GLOBAL_NAME);
+    assert(time_value != nullptr && time_value->is_class());
+    ClassObject* time = time_value->as_class();
+    assert(time->frozen && !time->newable);
+    for (const char* function : functions) {
+        const Value* field = time->find_field(function);
+        assert(field != nullptr && field->is_c_function());
+    }
+    const int fractional_slot = vm.loadstring("return time.gmt(0.25)");
+    assert(vm.call(fractional_slot));
+    const Value& fractional_value = vm.current_thread()->stack.at(fractional_slot);
+    assert(fractional_value.is_instance());
+    TimeStructObject* fractional = dynamic_cast<TimeStructObject*>(fractional_value.as_instance());
+    assert(fractional != nullptr);
+    assert(fractional->timestamp == 0.25);
+    assert(fractional->utc_offset == 0);
+    const Value* utc_offset = fractional->find_field("utc_offset");
+    assert(utc_offset != nullptr && utc_offset->is_int() && utc_offset->as_int() == 0);
+    vm.current_thread()->stack.truncate(0);
+
+    assert(dofile(vm, "compiler/time.al"));
+    assert(vm.current_thread()->error.empty());
+    const std::vector<std::string> lines = output.lines();
+    assert(lines.size() == 27);
+    assert(std::all_of(lines.begin(), lines.end(), [](const std::string& line) { return line == "true"; }));
+
+    VM all_vm;
+    register_standard_library(all_vm);
+    assert(all_vm.find_global(TIME_GLOBAL_NAME) != nullptr);
+}
+
 static void test_protected_call() {
     VM vm;
     StdoutCapture output(vm);
@@ -2283,6 +2327,7 @@ int main() {
     test_io_closed_file_error();
     test_io_gc_closes_owned_files();
     test_builtin_math();
+    test_builtin_time();
     test_protected_call();
     test_io_protected_close();
     test_builtin_thread();

@@ -566,6 +566,14 @@ global `type(value)` 返回描述该值运行时类型的 Class，而不是字�
 
 随机接口为 `math.seed([seed])`、`math.random()` 和 `math.random_int(min, max)`。省略 seed 时用 `std::random_device` 重新播种，显式 seed 必须是 Int；`random()` 返回 `[0, 1)` 的 Float，`random_int` 返回闭区间 `[min, max]` 内的 Int。每个注册了 math 的 VM 都持有独立 `mt19937_64` 状态，不使用进程级 `rand/srand`，因此 VM 之间不会互相推进序列；同一运行库内用相同 seed 和相同调用顺序可重现结果，但不把不同 C++ 标准库版本之间的精确序列作为脚本兼容性承诺。
 
+标准库 `src/stdlib/time.h` 提供独立的 `register_time(vm)`，并由 `register_standard_library(vm)` 加载冻结且不可 `new` 的 `time` 静态入口。`time.now()` 返回从 Unix epoch（1970-01-01 00:00:00 UTC）到当前墙上时间的 Float 秒数，并保留宿主时钟提供的亚秒精度。Unix 时间戳描述的是绝对时刻，本身不携带时区；墙上时钟可能受系统校时影响，不能用于可靠的耗时测量。
+
+`time.local([seconds])` 按宿主当前本地时区和夏令时规则转换时间戳，`time.gmt([seconds])` 按 UTC 转换；显式参数接受 Int 或有限 Float，省略时使用当前时间。二者返回冻结的原生 `time` 实例，因此可用 `value is time` 判断类型；global `time` 同时承担不可 `new` 的类型与静态库入口。实例字段为 `year`、`month`、`day`、`hour`、`minute`、`second`、`weekday`、`yearday`、`is_dst` 和 `utc_offset`。`month` 为 1..12，`weekday` 沿用 C `tm` 的周日为 0，`yearday` 为从 0 开始的年内日序；`is_dst` 表示本地转换结果是否处于夏令时，GMT 结果通常为 false。对象内部保留包括 Float 小数部分在内的原始 timestamp，但日历字段仍只精确到整秒；负数 Float 时间戳向下取整到所属的 Unix 秒。
+
+`time.format(value, pattern)` 要求 value 为 `time` 实例，并用宿主 C `strftime` 处理 pattern，例如 `time.format(time.gmt(0), '%Y-%m-%d %H:%M:%S')` 返回 `1970-01-01 00:00:00`。支持的转换符、文字名称和本地化结果由宿主 C 运行库与当前 locale 决定；GMT 结构只改变日历数值，不强制 locale 为英文。格式字符串中的 `%%` 输出字面 `%`。时间戳超出 `time_t`／宿主日历转换范围、参数类型错误、内含空字节的 pattern，以及无法在限制内生成的格式化结果都会产生 VM 运行时错误。
+
+`value.utc_offset` 是创建日历结构时保存的 Int 字段，表示该结构相对 GMT 的整秒数。`time.gmt(...)` 创建的对象保存 `0`；`time.local(...)` 创建对象时按照原始 timestamp 对应的宿主时区规则计算，因此会反映该时刻适用的夏令时，后续读取不再重新查询时区规则。`time` 实例不重载减法；需要计算绝对时间差时，应直接对 Unix 时间戳数值做减法。
+
 核心 `ValueType` 不包含专门的 Bytes 类型。可变字节缓冲区像 Array 一样由标准库实现为原生 Object 并显式注册；GC、成员分派和脚本类型判断复用普通 Object 机制，不要求修改 Value 布局或 VM 指令。
 
 标准库 `src/stdlib/bytes.h` 实现原生 Class `bytes`，由 `register_bytes(vm)` 单独注册，也包含在 `register_standard_library(vm)` 中。`bytes.create([size [, endian]])` 创建指定长度的零填充可变缓冲区；省略 size 时创建空缓冲区，省略 endian 时采用当前宿主机端序。`bytes.from_string(value [, endian])` 按 String 的原始字节复制，并为结果指定端序；`bytes.from_hex(value [, endian])` 把可选 `0x`／`0X` 前缀之后的十六进制字符每两位转换成一个原始字节，前缀也可以完全省略，正文长度必须为偶数且不接受分隔符。这两个转换接口省略 endian 时也采用宿主机端序。实例的 `to_string()` 再按原始字节生成 String。`size()` 查询长度，`endian()` 返回该实例创建时固定的端序常量，`resize(size)` 用零填充扩大或截断缓冲区，`clear()` 清空缓冲区。Bytes 是普通 GC Object，不是新的 `ValueType`，所以 `value is bytes` 使用现有 Class 类型判断，变量复制仍共享同一个可变实例；`new bytes` 被禁止。
@@ -819,7 +827,7 @@ GC 根包括 VM 的 main/current thread、内置 thread Class、宿主 compiled 
 - `vm.h/.cpp`：指令格式、运行时接口和 VM 执行；
 - `stack.h/.cpp`：自管连续内存的运行时值栈、逻辑 top、容量预留与 GC 后按需收缩。
 
-`src/stdlib/` 当前包含 `array.h/.cpp` 原生数组扩展、`bytes.h/.cpp` 可变二进制缓冲区、`io.h/.cpp` 标准 C 文件接口、`math.h/.cpp` 数学与随机数接口，以及 `stdlib.h/.cpp` 的 `register_standard_library(VM&)` 全量注册入口。未来标准库继续沿用独立 `register_xxx(VM&)` 和统一注册入口，核心 VM 不直接依赖具体扩展。
+`src/stdlib/` 当前包含 `array.h/.cpp` 原生数组扩展、`bytes.h/.cpp` 可变二进制缓冲区、`io.h/.cpp` 标准 C 文件接口、`math.h/.cpp` 数学与随机数接口、`time.h/.cpp` 时间接口，以及 `stdlib.h/.cpp` 的 `register_standard_library(VM&)` 全量注册入口。未来标准库继续沿用独立 `register_xxx(VM&)` 和统一注册入口，核心 VM 不直接依赖具体扩展。
 
 VS Code 的 `C/C++: 构建 alang 库` 任务会先把核心 `.cpp`（包括 `gc.cpp`）编译成 `build/alang.lib`；各测试编译自身及必要的测试辅助源文件，再链接该库。`C/C++: 构建 benchmark_fibonacci` 使用单独的优化版 `build/alang_release.lib`。手工构建其他宿主程序时也需要链接全部核心 `.cpp`，或链接由它们生成的静态库。
 
