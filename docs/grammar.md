@@ -574,6 +574,12 @@ global `type(value)` 返回描述该值运行时类型的 Class，而不是字�
 
 `value.utc_offset` 是创建日历结构时保存的 Int 字段，表示该结构相对 GMT 的整秒数。`time.gmt(...)` 创建的对象保存 `0`；`time.local(...)` 创建对象时按照原始 timestamp 对应的宿主时区规则计算，因此会反映该时刻适用的夏令时，后续读取不再重新查询时区规则。`time` 实例不重载减法；需要计算绝对时间差时，应直接对 Unix 时间戳数值做减法。
 
+标准库 `src/stdlib/os.h` 提供独立的 `register_os(vm)`，并由 `register_standard_library(vm)` 加载冻结且不可 `new` 的 `os` 静态入口。`os.exit([code])` 立即通过宿主 C `exit` 结束整个进程，省略 code 时使用 0；它不会只终止当前 VM 或 Thread。`os.exec(command)` 把完整 String 交给宿主 `system` 命令处理器并返回 Int 退出状态；POSIX 上把正常退出和信号终止分别规范化为退出码和 `128 + signal`，Windows 使用命令处理器返回值。该接口不做参数引用或转义，调用者构造含不可信内容的命令会产生 shell 注入风险。`os.getenv(name)` 只读进程环境变量，存在时返回 String，不存在时返回 null；当前不提供修改环境变量的脚本接口。`os.cwd()` 返回进程当前工作目录。以上状态均属于宿主进程而非单个 VM。
+
+文件系统接口暂时也位于 `os`。`os.exists(path)` 返回 Bool；`os.stat(path)` 跟随符号链接并返回冻结对象，其 `isfile()` 和 `isdir()` 分别判断普通文件与目录，`size` 对普通文件为字节数 Int，对其他类型为 null，不存在或检查失败时报错。`os.listdir(path)` 返回逐次产生目录直属成员名称的 CFunction iterator，名称按 UTF-8 字节顺序排序，不依赖 Array；可直接用于 `for name in os.listdir(path)`，需要收集时也可显式传给 `array.from`。`os.mkdir(path)` 只创建一级目录，不递归创建父目录，并返回是否实际创建；`os.remove(path)` 只删除文件或空目录，并返回是否实际删除；`os.rename(source, destination)` 使用宿主文件系统的覆盖和跨卷语义，成功时无返回值。所有路径输入拒绝内含空字节的 String，具体权限、符号链接和错误行为仍由宿主文件系统决定。
+
+纯路径接口不访问文件系统：`os.base(path)` 返回最后一个路径组件并保留扩展名，`os.dir(path)` 返回父路径，`os.ext(path)` 返回包含前导点的最后一个扩展名，`os.join(parts...)` 使用宿主首选分隔符连接至少一个 String，`os.separator` 是该分隔符的单字符 String。实现使用 C++17 `std::filesystem` 的 UTF-8 路径转换；返回值保持宿主路径风格，不额外做绝对化或词法规范化。
+
 核心 `ValueType` 不包含专门的 Bytes 类型。可变字节缓冲区像 Array 一样由标准库实现为原生 Object 并显式注册；GC、成员分派和脚本类型判断复用普通 Object 机制，不要求修改 Value 布局或 VM 指令。
 
 标准库 `src/stdlib/bytes.h` 实现原生 Class `bytes`，由 `register_bytes(vm)` 单独注册，也包含在 `register_standard_library(vm)` 中。`bytes.create([size [, endian]])` 创建指定长度的零填充可变缓冲区；省略 size 时创建空缓冲区，省略 endian 时采用当前宿主机端序。`bytes.from_string(value [, endian])` 按 String 的原始字节复制，并为结果指定端序；`bytes.from_hex(value [, endian])` 把可选 `0x`／`0X` 前缀之后的十六进制字符每两位转换成一个原始字节，前缀也可以完全省略，正文长度必须为偶数且不接受分隔符。这两个转换接口省略 endian 时也采用宿主机端序。实例的 `to_string()` 再按原始字节生成 String。`size()` 查询长度，`endian()` 返回该实例创建时固定的端序常量，`resize(size)` 用零填充扩大或截断缓冲区，`clear()` 清空缓冲区。Bytes 是普通 GC Object，不是新的 `ValueType`，所以 `value is bytes` 使用现有 Class 类型判断，变量复制仍共享同一个可变实例；`new bytes` 被禁止。
@@ -827,7 +833,7 @@ GC 根包括 VM 的 main/current thread、内置 thread Class、宿主 compiled 
 - `vm.h/.cpp`：指令格式、运行时接口和 VM 执行；
 - `stack.h/.cpp`：自管连续内存的运行时值栈、逻辑 top、容量预留与 GC 后按需收缩。
 
-`src/stdlib/` 当前包含 `array.h/.cpp` 原生数组扩展、`bytes.h/.cpp` 可变二进制缓冲区、`io.h/.cpp` 标准 C 文件接口、`math.h/.cpp` 数学与随机数接口、`time.h/.cpp` 时间接口，以及 `stdlib.h/.cpp` 的 `register_standard_library(VM&)` 全量注册入口。未来标准库继续沿用独立 `register_xxx(VM&)` 和统一注册入口，核心 VM 不直接依赖具体扩展。
+`src/stdlib/` 当前包含 `array.h/.cpp` 原生数组扩展、`bytes.h/.cpp` 可变二进制缓冲区、`io.h/.cpp` 标准 C 文件接口、`math.h/.cpp` 数学与随机数接口、`os.h/.cpp` 进程与文件系统接口、`time.h/.cpp` 时间接口，以及 `stdlib.h/.cpp` 的 `register_standard_library(VM&)` 全量注册入口。未来标准库继续沿用独立 `register_xxx(VM&)` 和统一注册入口，核心 VM 不直接依赖具体扩展。
 
 VS Code 的 `C/C++: 构建 alang 库` 任务会先把核心 `.cpp`（包括 `gc.cpp`）编译成 `build/alang.lib`；各测试编译自身及必要的测试辅助源文件，再链接该库。`C/C++: 构建 benchmark_fibonacci` 使用单独的优化版 `build/alang_release.lib`。手工构建其他宿主程序时也需要链接全部核心 `.cpp`，或链接由它们生成的静态库。
 

@@ -97,6 +97,12 @@ void test_runtime_error(const std::filesystem::path& executable) {
     assert(outer < chunk);
 }
 
+void test_os_exit(const std::filesystem::path& executable) {
+    const ProcessResult result = run_process(executable, {"-c", "os.exit(23)"}, true);
+    assert(result.exit_code == 23);
+    assert(result.output.empty());
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -117,5 +123,6 @@ int main(int argc, char* argv[]) {
     test_parse_error(executable);
     test_compile_error(executable);
     test_runtime_error(executable);
+    test_os_exit(executable);
     return 0;
 }

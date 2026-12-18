@@ -84,7 +84,7 @@
 
 9. **标准库与宿主扩展边界**（高优先级，持续工作）
 
-   高优先级库是 `math`（随机数也包含在该库中）、`io`、`bytes`、`time` 和 `os`；`math` 的标准 C 数学函数、常量、数值分类和 VM 本地随机数基础版本，`bytes` 的可变缓冲区、String／十六进制转换和定长数值读写基础版本，基于标准 C `FILE*` 的 `io` 最小版本，以及 `time` 的 Unix 时间戳、日历结构转换和格式化基础版本已经完成。后续按实际需求补充 Bytes 块操作、更高层文本 I/O，以及 time 的单调时钟、休眠和解析。原生类型继续采用独立 `register_xxx(VM&)` 入口，不让 VM 核心依赖具体扩展；嵌入程序可用 `register_standard_library(VM&)` 加载全部，也可按能力白名单只注册单个库。目录边界、加载约定和各库职责见 [`standard-library.md`](standard-library.md)。
+   高优先级库是 `math`（随机数也包含在该库中）、`io`、`bytes`、`time` 和 `os`；`math` 的标准 C 数学函数、常量、数值分类和 VM 本地随机数基础版本，`bytes` 的可变缓冲区、String／十六进制转换和定长数值读写基础版本，基于标准 C `FILE*` 的 `io` 最小版本，`time` 的 Unix 时间戳、日历结构转换和格式化基础版本，以及 `os` 的进程、环境、文件系统和路径操作基础版本已经完成。后续按实际需求补充 Bytes 块操作、更高层文本 I/O，以及 time 的单调时钟、休眠和解析。原生类型继续采用独立 `register_xxx(VM&)` 入口，不让 VM 核心依赖具体扩展；嵌入程序可用 `register_standard_library(VM&)` 加载全部，也可按能力白名单只注册单个库。目录边界、加载约定和各库职责见 [`standard-library.md`](standard-library.md)。
 
 10. **REPL**（中等优先级）
 

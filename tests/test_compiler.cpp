@@ -4,6 +4,7 @@
 #include "stdlib/bytes.h"
 #include "stdlib/io.h"
 #include "stdlib/math.h"
+#include "stdlib/os.h"
 #include "stdlib/stdlib.h"
 #include "stdlib/time.h"
 #include "stdout_capture.h"
@@ -13,6 +14,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -1769,6 +1771,73 @@ static void test_builtin_time() {
     assert(all_vm.find_global(TIME_GLOBAL_NAME) != nullptr);
 }
 
+static void test_builtin_os() {
+    constexpr const char* functions[] = {
+        "exit",
+        "exec",
+        "getenv",
+        "cwd",
+        "exists",
+        "stat",
+        "listdir",
+        "mkdir",
+        "remove",
+        "rename",
+        "base",
+        "dir",
+        "ext",
+        "join",
+    };
+
+    VM isolated_vm;
+    assert(isolated_vm.find_global(OS_GLOBAL_NAME) == nullptr);
+    register_os(isolated_vm);
+    assert(isolated_vm.find_global(OS_GLOBAL_NAME) != nullptr);
+
+    const std::filesystem::path root = std::filesystem::absolute("build/os_test_workspace");
+    std::error_code cleanup_error;
+    std::filesystem::remove_all(root, cleanup_error);
+    assert(!cleanup_error);
+#ifdef _WIN32
+    assert(_putenv_s("ALANG_OS_TEST_VALUE", "visible") == 0);
+    const char* command = "cmd /d /c exit 7";
+#else
+    assert(setenv("ALANG_OS_TEST_VALUE", "visible", 1) == 0);
+    const char* command = "exit 7";
+#endif
+
+    VM vm;
+    StdoutCapture output(vm);
+    register_standard_library(vm);
+    const Value* os_value = vm.find_global(OS_GLOBAL_NAME);
+    assert(os_value != nullptr && os_value->is_class());
+    ClassObject* os = os_value->as_class();
+    assert(os->frozen && !os->newable);
+    for (const char* function : functions) {
+        const Value* field = os->find_field(function);
+        assert(field != nullptr && field->is_c_function());
+    }
+    const Value* separator = os->find_field("separator");
+    assert(separator != nullptr && separator->is_string() && separator->as_string_view().size() == 1);
+
+    vm.define_global("os_test_root", vm.make_string(root.u8string()));
+    vm.define_global("os_test_cwd", vm.make_string(std::filesystem::current_path().u8string()));
+    vm.define_global("os_test_exec", vm.make_string(command));
+    assert(dofile(vm, "compiler/os.al"));
+    assert(vm.current_thread()->error.empty());
+    const std::vector<std::string> lines = output.lines();
+    assert(lines.size() == 36);
+    assert(std::all_of(lines.begin(), lines.end(), [](const std::string& line) { return line == "true"; }));
+
+    std::filesystem::remove_all(root, cleanup_error);
+    assert(!cleanup_error);
+#ifdef _WIN32
+    assert(_putenv_s("ALANG_OS_TEST_VALUE", "") == 0);
+#else
+    assert(unsetenv("ALANG_OS_TEST_VALUE") == 0);
+#endif
+}
+
 static void test_protected_call() {
     VM vm;
     StdoutCapture output(vm);
@@ -2328,6 +2397,7 @@ int main() {
     test_io_gc_closes_owned_files();
     test_builtin_math();
     test_builtin_time();
+    test_builtin_os();
     test_protected_call();
     test_io_protected_close();
     test_builtin_thread();
