@@ -40,6 +40,7 @@ private:
 
     struct LocalScope {
         std::unordered_map<std::string, int> locals;
+        std::vector<std::size_t> debug_locals;
         std::size_t capture_state;
         int register_base;
     };
@@ -68,6 +69,7 @@ private:
         std::size_t function;
         std::vector<LocalScope> scopes;
         std::vector<UpvalueDescriptor> upvalues;
+        std::vector<std::string> upvalue_names;
         std::vector<LoopContext> loops;
         std::vector<std::optional<int>> captured_registers;
         std::vector<PendingReturn> returns;
@@ -80,7 +82,7 @@ private:
         FunctionContext(FunctionContext* parent, bool is_function, std::size_t function)
             : parent(parent), is_function(is_function), function(function) {
             captured_registers.push_back(std::nullopt);
-            scopes.push_back({{}, 0, 0});
+            scopes.push_back({{}, {}, 0, 0});
         }
     };
 
@@ -112,6 +114,7 @@ private:
             emit_body();
             emit_null_return();
             finalize_returns();
+            close_function_debug_info();
             prototype.stack_size = static_cast<std::size_t>(root.max_register_top);
             active_context = nullptr;
             active_unit = nullptr;
@@ -149,6 +152,12 @@ private:
 
     std::size_t emit(Instruction instruction);
 
+    void record_local_debug_info(std::string_view name, int slot);
+
+    void close_scope_debug_info(LocalScope& scope);
+
+    void close_function_debug_info();
+
     void begin_scope();
 
     void end_scope();
@@ -167,7 +176,7 @@ private:
 
     void patch_jump(std::size_t position, std::size_t target);
 
-    int add_upvalue(FunctionContext& context, bool from_local, int index);
+    int add_upvalue(FunctionContext& context, bool from_local, int index, std::string_view name);
 
     std::optional<LocalRef> find_local(FunctionContext& context, std::string_view name);
 

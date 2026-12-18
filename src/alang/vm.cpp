@@ -1,6 +1,7 @@
 #include "alang/vm.h"
 
 #include "alang/compiler.h"
+#include "alang/debug.h"
 #include "alang/loader.h"
 #include "alang/string.h"
 #include "alang/type.h"
@@ -803,8 +804,8 @@ void dump_bytecode(const CompiledUnit& unit, std::FILE* output) {
             static_cast<unsigned long long>(prototype.entry), prototype.arity, prototype.stack_size,
             prototype.variadic ? "true" : "false", prototype.upvalues.size(), prototype.code.size());
         for (const UpvalueDescriptor& upvalue : prototype.upvalues) {
-            std::fprintf(output, " [%s:%u]", upvalue.from_local ? "local" : "upvalue",
-                static_cast<unsigned>(upvalue.index));
+            std::fprintf(output, " [%s:%u:%s]", upvalue.from_local ? "local" : "upvalue",
+                static_cast<unsigned>(upvalue.index), upvalue.name.empty() ? "?" : upvalue.name.c_str());
         }
         std::fputc('\n', output);
     }
@@ -849,6 +850,12 @@ void CompiledUnit::trace(GarbageCollector& collector) {
     collector.mark(source_name);
     for (const FunctionPrototype& prototype : function_prototypes) {
         collector.mark(prototype.name);
+        for (const LocalDebugInfo& local : prototype.locals) {
+            collector.mark(local.name);
+        }
+        for (const UpvalueDescriptor& upvalue : prototype.upvalues) {
+            collector.mark(upvalue.name);
+        }
         for (const Value& constant : prototype.constants) {
             collector.mark(constant);
         }
@@ -878,6 +885,7 @@ VM::VM()
     register_loaders(*this);
     register_string(*this);
     register_thread(*this);
+    register_debug(*this);
 }
 
 VM::~VM() = default;

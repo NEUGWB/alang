@@ -1,4 +1,5 @@
 #include "alang/compiler.h"
+#include "alang/debug.h"
 #include "alang/loader.h"
 #include "stdlib/array.h"
 #include "stdlib/bytes.h"
@@ -500,8 +501,8 @@ return integer1 + integer2
                [](Instruction instruction) { return GET_OP(instruction) == Op::Sub; }) == 1);
     assert(std::count_if(constants_function.code.begin(), constants_function.code.end(),
                [](Instruction instruction) { return GET_OP(instruction) == Op::Le; }) == 1);
-    // 一个堆字符串常量和 compile 产生的 chunk closure；重复长字符串不会额外分配。
-    assert(constants_vm.gc.object_count() == permanent_objects + 3);
+    // 一个堆字符串常量、一个堆 local 调试名称、CompiledUnit 和 chunk closure；重复常量不会额外分配。
+    assert(constants_vm.gc.object_count() == permanent_objects + 4);
 
     assert(constants_vm.call(constants_chunk));
     assert(constants_vm.current_thread()->error.empty());
@@ -1838,6 +1839,43 @@ static void test_builtin_os() {
 #endif
 }
 
+static void test_debug_locals() {
+    VM vm;
+    StdoutCapture output(vm);
+    register_standard_library(vm);
+
+    const Value* debug_value = vm.find_global(DEBUG_GLOBAL_NAME);
+    assert(debug_value != nullptr && debug_value->is_class());
+    ClassObject* debug = debug_value->as_class();
+    assert(debug->frozen && !debug->newable);
+    const Value* getlocal = debug->find_field("getlocal");
+    assert(getlocal != nullptr && getlocal->is_c_function());
+    const Value* getupvalue = debug->find_field("getupvalue");
+    assert(getupvalue != nullptr && getupvalue->is_c_function());
+
+    Compiler compiler(vm);
+    const int slot = loadfile(compiler, "compiler/debug_locals.al");
+    CompiledUnit& unit = compiled_unit(vm, slot);
+    const auto inspect = std::find_if(unit.function_prototypes.begin(), unit.function_prototypes.end(),
+        [](const FunctionPrototype& prototype) { return prototype.name.view() == "inspect"; });
+    assert(inspect != unit.function_prototypes.end());
+    const auto left = std::find_if(inspect->locals.begin(), inspect->locals.end(),
+        [](const LocalDebugInfo& local) { return local.name.view() == "left"; });
+    const auto right = std::find_if(inspect->locals.begin(), inspect->locals.end(),
+        [](const LocalDebugInfo& local) { return local.name.view() == "right"; });
+    assert(left != inspect->locals.end() && right != inspect->locals.end());
+    assert(left->slot == right->slot);
+    assert(left->end_pc <= right->start_pc);
+    assert(left->scope_depth == right->scope_depth);
+
+    vm.gc.collect();
+    assert(vm.call(slot));
+    assert(vm.current_thread()->error.empty());
+    const std::vector<std::string> lines = output.lines();
+    assert(lines.size() == 39);
+    assert(std::all_of(lines.begin(), lines.end(), [](const std::string& line) { return line == "true"; }));
+}
+
 static void test_protected_call() {
     VM vm;
     StdoutCapture output(vm);
@@ -2398,6 +2436,7 @@ int main() {
     test_builtin_math();
     test_builtin_time();
     test_builtin_os();
+    test_debug_locals();
     test_protected_call();
     test_io_protected_close();
     test_builtin_thread();

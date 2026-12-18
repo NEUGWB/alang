@@ -235,6 +235,15 @@ Value bool_eval(const Value& value, const char*& out_error);
 struct UpvalueDescriptor {
     bool from_local; // true: 父函数 local；false: 父函数 upvalue
     std::uint16_t index;
+    StringValue name;
+};
+
+struct LocalDebugInfo {
+    StringValue name;
+    std::uint32_t slot{0};
+    std::uint32_t start_pc{0};
+    std::uint32_t end_pc{0};
+    std::uint32_t scope_depth{0};
 };
 
 struct FunctionPrototype {
@@ -248,6 +257,7 @@ struct FunctionPrototype {
     bool variadic{false};
     std::vector<Instruction> code;
     std::vector<std::uint32_t> lines;
+    std::vector<LocalDebugInfo> locals;
     std::vector<Value> constants;
 };
 

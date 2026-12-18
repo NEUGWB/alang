@@ -43,6 +43,7 @@ $librarySources = @(
     "alang\token.cpp",
     "alang\parser.cpp",
     "alang\compiler.cpp",
+    "alang\debug.cpp",
     "alang\value.cpp",
     "alang\gc.cpp",
     "alang\type.cpp",

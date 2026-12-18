@@ -254,15 +254,45 @@ std::size_t Compiler::emit(Instruction instruction) {
     return active_code().size() - 1;
 }
 
+void Compiler::record_local_debug_info(std::string_view name, int slot) {
+    const std::size_t scope_depth = active_context->scopes.size() - 1;
+    if (scope_depth > std::numeric_limits<std::uint32_t>::max()) {
+        throw CompileError("scope nesting is too deep for debug metadata");
+    }
+
+    FunctionPrototype& prototype = active_prototype();
+    const std::size_t index = prototype.locals.size();
+    prototype.locals.push_back({vm.make_string_value(name), static_cast<std::uint32_t>(slot),
+        static_cast<std::uint32_t>(active_code().size()), std::numeric_limits<std::uint32_t>::max(),
+        static_cast<std::uint32_t>(scope_depth)});
+    active_context->scopes.back().debug_locals.push_back(index);
+}
+
+void Compiler::close_scope_debug_info(LocalScope& scope) {
+    const std::uint32_t end_pc = static_cast<std::uint32_t>(active_code().size());
+    std::vector<LocalDebugInfo>& locals = active_prototype().locals;
+    for (const std::size_t index : scope.debug_locals) {
+        locals[index].end_pc = end_pc;
+    }
+    scope.debug_locals.clear();
+}
+
+void Compiler::close_function_debug_info() {
+    for (LocalScope& scope : active_context->scopes) {
+        close_scope_debug_info(scope);
+    }
+}
+
 void Compiler::begin_scope() {
     release_temporaries();
     const std::size_t capture_state = active_context->captured_registers.size();
     active_context->captured_registers.push_back(std::nullopt);
-    active_context->scopes.push_back({{}, capture_state, active_context->local_register_top});
+    active_context->scopes.push_back({{}, {}, capture_state, active_context->local_register_top});
 }
 
 void Compiler::end_scope() {
     LocalScope& scope = active_context->scopes.back();
+    close_scope_debug_info(scope);
     const std::optional<int> captured = active_context->captured_registers[scope.capture_state];
     if (captured.has_value()) {
         emit(iCloseUpvalues(*captured));
@@ -370,7 +400,7 @@ void Compiler::patch_jump(std::size_t position, std::size_t target) {
     active_code()[position] = iJump(static_cast<int>(target));
 }
 
-int Compiler::add_upvalue(FunctionContext& context, bool from_local, int index) {
+int Compiler::add_upvalue(FunctionContext& context, bool from_local, int index, std::string_view name) {
     for (std::size_t i = 0; i < context.upvalues.size(); ++i) {
         const UpvalueDescriptor& existing = context.upvalues[i];
         if (existing.from_local == from_local && existing.index == static_cast<std::uint16_t>(index)) {
@@ -383,7 +413,8 @@ int Compiler::add_upvalue(FunctionContext& context, bool from_local, int index) 
     if (context.upvalues.size() > MASK_B) {
         throw CompileError("too many upvalues in function");
     }
-    context.upvalues.push_back({from_local, static_cast<std::uint16_t>(index)});
+    context.upvalues.push_back({from_local, static_cast<std::uint16_t>(index), {}});
+    context.upvalue_names.emplace_back(name);
     return static_cast<int>(context.upvalues.size() - 1);
 }
 
@@ -408,10 +439,10 @@ int Compiler::resolve_upvalue(FunctionContext& context, std::string_view name) {
         if (!captured.has_value() || parent_local->index < *captured) {
             captured = parent_local->index;
         }
-        return add_upvalue(context, true, parent_local->index);
+        return add_upvalue(context, true, parent_local->index, name);
     }
     const int parent_upvalue = resolve_upvalue(*context.parent, name);
-    return parent_upvalue < 0 ? -1 : add_upvalue(context, false, parent_upvalue);
+    return parent_upvalue < 0 ? -1 : add_upvalue(context, false, parent_upvalue, name);
 }
 
 std::optional<Compiler::VariableRef> Compiler::resolve_variable(std::string_view name) {
@@ -864,15 +895,20 @@ void Compiler::compile_var_decl(const VarDeclStatement& statement) {
         if (statement.values.front()->type == ExprType::Function) {
             compile_function_expression(static_cast<const FunctionExpr&>(*statement.values.front()), variables.front(),
                 statement.names.front());
+            record_local_debug_info(statement.names.front(), variables.front());
             return;
         }
         compile_expr_into(*statement.values.front(), variables.front());
+        record_local_debug_info(statement.names.front(), variables.front());
         return;
     }
 
     const std::vector<int> values = compile_value_list(statement.values, variables.size());
     for (std::size_t i = 0; i < variables.size(); ++i) {
         emit(iMove(variables[i], values[i]));
+    }
+    for (std::size_t i = 0; i < variables.size(); ++i) {
+        record_local_debug_info(statement.names[i], variables[i]);
     }
 }
 
@@ -1007,6 +1043,9 @@ void Compiler::compile_for(const ForStatement& statement) {
         emit(iCallIterator(variable_base, iterator, callable));
         const std::size_t exit_jump = emit_test_jump(Op::TestNoResults, variable_base);
         emit(iAdjustResults(variable_base, static_cast<int>(statement.names.size())));
+        for (std::size_t i = 0; i < statement.names.size(); ++i) {
+            record_local_debug_info(statement.names[i], variable_base + static_cast<int>(i));
+        }
         release_temporaries();
 
         active_context->loops.push_back({call_start, active_context->scopes.size(), {}});
@@ -1155,18 +1194,25 @@ std::size_t Compiler::compile_function_prototype(const std::vector<std::string>&
             if (parameter_scope.locals.find(parameter) != parameter_scope.locals.end()) {
                 throw CompileError("duplicate function parameter '" + parameter + "'");
             }
-            parameter_scope.locals.emplace(parameter, allocate_local_register());
+            const int slot = allocate_local_register();
+            parameter_scope.locals.emplace(parameter, slot);
+            record_local_debug_info(parameter, slot);
         }
         compile_statements(body);
         emit_null_return();
         finalize_returns();
+        close_function_debug_info();
     } catch (...) {
         active_context = outer;
         throw;
     }
     active_context = outer;
-    active_unit->function_prototypes[prototype_index].upvalues = std::move(child.upvalues);
-    active_unit->function_prototypes[prototype_index].stack_size = static_cast<std::size_t>(child.max_register_top);
+    FunctionPrototype& completed = active_unit->function_prototypes[prototype_index];
+    completed.upvalues = std::move(child.upvalues);
+    for (std::size_t i = 0; i < completed.upvalues.size(); ++i) {
+        completed.upvalues[i].name = vm.make_string_value(child.upvalue_names[i]);
+    }
+    completed.stack_size = static_cast<std::size_t>(child.max_register_top);
     return prototype_index;
 }
 
@@ -1231,6 +1277,7 @@ void Compiler::compile_class_definition(const ClassDefinitionStatement& statemen
         emit(iSetClassBase(destination, *base));
     }
     scope.locals.emplace(statement.name, destination);
+    record_local_debug_info(statement.name, destination);
 }
 
 } // namespace alang
