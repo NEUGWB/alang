@@ -558,6 +558,8 @@ VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任�
 
 核心只读接口 `get_debug_frame(thread, level, view)` 按字节码调用帧取回 `DebugFrameView`；CFunction 帧不计入 level，因此从 C++ 外部查看时 level 0 是当前字节码帧，从 `debug.getlocal` 或 `debug.getupvalue` 内部查看时 level 0 仍是调用它的脚本帧。View 提供 closure、CompiledUnit、FunctionPrototype、PC、FP，以及 local/upvalue 的名称和值。每个 upvalue 描述符保存编译时解析到的名称，读取时按 closure 当前持有的 `UpvalueObject` 访问，因此 open、closed 和多级转发状态共用同一接口。脚本侧调试能力统一放在冻结的 `debug` 对象下：`debug.getlocal(level, index)` 和 `debug.getupvalue(level, index)` 都使用从 0 开始的 level 和 index，成功返回 `name, value`；帧或对应变量不存在时零返回值，普通赋值接收会依照多返回值规则补为 null。当前接口只读，不允许修改 local 或 upvalue。
 
+宿主侧 `Debugger` 通过 Thread 的可空取指 hook 实现源码断点，不改变 `ThreadState`，也不把调试暂停伪装成 `yield`。CLI 使用 `-d` 启用调试器并在入口第一条源码指令执行前暂停；随后只在命中“source name + line”的断点时暂停。同一源码行连续对应多条字节码时只停一次，循环或跳转重新进入该行时可以再次命中。交互命令为：`print name`/`p name` 按最内层 local、upvalue、global 的顺序读取变量；不带名称的 `print`/`p` 列出当前帧 local 和 upvalue；`break line`/`b line` 切换当前 source 的行断点；`break source:line` 可指定其他 source；不带参数的 `break`/`b` 列出现有断点；`continue`/`c` 恢复执行。当前不求值任意脚本表达式，也不支持修改变量、单步或调用栈选帧。
+
 运行时失败统一保存为内置 `error` Class 的 `ErrorObject`，而不是把字符串压回值栈。对象的 `message` 字段只含原始消息，内部 `frames` 保存从出错帧到最外层调用者的稳定结构化快照；`trace()` 按需返回 `source:line: message` 与 `stack traceback` 组成的完整字符串。chunk 显示为 `in chunk`，命名函数显示为 `in function 'name'`，CFunction 边界显示为 `[C]: in cfunction@0x...`。调用栈在错误展开前复制，因此 worker Thread 进入 `Dead` 并清空执行栈后仍可读取 Error；没有源码元数据的宿主手写字节码只输出原始消息。`error.raise(message)` 是普通静态 CFunction，接受 String 并立即创建 Error、捕获当前调用栈、终止调用链；它也可以重新抛出已有 Error，此时若 Error 已有 frames 就保留最初现场。`raise` 不是关键字，不存在专用 AST 或字节码。
 
 global `call(function, arguments...)` 提供脚本侧保护调用。成功时原样保留被调函数的零个、一个或多个实际返回值；失败时只展开被调函数及其内部调用帧，关闭这些帧的 open upvalue，清除 Thread 的待传播错误，然后只返回一个 `ErrorObject`，调用 `call` 的脚本帧继续执行。目标缺失、不可调用或 `__call` 分派失败同样作为受保护错误返回。接收方用 `result is error` 判断失败；零返回值在普通单变量接收位置会按既有规则补成 `null`。因此，通过 `call` 成功返回的第一个值不应是 Error，否则接收方无法把它与调用失败区分。它适合在没有结构化异常语法时执行清理，例如在失败分支中保存 Error、显式关闭文件，再用 `error.raise(errorObject)` 保留原始现场重新抛出。当前尚无 `try/catch/finally`；`call` 只捕获 VM 运行错误，不吞掉宿主 C++ 异常。列、完整 source span 和 CFunction 的注册名称仍留待后续诊断模型实现。
@@ -844,11 +846,11 @@ VS Code 的 `C/C++: 构建 alang 库` 任务会先把核心 `.cpp`（包括 `gc.
 `C/C++: 构建 alang` 生成 `build/alang.exe`。命令行入口暂不提供 REPL，接受下面两类调用形式：
 
 ```text
-alang [-s] <file> [arguments...]
-alang [-s] -c <code> [arguments...]
+alang [-d | -s] <file> [arguments...]
+alang [-d | -s] -c <code> [arguments...]
 ```
 
-文件或代码正常执行时返回 `0`；用法错误、文件读取失败、语法错误、编译错误和运行时错误均返回非零值，诊断写到标准错误。`-s` 会输出统一常量池、函数/Class 原型和带参数的可读字节码，随后直接返回，不执行 chunk。CLI 启动时注册原生 `array` 扩展，因此文件执行与 `-c` 执行拥有相同的内置环境。普通执行时，CLI 把未经裁剪的 `argv[0..argc)` 依次转换为 string 并作为 chunk 实参，其中第一个值是 `alang` 可执行文件自身；文件模式的第二个值是源码文件名，`-c` 模式的第二、第三个值分别是 `-c` 和源码字符串。脚本可用 `var executable, source = ...` 等多变量声明按顺序提取，也可以把 `...` 继续转发给其他函数。
+文件或代码正常执行时返回 `0`；用法错误、文件读取失败、语法错误、编译错误和运行时错误均返回非零值，诊断写到标准错误。`-s` 会输出统一常量池、函数/Class 原型和带参数的可读字节码，随后直接返回，不执行 chunk。`-d` 启动上述交互式源码断点调试器；`-d` 与不执行代码的 `-s` 互斥。CLI 启动时注册原生 `array` 扩展，因此文件执行与 `-c` 执行拥有相同的内置环境。普通执行时，CLI 把未经裁剪的 `argv[0..argc)` 依次转换为 string 并作为 chunk 实参，其中第一个值是 `alang` 可执行文件自身；文件模式的第二个值是源码文件名，`-c` 模式的第二、第三个值分别是 `-c` 和源码字符串。脚本可用 `var executable, source = ...` 等多变量声明按顺序提取，也可以把 `...` 继续转发给其他函数。
 
 编译器集成测试不在 C++ 文件中内嵌完整脚本。`tests/test_aux.h/.cpp` 提供测试脚本路径解析：测试专用 `loadfile` 保留接收指定 Compiler 的入口，便于检查编译结果；测试 `dofile` 则把完整路径交给生产代码的 `alang::aux::dofile`。只关心执行结果时使用 `dofile`。生产 AUX 同时提供 `alang::aux::dostring`。词法器和 Parser 的单 token、单表达式等细粒度输入仍直接写在对应单元测试中，以保持断言和输入相邻。
 

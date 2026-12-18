@@ -46,14 +46,14 @@
 
    local 调试元数据已经完成，不改 VM 分派循环。每个具名 local 记录 `name`、`slot`、`start_pc`、`end_pc` 和 `scope_depth`；参数、普通 `var`、`for` 变量、Class 名称、嵌套遮蔽、兄弟 scope slot 复用和匿名函数均已有测试。编译器隐藏 iterator、调用结果区和表达式临时寄存器不进入调试表，长名字作为 `StringValue` 由 `CompiledUnit::trace()` 标记。
 
-   只读 `DebugFrameView` 与脚本入口 `debug.getlocal(level, index)`、`debug.getupvalue(level, index)` 也已经完成，可还原当前及历史字节码帧的 closure、PC、FP、可见 local 以及 open/closed/多级转发 upvalue；下一步补 global 查看，并让调用栈格式化逐步复用这一入口。随后再接 Debug Hook，避免 hook API 自己重复解释 `FrameInfo`。调试子路线按重要程度实施：
+   只读 `DebugFrameView` 与脚本入口 `debug.getlocal(level, index)`、`debug.getupvalue(level, index)` 已经完成，可还原当前及历史字节码帧的 closure、PC、FP、可见 local 以及 open/closed/多级转发 upvalue。Thread 的可空取指 hook、宿主 `Debugger`、CLI `-d`、源码行断点及 local/upvalue/global 变量打印也已经完成；暂停状态独立于协程 `yield`。下一步补通用 Call/Return/Line/Count 事件 hook、选帧和单步，并让调用栈格式化逐步复用 `DebugFrameView`。调试子路线按重要程度实施：
 
    | 顺序 | 能力 | 级别 | 约束与目的 |
    | ---: | --- | --- | --- |
    | 1 | local 名字、slot 与 PC 生存区间 | 已完成 | 寄存器复用后的变量身份可恢复；未改变字节码执行 |
    | 2 | 只读 frame/local/upvalue/global 查看 API | P1，部分完成 | frame/local/upvalue 与脚本查看已完成；global 待直接复用现有名字表 |
    | 3 | C++ `Call`／`Return`／`Line`／`Count` hook | P1 | hook 属于 Thread；关闭时只保留一个易预测分支；第一版禁止重入脚本和 `yield` |
-   | 4 | 源码断点与暂停／恢复 | P2 | 用 source name + line 解析 PC；暂停是独立调试状态，不能伪装成协程 `yield` |
+   | 4 | 源码断点与暂停／恢复 | 基础完成 | `Debugger` 用 source name + line 匹配，CLI 支持 `p/c/b`；后续补选帧和条件断点 |
    | 5 | step into／over／out | P2 | 基于源码行、PC 回跳和调用深度实现；先依赖稳定的断点与暂停模型 |
    | 6 | 修改 local/upvalue 与受控表达式求值 | P3 | 写入必须遵守 open/closed upvalue 和 GC 根规则；表达式求值涉及重入，晚于只读调试 |
    | 7 | 脚本级 hook、远程调试协议与 IDE 适配 | P3 | 核心只提供稳定事件和检查 API，传输协议及 UI 不进入 VM 核心 |

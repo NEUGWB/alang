@@ -17,6 +17,9 @@ inline constexpr char THREAD_STATE_FIELD_NAME[] = "state";
 
 class GarbageCollector;
 struct VM;
+struct Thread;
+
+using DebugInstructionHook = void (*)(VM& vm, Thread& thread, void* context);
 
 // Frame metadata does not occupy value-stack slots. Arguments and locals stay
 // contiguous, so return values can directly replace the arguments.
@@ -53,6 +56,8 @@ struct Thread final : ObjectInstance {
     SlotBuffer<FrameInfo, 16> call_stack;
     std::unordered_map<std::size_t, UpvalueObject*> open_upvalues;
     ThreadError error;
+    DebugInstructionHook debug_hook{nullptr};
+    void* debug_hook_context{nullptr};
     int ip{0};
     Stack stack;
     int vararg_base{0};

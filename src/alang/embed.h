@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -88,6 +89,12 @@ public:
 
     Handle member(const Handle& receiver, std::string_view name);
     bool set_member(const Handle& receiver, std::string_view name, const Handle& value);
+
+    // The runtime borrows these standard C streams; the host retains ownership
+    // and must keep them open until they are replaced or the runtime is gone.
+    void set_input(std::FILE* input);
+    void set_output(std::FILE* output);
+    void set_error_output(std::FILE* output);
 
     void collect_garbage();
 

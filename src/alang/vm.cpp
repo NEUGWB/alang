@@ -2103,6 +2103,9 @@ void VM::run_until(std::size_t call_depth) {
         if (call_depth != std::numeric_limits<std::size_t>::max() && call_stack.size() <= call_depth) {
             return;
         }
+        if (thread.debug_hook != nullptr) {
+            thread.debug_hook(*this, thread, thread.debug_hook_context);
+        }
         FunctionPrototype& active_function = *active_prototype;
         const std::vector<Value>& constant_pool = active_function.constants;
         const std::vector<ClassPrototype>& classes = active_unit->class_prototypes;

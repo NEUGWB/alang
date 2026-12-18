@@ -7,6 +7,7 @@
 
 using alang::test::ProcessResult;
 using alang::test::run_process;
+using alang::test::run_process_with_input;
 
 namespace {
 
@@ -47,15 +48,43 @@ void test_disassembly(const std::filesystem::path& executable) {
 void test_usage_errors(const std::filesystem::path& executable) {
     ProcessResult result = run_process(executable, {}, true);
     assert(result.exit_code != 0);
-    assert(result.output.find("usage: alang [-s] <file> [arguments...]") != std::string::npos);
+    assert(result.output.find("usage: alang [-d | -s] <file> [arguments...]") != std::string::npos);
 
     result = run_process(executable, {"-c"}, true);
     assert(result.exit_code != 0);
-    assert(result.output.find("usage: alang [-s] <file> [arguments...]") != std::string::npos);
+    assert(result.output.find("usage: alang [-d | -s] <file> [arguments...]") != std::string::npos);
 
     result = run_process(executable, {"-s"}, true);
     assert(result.exit_code != 0);
-    assert(result.output.find("usage: alang [-s] <file> [arguments...]") != std::string::npos);
+    assert(result.output.find("usage: alang [-d | -s] <file> [arguments...]") != std::string::npos);
+
+    result = run_process(executable, {"-d", "-s", "-c", "print('not run')"}, true);
+    assert(result.exit_code != 0);
+    assert(result.output.find("usage: alang [-d | -s] <file> [arguments...]") != std::string::npos);
+}
+
+void test_debugger(const std::filesystem::path& executable) {
+    const std::filesystem::path script = script_path("debugger.al");
+    const std::string commands =
+        "b 4\nc\nprint value\np captured\np\np string\nbreak 4\nb 5\nb\ncontinue\np value\np captured\nc\n";
+    const ProcessResult result = run_process_with_input(executable, {"-d", script.string()}, commands, true);
+    assert(result.exit_code == 0);
+    assert(result.output.find("Stopped at " + script.string() + ":1 in chunk") != std::string::npos);
+    assert(result.output.find("Breakpoint set at " + script.string() + ":4") != std::string::npos);
+    assert(result.output.find("Breakpoint at " + script.string() + ":4 in function 'inner'") != std::string::npos);
+    assert(result.output.find("value = 2") != std::string::npos);
+    assert(result.output.find("captured = 40") != std::string::npos);
+    assert(result.output.find("string = class string") != std::string::npos);
+    assert(result.output.find("Breakpoint removed at " + script.string() + ":4") != std::string::npos);
+    assert(result.output.find("Breakpoint set at " + script.string() + ":5") != std::string::npos);
+    assert(result.output.find("Breakpoint at " + script.string() + ":5 in function 'inner'") != std::string::npos);
+    assert(result.output.find("value = 42") != std::string::npos);
+    assert(result.output.find("(alangdb) 42\n") != std::string::npos);
+
+    const ProcessResult eof_result = run_process_with_input(executable, {"-d", script.string()}, "", true);
+    assert(eof_result.exit_code == 0);
+    assert(eof_result.output.find("Stopped at " + script.string() + ":1 in chunk") != std::string::npos);
+    assert(eof_result.output.find("\n42\n") != std::string::npos);
 }
 
 void test_file_error(const std::filesystem::path& executable) {
@@ -119,6 +148,7 @@ int main(int argc, char* argv[]) {
     test_command(executable);
     test_disassembly(executable);
     test_usage_errors(executable);
+    test_debugger(executable);
     test_file_error(executable);
     test_parse_error(executable);
     test_compile_error(executable);

@@ -18,7 +18,11 @@ alang 是一个使用 C++17 实现的实验性动态脚本语言。目前包含�
 .\build\alang.exe -c "print('hello')"
 .\build\alang.exe -s path\to\program.al
 .\build\alang.exe -s -c "print('compiled but not executed')"
+.\build\alang.exe -d path\to\program.al
 ```
+
+`-d` 启动源码断点调试器并在 chunk 入口暂停。暂停后使用 `print`/`p` 查看变量，使用
+`break`/`b` 加行号设置或取消断点，使用 `continue`/`c` 继续运行。
 
 ## 文档
 

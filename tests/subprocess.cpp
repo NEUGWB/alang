@@ -1,6 +1,7 @@
 #include "subprocess.h"
 
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <stdexcept>
 #include <utility>
@@ -66,8 +67,8 @@ int exit_code(int status) {
 
 } // namespace
 
-ProcessResult run_process(const std::filesystem::path& executable, const std::vector<std::string>& arguments,
-    bool redirect_stderr) {
+static ProcessResult run_process_impl(const std::filesystem::path& executable,
+    const std::vector<std::string>& arguments, bool redirect_stderr, const std::string_view* input) {
 #ifdef _WIN32
     // _popen delegates to cmd.exe /c. `call` keeps a quoted executable path
     // intact when the command itself begins with a quote.
@@ -79,6 +80,23 @@ ProcessResult run_process(const std::filesystem::path& executable, const std::ve
         command.push_back(' ');
         command += quote_argument(argument);
     }
+    std::filesystem::path input_path;
+    if (input != nullptr) {
+        const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
+        input_path = std::filesystem::temp_directory_path() / ("alang-test-input-" + std::to_string(suffix) + ".txt");
+        std::FILE* file = std::fopen(input_path.string().c_str(), "wb");
+        if (file == nullptr) {
+            throw std::runtime_error("failed to create subprocess input file");
+        }
+        const std::size_t written = std::fwrite(input->data(), 1, input->size(), file);
+        const bool closed = std::fclose(file) == 0;
+        if (written != input->size() || !closed) {
+            std::error_code ignored;
+            std::filesystem::remove(input_path, ignored);
+            throw std::runtime_error("failed to write subprocess input file");
+        }
+        command += " < " + quote_argument(input_path.string());
+    }
     if (redirect_stderr) {
         command += " 2>&1";
     }
@@ -89,6 +107,10 @@ ProcessResult run_process(const std::filesystem::path& executable, const std::ve
     std::FILE* pipe = popen(command.c_str(), "r");
 #endif
     if (pipe == nullptr) {
+        if (!input_path.empty()) {
+            std::error_code ignored;
+            std::filesystem::remove(input_path, ignored);
+        }
         throw std::runtime_error("failed to start subprocess");
     }
 
@@ -103,10 +125,24 @@ ProcessResult run_process(const std::filesystem::path& executable, const std::ve
 #else
     const int status = pclose(pipe);
 #endif
+    if (!input_path.empty()) {
+        std::error_code ignored;
+        std::filesystem::remove(input_path, ignored);
+    }
     if (status == -1) {
         throw std::runtime_error("failed to wait for subprocess");
     }
     return {exit_code(status), std::move(output)};
+}
+
+ProcessResult run_process(const std::filesystem::path& executable, const std::vector<std::string>& arguments,
+    bool redirect_stderr) {
+    return run_process_impl(executable, arguments, redirect_stderr, nullptr);
+}
+
+ProcessResult run_process_with_input(const std::filesystem::path& executable, const std::vector<std::string>& arguments,
+    std::string_view input, bool redirect_stderr) {
+    return run_process_impl(executable, arguments, redirect_stderr, &input);
 }
 
 } // namespace alang::test

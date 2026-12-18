@@ -1,5 +1,6 @@
 #include "alang/embed.h"
 
+#include "alang/debug.h"
 #include "alang/vm.h"
 
 #include <array>
@@ -11,6 +12,40 @@
 using namespace alang;
 
 namespace {
+
+class TemporaryFile {
+public:
+    TemporaryFile() : file(std::tmpfile()) { assert(file != nullptr); }
+
+    ~TemporaryFile() { assert(std::fclose(file) == 0); }
+
+    TemporaryFile(const TemporaryFile&) = delete;
+    TemporaryFile& operator=(const TemporaryFile&) = delete;
+
+    std::FILE* get() const noexcept { return file; }
+
+    void provide_input(std::string_view text) {
+        assert(std::fwrite(text.data(), 1, text.size(), file) == text.size());
+        assert(std::fflush(file) == 0);
+        assert(std::fseek(file, 0, SEEK_SET) == 0);
+    }
+
+    std::string contents() {
+        assert(std::fflush(file) == 0);
+        const long end = std::ftell(file);
+        assert(end >= 0);
+        assert(std::fseek(file, 0, SEEK_SET) == 0);
+        std::string result(static_cast<std::size_t>(end), '\0');
+        if (!result.empty()) {
+            assert(std::fread(result.data(), 1, result.size(), file) == result.size());
+        }
+        assert(std::fseek(file, 0, SEEK_END) == 0);
+        return result;
+    }
+
+private:
+    std::FILE* file;
+};
 
 std::string read_script() {
     const std::filesystem::path path =
@@ -48,9 +83,44 @@ void expect_int(const Handle& value, std::int64_t expected) {
     assert(value.as_int() == expected);
 }
 
+void test_embedded_debugger_with_redirected_stdio() {
+    TemporaryFile runtime_input;
+    TemporaryFile runtime_output;
+    TemporaryFile runtime_error;
+    TemporaryFile debugger_input;
+    TemporaryFile debugger_output;
+    Runtime runtime;
+
+    // An embedded host can supply streams backed by files, pipes, or another
+    // C FILE implementation. Neither Runtime nor Debugger owns these streams.
+    runtime.set_input(runtime_input.get());
+    runtime.set_output(runtime_output.get());
+    runtime.set_error_output(runtime_error.get());
+    debugger_input.provide_input("b 3\nc\np value\nc\n");
+
+    Handle chunk = runtime.compile("var value = 40\n"
+                                   "value = value + 2\n"
+                                   "print(value)\n");
+    Debugger debugger(debugger_input.get(), debugger_output.get());
+    debugger.attach(*runtime.vm().current_thread());
+    const CallResult result = runtime.call(chunk);
+    debugger.detach();
+
+    assert(result);
+    assert(runtime_output.contents() == "42\n");
+    assert(runtime_error.contents().empty());
+    const std::string debug_text = debugger_output.contents();
+    assert(debug_text.find("Stopped at <dostring:1>:1 in chunk") != std::string::npos);
+    assert(debug_text.find("Breakpoint set at <dostring:1>:3") != std::string::npos);
+    assert(debug_text.find("Breakpoint at <dostring:1>:3 in chunk") != std::string::npos);
+    assert(debug_text.find("value = 42") != std::string::npos);
+}
+
 } // namespace
 
 int main() {
+    test_embedded_debugger_with_redirected_stdio();
+
     Runtime runtime;
     Handle global_value = runtime.integer(30);
     runtime.set_global("very_long_global_name", global_value);

@@ -326,6 +326,12 @@ bool Runtime::set_member(const Handle& receiver, std::string_view name, const Ha
     return false;
 }
 
+void Runtime::set_input(std::FILE* input) { state->vm.set_input(input); }
+
+void Runtime::set_output(std::FILE* output) { state->vm.set_output(output); }
+
+void Runtime::set_error_output(std::FILE* output) { state->vm.set_error_output(output); }
+
 void Runtime::collect_garbage() { state->vm.gc.collect(); }
 
 VM& Runtime::vm() noexcept { return state->vm; }
