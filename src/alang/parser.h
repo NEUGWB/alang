@@ -366,7 +366,7 @@ private:
     [[noreturn]] void expected(std::string_view description) const {
         if (tokens.done()) {
             throw ParseError(tokens.line(), tokens.column(),
-                "expected " + std::string(description) + ", reached end of input");
+                "expected " + std::string(description) + ", reached end of input", true);
         }
         const Token& token = tokens.get();
         throw ParseError(token.line, token.column,

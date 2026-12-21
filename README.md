@@ -14,12 +14,15 @@ alang 是一个使用 C++17 实现的实验性动态脚本语言。目前包含�
 生成的解释器位于 `build/alang.exe`：
 
 ```powershell
+.\build\alang.exe
 .\build\alang.exe path\to\program.al arg1 arg2
 .\build\alang.exe -c "print('hello')"
 .\build\alang.exe -s path\to\program.al
 .\build\alang.exe -s -c "print('compiled but not executed')"
 .\build\alang.exe -d path\to\program.al
 ```
+
+不带参数时进入 REPL。顶层声明会跨输入保留，裸表达式会自动输出结果；函数、Class 和多行代码块可以在续行提示符中输入。向非终端 stdin 传入代码时不输出 banner 和提示符，便于管道调用。
 
 `-d` 启动源码断点调试器并在 chunk 入口暂停。暂停后使用 `print`/`p` 查看变量，使用
 `break`/`b` 加行号设置或取消断点，使用 `continue`/`c` 继续运行。`next`/`n` 单步越过一行，

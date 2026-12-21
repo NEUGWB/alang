@@ -56,21 +56,70 @@ void test_disassembly(const std::filesystem::path& executable) {
 }
 
 void test_usage_errors(const std::filesystem::path& executable) {
-    ProcessResult result = run_process(executable, {}, true);
+    ProcessResult result = run_process(executable, {"-c"}, true);
     assert(result.exit_code != 0);
-    assert(result.output.find("usage: alang [-d | -s] <file> [arguments...]") != std::string::npos);
-
-    result = run_process(executable, {"-c"}, true);
-    assert(result.exit_code != 0);
-    assert(result.output.find("usage: alang [-d | -s] <file> [arguments...]") != std::string::npos);
+    assert(result.output.find("usage: alang") != std::string::npos);
 
     result = run_process(executable, {"-s"}, true);
     assert(result.exit_code != 0);
-    assert(result.output.find("usage: alang [-d | -s] <file> [arguments...]") != std::string::npos);
+    assert(result.output.find("usage: alang") != std::string::npos);
 
     result = run_process(executable, {"-d", "-s", "-c", "print('not run')"}, true);
     assert(result.exit_code != 0);
-    assert(result.output.find("usage: alang [-d | -s] <file> [arguments...]") != std::string::npos);
+    assert(result.output.find("usage: alang") != std::string::npos);
+}
+
+void test_repl(const std::filesystem::path& executable) {
+    const std::string input = R"(print('side effect')
+null
+fun no_result() {
+}
+no_result()
+fun many_results() {
+    return 7, 8
+}
+many_results()
+1 + 2
+var value = 40
+value + 2
+value = value + 1
+value
+fun fib(n) {
+    if(n <= 1) {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+fib(10)
+var make = fun(x) {
+    return fun(y) {
+        return x + y + value
+    }
+}
+var closure = make(1)
+closure(1)
+class Box {
+    fun get(self) {
+        return value
+    }
+}
+var box = new Box
+box.get()
+)";
+    const ProcessResult result = run_process_with_input(executable, {}, input, true);
+    assert(result.exit_code == 0);
+    assert(result.output == "side effect\nnull\n7\n3\n42\n41\n55\n43\n41\n");
+
+    const ProcessResult recovery = run_process_with_input(executable, {}, "var kept = 999\n1 / 0\nkept\n", true);
+    assert(recovery.exit_code == 0);
+    assert(recovery.output.find("runtime error") != std::string::npos);
+    assert(recovery.output.find("division by zero") != std::string::npos);
+    assert(recovery.output.find("999\n") != std::string::npos);
+
+    const ProcessResult incomplete = run_process_with_input(executable, {}, "fun unfinished() {\n", true);
+    assert(incomplete.exit_code != 0);
+    assert(incomplete.output.find("parse error") != std::string::npos);
+    assert(incomplete.output.find("reached end of input") != std::string::npos);
 }
 
 void test_debugger(const std::filesystem::path& executable) {
@@ -191,6 +240,7 @@ int main(int argc, char* argv[]) {
     test_command(executable);
     test_disassembly(executable);
     test_usage_errors(executable);
+    test_repl(executable);
     test_debugger(executable);
     test_debugger_steps(executable);
     test_file_error(executable);

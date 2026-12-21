@@ -142,17 +142,20 @@ struct Token {
 
 class ParseError : public std::runtime_error {
 public:
-    ParseError(std::size_t line, std::size_t column, std::string message)
+    ParseError(std::size_t line, std::size_t column, std::string message, bool incomplete = false)
         : std::runtime_error(make_message({}, line, column, message)), line_number(line), column_number(column),
-          detail(std::move(message)) {}
+          detail(std::move(message)), incomplete_input(incomplete) {}
 
-    ParseError(std::string_view source, std::size_t line, std::size_t column, std::string message)
+    ParseError(std::string_view source, std::size_t line, std::size_t column, std::string message,
+        bool incomplete = false)
         : std::runtime_error(make_message(source, line, column, message)), line_number(line), column_number(column),
-          detail(std::move(message)) {}
+          detail(std::move(message)), incomplete_input(incomplete) {}
 
     std::size_t line() const noexcept { return line_number; }
     std::size_t column() const noexcept { return column_number; }
     const std::string& message() const noexcept { return detail; }
+
+    bool incomplete() const noexcept { return incomplete_input; }
 
 private:
     static std::string make_message(std::string_view source, std::size_t line, std::size_t column,
@@ -164,6 +167,7 @@ private:
     std::size_t line_number;
     std::size_t column_number;
     std::string detail;
+    bool incomplete_input;
 };
 
 // 惰性 Token 流：内存中始终只保留当前 Token。

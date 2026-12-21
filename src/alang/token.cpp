@@ -189,7 +189,7 @@ bool TokenStream::read_next(Token& output) {
 
             case ScanState::StringBody: {
                 if (at_end() || peek_char() == '\n' || peek_char() == '\r') {
-                    throw ParseError(start_line, start_column, "unterminated string literal");
+                    throw ParseError(start_line, start_column, "unterminated string literal", at_end());
                 }
                 const char ch = read_char();
                 if (ch == '\'') {
@@ -202,7 +202,7 @@ bool TokenStream::read_next(Token& output) {
 
             case ScanState::StringEscape:
                 if (at_end()) {
-                    throw ParseError(start_line, start_column, "unterminated string literal");
+                    throw ParseError(start_line, start_column, "unterminated string literal", true);
                 }
                 // 转义扩展点：以后在这里增加 \\n、\\t、\\\\ 等分支。
                 if (peek_char() == '\'') {

@@ -929,7 +929,7 @@ int VM::loadstring(std::string_view source, std::string_view source_name) {
         Compiler compiler(*this);
         return compiler.compile(statements, source_name);
     } catch (const ParseError& error) {
-        throw ParseError(source_name, error.line(), error.column(), error.message());
+        throw ParseError(source_name, error.line(), error.column(), error.message(), error.incomplete());
     }
 }
 

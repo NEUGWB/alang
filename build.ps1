@@ -167,6 +167,7 @@ function Build-Alang {
         "/Fdalang.pdb",
         "/Fealang.exe",
         (Join-Path $sourceRoot "al\main.cpp"),
+        (Join-Path $sourceRoot "al\repl.cpp"),
         "alang.lib"
     )
     Invoke-Native "cl.exe" $arguments

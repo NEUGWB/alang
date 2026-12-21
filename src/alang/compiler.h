@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace alang {
@@ -18,6 +19,17 @@ namespace alang {
 class CompileError : public std::runtime_error {
 public:
     explicit CompileError(const std::string& message) : std::runtime_error(message) {}
+};
+
+// Persistent REPL names are separate from VM globals. Their values are kept
+// in the environment object supplied to each REPL chunk.
+class ReplState {
+public:
+    bool contains(std::string_view name) const { return variables.find(std::string(name)) != variables.end(); }
+
+private:
+    friend class Compiler;
+    std::unordered_set<std::string> variables;
 };
 
 class Compiler {
@@ -32,6 +44,12 @@ public:
 
     // 单独编译表达式时，chunk 返回该表达式的值，便于宿主直接求值。
     int compile(const Expr& expression, std::string_view source_name = "<input>");
+
+    int compile_repl(const StatementList& statements, ReplState& state, std::string_view source_name = "<repl>");
+
+    int compile_repl(const Expr& expression, ReplState& state, std::string_view source_name = "<repl>");
+
+    const std::vector<std::string>& repl_declarations() const noexcept { return new_repl_variables; }
 
 private:
     void compile_statement(const Statement& statement);
@@ -86,7 +104,7 @@ private:
         }
     };
 
-    enum class VariableKind { Local, Upvalue, Global };
+    enum class VariableKind { Local, Upvalue, Repl, Global };
 
     struct VariableRef {
         VariableKind kind;
@@ -105,12 +123,16 @@ private:
         compiled->source_name = vm.make_string_value(source_name);
         active_unit = compiled;
         FunctionPrototype& prototype = compiled->function_prototypes.front();
-        prototype.arity = 0;
+        prototype.arity = repl_state == nullptr ? 0 : 1;
         prototype.variadic = true;
         FunctionContext root(nullptr, true, 0);
         root.variadic = true;
         active_context = &root;
         try {
+            if (repl_state != nullptr) {
+                const int environment = allocate_local_register();
+                root.scopes.front().locals.emplace(std::string(REPL_ENVIRONMENT_LOCAL), environment);
+            }
             emit_body();
             emit_null_return();
             finalize_returns();
@@ -186,6 +208,16 @@ private:
 
     std::optional<VariableRef> resolve_variable(std::string_view name);
 
+    bool is_repl_root_scope() const noexcept;
+
+    bool is_repl_variable(std::string_view name) const;
+
+    void declare_repl_variable(std::string_view name);
+
+    int compile_repl_environment(int destination = -1);
+
+    void set_repl_variable(std::string_view name, int source);
+
     int compile_expr(const Expr& expression);
 
     void compile_expr_into(const Expr& expression, int destination);
@@ -213,9 +245,9 @@ private:
     int compile_index(const IndexExpr& expression, int destination);
 
     int compile_member_call(const MemberExpr& member, const std::vector<std::unique_ptr<Expr>>& argument_expressions,
-        std::size_t result_count);
+        std::size_t result_count, bool adjust_results = true);
 
-    int compile_call(const CallExpr& expression, std::size_t result_count = 1);
+    int compile_call(const CallExpr& expression, std::size_t result_count = 1, bool adjust_results = true);
 
     std::vector<int> compile_value_list(const std::vector<std::unique_ptr<Expr>>& expressions,
         std::size_t requested_count);
@@ -257,8 +289,12 @@ private:
     void compile_class_definition(const ClassDefinitionStatement& statement);
 
     VM& vm;
+    static constexpr std::string_view REPL_ENVIRONMENT_LOCAL = "@repl_environment";
     CompiledUnit* active_unit{nullptr};
     FunctionContext* active_context{nullptr};
+    ReplState* repl_state{nullptr};
+    std::unordered_set<std::string> pending_repl_variables;
+    std::vector<std::string> new_repl_variables;
     std::size_t current_line{1};
     std::size_t last_source_line{1};
 };

@@ -108,6 +108,60 @@ int Compiler::compile(const Expr& expression, std::string_view source_name) {
     });
 }
 
+int Compiler::compile_repl(const StatementList& statements, ReplState& state, std::string_view source_name) {
+    if (repl_state != nullptr) {
+        throw CompileError("compiler is already compiling REPL input");
+    }
+    repl_state = &state;
+    pending_repl_variables.clear();
+    new_repl_variables.clear();
+    try {
+        const int result = compile(statements, source_name);
+        for (const std::string& name : new_repl_variables) {
+            state.variables.insert(name);
+        }
+        repl_state = nullptr;
+        pending_repl_variables.clear();
+        return result;
+    } catch (...) {
+        repl_state = nullptr;
+        pending_repl_variables.clear();
+        new_repl_variables.clear();
+        throw;
+    }
+}
+
+int Compiler::compile_repl(const Expr& expression, ReplState& state, std::string_view source_name) {
+    if (repl_state != nullptr) {
+        throw CompileError("compiler is already compiling REPL input");
+    }
+    repl_state = &state;
+    pending_repl_variables.clear();
+    new_repl_variables.clear();
+    try {
+        const int result = compile_chunk(source_name, [&] {
+            if (expression.type == ExprType::Call) {
+                const int value = compile_call(static_cast<const CallExpr&>(expression), 1, false);
+                const std::size_t no_results = emit_test_jump(Op::TestNoResults, value);
+                emit(iAdjustResults(value, 1));
+                emit_return(iReturnValue(value));
+                patch_jump(no_results, active_code().size());
+                return;
+            }
+            const int value = compile_expr(expression);
+            emit_return(iReturnValue(value));
+        });
+        repl_state = nullptr;
+        pending_repl_variables.clear();
+        return result;
+    } catch (...) {
+        repl_state = nullptr;
+        pending_repl_variables.clear();
+        new_repl_variables.clear();
+        throw;
+    }
+}
+
 FunctionPrototype& Compiler::active_prototype() { return active_unit->function_prototypes[active_context->function]; }
 
 const FunctionPrototype& Compiler::active_prototype() const {
@@ -456,10 +510,60 @@ std::optional<Compiler::VariableRef> Compiler::resolve_variable(std::string_view
             return VariableRef{VariableKind::Upvalue, upvalue};
         }
     }
+    if (is_repl_variable(name)) {
+        return VariableRef{VariableKind::Repl, add_string_constant(name)};
+    }
     if (vm.find_global(name) != nullptr) {
         return VariableRef{VariableKind::Global, add_string_constant(name)};
     }
     return std::nullopt;
+}
+
+bool Compiler::is_repl_root_scope() const noexcept {
+    return repl_state != nullptr && active_context != nullptr && active_context->parent == nullptr &&
+           active_context->scopes.size() == 1;
+}
+
+bool Compiler::is_repl_variable(std::string_view name) const {
+    if (repl_state == nullptr) {
+        return false;
+    }
+    const std::string key(name);
+    return pending_repl_variables.find(key) != pending_repl_variables.end() ||
+           repl_state->variables.find(key) != repl_state->variables.end();
+}
+
+void Compiler::declare_repl_variable(std::string_view name) {
+    const std::string key(name);
+    if (is_repl_variable(key)) {
+        throw CompileError("variable '" + key + "' is already declared");
+    }
+    pending_repl_variables.insert(key);
+    new_repl_variables.push_back(key);
+}
+
+int Compiler::compile_repl_environment(int destination) {
+    const int result = destination >= 0 ? destination : allocate_register();
+    const std::optional<LocalRef> local = find_local(*active_context, REPL_ENVIRONMENT_LOCAL);
+    if (local.has_value()) {
+        if (result != local->index) {
+            emit(iMove(result, local->index));
+        }
+        return result;
+    }
+    const int upvalue = resolve_upvalue(*active_context, REPL_ENVIRONMENT_LOCAL);
+    if (upvalue < 0) {
+        throw CompileError("internal compiler error: missing REPL environment");
+    }
+    emit(iGetUpvalue(result, upvalue));
+    return result;
+}
+
+void Compiler::set_repl_variable(std::string_view name, int source) {
+    const int environment = compile_repl_environment();
+    const int key = allocate_register();
+    emit(iLoadConst(key, add_string_constant(name)));
+    emit(iSetMember(environment, source, key));
 }
 
 int Compiler::compile_expr(const Expr& expression) {
@@ -556,10 +660,19 @@ int Compiler::compile_identifier(std::string_view name, int destination) {
         return variable->index;
     }
     const int result = destination >= 0 ? destination : allocate_register();
-    if (variable->kind == VariableKind::Upvalue) {
-        emit(iGetUpvalue(result, variable->index));
-    } else {
-        emit(iGetGlobalConst(result, variable->index));
+    switch (variable->kind) {
+        case VariableKind::Upvalue:
+            emit(iGetUpvalue(result, variable->index));
+            break;
+        case VariableKind::Repl:
+            compile_repl_environment(result);
+            emit(iGetMemberConst(result, variable->index));
+            break;
+        case VariableKind::Global:
+            emit(iGetGlobalConst(result, variable->index));
+            break;
+        case VariableKind::Local:
+            break;
     }
     return result;
 }
@@ -739,7 +852,7 @@ int Compiler::compile_index(const IndexExpr& expression, int destination) {
 }
 
 int Compiler::compile_member_call(const MemberExpr& member,
-    const std::vector<std::unique_ptr<Expr>>& argument_expressions, std::size_t result_count) {
+    const std::vector<std::unique_ptr<Expr>>& argument_expressions, std::size_t result_count, bool adjust_results) {
     const bool expands_varargs =
         !argument_expressions.empty() && argument_expressions.back()->type == ExprType::Varargs;
     const std::size_t fixed_count = argument_expressions.size() - (expands_varargs ? 1 : 0);
@@ -763,12 +876,14 @@ int Compiler::compile_member_call(const MemberExpr& member,
     emit(iLoadConst(name, add_string_constant(member.name)));
     emit(expands_varargs ? iCallMemberVararg(base, name, static_cast<int>(fixed_count))
                          : iCallMember(base, name, static_cast<int>(fixed_count)));
-    emit(iAdjustResults(base, static_cast<int>(result_count)));
+    if (adjust_results) {
+        emit(iAdjustResults(base, static_cast<int>(result_count)));
+    }
     restore_register_top(result_base + static_cast<int>(result_count));
     return result_base;
 }
 
-int Compiler::compile_call(const CallExpr& expression, std::size_t result_count) {
+int Compiler::compile_call(const CallExpr& expression, std::size_t result_count, bool adjust_results) {
     const bool expands_varargs =
         !expression.arguments.empty() && expression.arguments.back()->type == ExprType::Varargs;
     const std::size_t fixed_count = expression.arguments.size() - (expands_varargs ? 1 : 0);
@@ -780,7 +895,7 @@ int Compiler::compile_call(const CallExpr& expression, std::size_t result_count)
     }
     if (expression.callee->type == ExprType::Member) {
         return compile_member_call(static_cast<const MemberExpr&>(*expression.callee), expression.arguments,
-            result_count);
+            result_count, adjust_results);
     }
     const int result_base = active_context->next_register;
     const std::size_t span = std::max<std::size_t>(fixed_count, std::max<std::size_t>(1, result_count));
@@ -803,7 +918,9 @@ int Compiler::compile_call(const CallExpr& expression, std::size_t result_count)
     }
     emit(expands_varargs ? iCallValueVararg(base, function, static_cast<int>(fixed_count))
                          : iCallValue(base, function, static_cast<int>(fixed_count)));
-    emit(iAdjustResults(base, static_cast<int>(result_count)));
+    if (adjust_results) {
+        emit(iAdjustResults(base, static_cast<int>(result_count)));
+    }
     restore_register_top(result_base + static_cast<int>(result_count));
     return result_base;
 }
@@ -866,6 +983,47 @@ std::vector<int> Compiler::compile_value_list(const std::vector<std::unique_ptr<
 }
 
 void Compiler::compile_var_decl(const VarDeclStatement& statement) {
+    if (is_repl_root_scope()) {
+        for (std::size_t i = 0; i < statement.names.size(); ++i) {
+            const std::string& name = statement.names[i];
+            const auto current = statement.names.begin() + static_cast<std::ptrdiff_t>(i);
+            if (std::find(statement.names.begin(), current, name) != current || is_repl_variable(name)) {
+                throw CompileError("variable '" + name + "' is already declared");
+            }
+        }
+        for (const std::string& name : statement.names) {
+            declare_repl_variable(name);
+        }
+
+        const int null_value = allocate_register();
+        emit(iLoadConst(null_value, add_constant(Value::null())));
+        for (const std::string& name : statement.names) {
+            const int temporary_top = active_context->next_register;
+            set_repl_variable(name, null_value);
+            restore_register_top(temporary_top);
+        }
+        release_temporaries();
+
+        if (statement.names.size() == 1 && statement.values.size() == 1 &&
+            statement.values.front()->type == ExprType::Function) {
+            const int value = allocate_register();
+            compile_function_expression(static_cast<const FunctionExpr&>(*statement.values.front()), value,
+                statement.names.front());
+            const int temporary_top = active_context->next_register;
+            set_repl_variable(statement.names.front(), value);
+            restore_register_top(temporary_top);
+            return;
+        }
+
+        const std::vector<int> values = compile_value_list(statement.values, statement.names.size());
+        for (std::size_t i = 0; i < statement.names.size(); ++i) {
+            const int temporary_top = active_context->next_register;
+            set_repl_variable(statement.names[i], values[i]);
+            restore_register_top(temporary_top);
+        }
+        return;
+    }
+
     LocalScope& scope = active_context->scopes.back();
     for (std::size_t i = 0; i < statement.names.size(); ++i) {
         const std::string& name = statement.names[i];
@@ -936,6 +1094,10 @@ void Compiler::compile_assignment(const AssignStatement& statement) {
             emit(iMove(variables[i].index, values[i]));
         } else if (variables[i].kind == VariableKind::Upvalue) {
             emit(iSetUpvalue(variables[i].index, values[i]));
+        } else if (variables[i].kind == VariableKind::Repl) {
+            const int temporary_top = active_context->next_register;
+            set_repl_variable(statement.names[i], values[i]);
+            restore_register_top(temporary_top);
         }
     }
 }
@@ -1238,6 +1400,50 @@ ClassMethodPrototype Compiler::compile_class_method(const ClassMethod& method, s
 }
 
 void Compiler::compile_class_definition(const ClassDefinitionStatement& statement) {
+    if (is_repl_root_scope()) {
+        declare_repl_variable(statement.name);
+
+        const int null_value = allocate_register();
+        emit(iLoadConst(null_value, add_constant(Value::null())));
+        int temporary_top = active_context->next_register;
+        set_repl_variable(statement.name, null_value);
+        restore_register_top(temporary_top);
+        release_temporaries();
+
+        if (active_unit->class_prototypes.size() > MASK_Bx) {
+            throw CompileError("too many class prototypes");
+        }
+        std::unordered_map<std::string, bool> member_names;
+        for (const ClassMethod& method : statement.methods) {
+            if (!member_names.emplace(method.name, true).second) {
+                throw CompileError("duplicate class member '" + method.name + "'");
+            }
+        }
+
+        const int destination = allocate_register();
+        std::optional<int> base;
+        if (statement.base_name.has_value()) {
+            base = compile_identifier(*statement.base_name);
+        }
+
+        const std::size_t prototype_index = active_unit->class_prototypes.size();
+        active_unit->class_prototypes.emplace_back();
+        ClassPrototype& prototype = active_unit->class_prototypes.back();
+        prototype.name = vm.make_string_value(statement.name);
+        for (const ClassMethod& method : statement.methods) {
+            prototype.methods.push_back(compile_class_method(method, statement.name));
+        }
+
+        emit(iMakeClass(destination, static_cast<int>(prototype_index)));
+        if (base.has_value()) {
+            emit(iSetClassBase(destination, *base));
+        }
+        temporary_top = active_context->next_register;
+        set_repl_variable(statement.name, destination);
+        restore_register_top(temporary_top);
+        return;
+    }
+
     LocalScope& scope = active_context->scopes.back();
     if (scope.locals.find(statement.name) != scope.locals.end()) {
         throw CompileError("variable '" + statement.name + "' is already declared");

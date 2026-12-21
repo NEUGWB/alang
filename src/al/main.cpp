@@ -1,3 +1,5 @@
+#include "al/repl.h"
+
 #include "alang/compiler.h"
 #include "alang/debug.h"
 #include "stdlib/stdlib.h"
@@ -42,7 +44,8 @@ int run_file(std::string_view filename, int argument_count, char* arguments[], b
 }
 
 void print_usage() {
-    std::fputs("usage: alang [-d | -s] <file> [arguments...]\n"
+    std::fputs("usage: alang\n"
+               "       alang [-d | -s] <file> [arguments...]\n"
                "       alang [-d | -s] -c <code> [arguments...]\n",
         stderr);
 }
@@ -51,6 +54,9 @@ void print_usage() {
 
 int main(int argc, char* argv[]) {
     try {
+        if (argc == 1) {
+            return alang::cli::run_repl();
+        }
         int source_index = 1;
         bool show_bytecode = false;
         bool debug_enabled = false;
