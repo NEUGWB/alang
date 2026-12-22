@@ -30,6 +30,20 @@ foreach ($testName in $testNames) {
 
 32 位宿主应链接 `build/x86/alang.lib` 或 `build/x86/alang_release.lib`；不能把它们链接到 64 位宿主。现有 VS Code 构建任务和 IntelliSense 默认仍为 x64。
 
+### 与宿主匹配运行库
+
+静态库和宿主还需使用一致的 MSVC CRT / STL 调试配置。可显式指定 `-RuntimeLibrary MT`、`MTd`、`MD`、`MDd`；默认 `Default` 不追加 CRT 选项，保留原来的构建行为。这里的 `library` / `library-release` 控制优化参数，不会自动替调用者选择 Debug CRT。
+
+```powershell
+# pvztoolkit 的 Release / Debug 接入使用这两种组合。
+.\build.ps1 -Target library-release -Architecture x86 -RuntimeLibrary MT
+.\build.ps1 -Target library -Architecture x86 -RuntimeLibrary MTd
+```
+
+显式 CRT 配置独立存放：上述产物分别为 `build/x86/MT/alang_release.lib` 和 `build/x86/MTd/alang.lib`。x64 对应 `build/MT/`、`build/MTd/` 等目录；测试、OBJ、PDB 也放入同一个配置目录，避免混用。
+
+为 pvztoolkit 接入新增这组选项后，额外构建并通过了 x86 `/MTd` 的全部 7 组测试，以及 pvztoolkit 的 `/MT`、`/MTd` 离线绑定与协程测试。`/MTd` 会启用 Debug STL，其容器尺寸可能大于下表默认配置的测量值。
+
 ## 本机结构尺寸
 
 以下是 2026-12-22 在本机 VS2022 / MSVC 19.38、当前测试构建参数下的 `sizeof` 实测，单位为字节。含 STL 容器的结构会受编译器、标准库和调试配置影响，不应把这些尺寸当作固定 ABI。

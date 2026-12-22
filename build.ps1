@@ -36,7 +36,10 @@ param(
     [string]$SourceFile,
 
     [ValidateSet("x64", "x86")]
-    [string]$Architecture = "x64"
+    [string]$Architecture = "x64",
+
+    [ValidateSet("Default", "MT", "MTd", "MD", "MDd")]
+    [string]$RuntimeLibrary = "Default"
 )
 
 $ErrorActionPreference = "Stop"
@@ -47,6 +50,9 @@ $sourceRoot = Join-Path $projectRoot "src"
 $buildRoot = Join-Path $projectRoot "build"
 if ($Architecture -eq "x86") {
     $buildRoot = Join-Path $buildRoot "x86"
+}
+if ($RuntimeLibrary -ne "Default") {
+    $buildRoot = Join-Path $buildRoot $RuntimeLibrary
 }
 $librarySources = @(
     "alang\token.cpp",
@@ -146,6 +152,9 @@ function Get-CommonCompilerArguments {
         "/D_CRT_SECURE_NO_WARNINGS",
         "/I$sourceRoot"
     )
+    if ($RuntimeLibrary -ne "Default") {
+        $arguments += "/$RuntimeLibrary"
+    }
     if ($Release) {
         $arguments += @("/O2", "/DNDEBUG")
     } else {

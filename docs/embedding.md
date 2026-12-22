@@ -172,6 +172,8 @@ std::optional<alang::Value> name = runtime.member(record, "name");
 
 ## Value 和 GC
 
+以下描述当前实现。已规划用独立 GC 结果对象管理 `CallResult` 的 values/error，并在结果析构时移除对应根；目前尚未实现，具体生命周期和迁移约束见[近期实施计划](post-migration-plan.md#1-callresult-的-gc-结果对象)。
+
 嵌入 API 直接收发 16 字节的 `Value`，没有额外的持有包装或共享所有权层。VM 由宿主创建并拥有，`Runtime(VM&)` 只借用它来提供高层操作，而且不可复制、不可移动。VM 必须比 Runtime 以及从中取得的所有 Value 活得更久；通常先声明 VM，再声明 Runtime。
 
 `Runtime` 返回给宿主的 GC 对象会自动进入所借用 VM 的宿主持久根集合，因此保存脚本 closure、Class、Object 或长字符串后可以安全触发 GC。复制 `Value` 不会创建新的根记录；`release(value)` 按对象身份解除该值的宿主根，`release_all()` 一次解除全部宿主根。解除后，只有脚本栈、global、对象字段等其他 GC 根仍引用对象时它才会继续存活。宿主不得在解除根并触发 GC 后继续解引用可能已回收的裸 Value。Int、Float、Bool、Null 和内联短字符串不需要加入根集合。销毁 Runtime 不会销毁 VM，也不会隐式清空 VM 中的宿主根。
