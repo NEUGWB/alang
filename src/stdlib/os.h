@@ -1,8 +1,8 @@
 #pragma once
 
-#include "alang/vm.h"
-
 namespace alang {
+
+struct VM;
 
 inline constexpr char OS_GLOBAL_NAME[] = "os";
 

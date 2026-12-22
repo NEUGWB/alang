@@ -1,6 +1,6 @@
 #pragma once
 
-#include "alang/vm.h"
+#include "alang/value.h"
 
 #include <cstddef>
 #include <vector>
@@ -18,6 +18,8 @@ struct ArrayObject final : ObjectInstance {
 
     void push(const Value& value);
 
+    const Value& at(std::size_t index) const { return elements.at(index); }
+
     void set(std::size_t index, const Value& value);
 
     void resize(std::size_t size);
@@ -28,5 +30,9 @@ struct ArrayObject final : ObjectInstance {
 };
 
 void register_array(VM& vm);
+
+// Requires register_array. Root the returned Value before another VM allocation.
+Value make_array(VM& vm);
+ArrayObject* as_array(const Value& value) noexcept;
 
 } // namespace alang

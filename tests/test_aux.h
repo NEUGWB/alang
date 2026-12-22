@@ -1,6 +1,7 @@
 #pragma once
 
 #include "alang/compiler.h"
+#include "alang/vm.h"
 
 #include <string>
 #include <string_view>

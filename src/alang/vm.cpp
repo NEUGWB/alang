@@ -160,7 +160,8 @@ std::string value_text(const Value& v) {
             std::snprintf(buffer, sizeof(buffer), "type=float %f", v.as_float());
             return buffer;
         case ValueType::Function:
-            std::snprintf(buffer, sizeof(buffer), "type=function function@%llu", (unsigned long long)v.as_function());
+            std::snprintf(buffer, sizeof(buffer), "type=function function@%llu",
+                (unsigned long long)v.function_entry());
             return buffer;
         case ValueType::CFunction:
             std::snprintf(buffer, sizeof(buffer), "type=cfunction cfunction@0x%llx",
@@ -194,7 +195,7 @@ std::string print_text(const Value& value) {
             return buffer;
         case ValueType::Function:
             std::snprintf(buffer, sizeof(buffer), "function@%llu",
-                static_cast<unsigned long long>(value.as_function()));
+                static_cast<unsigned long long>(value.function_entry()));
             return buffer;
         case ValueType::CFunction:
             std::snprintf(buffer, sizeof(buffer), "cfunction@0x%llx",
@@ -523,351 +524,6 @@ int builtin_call(VM& vm) {
     return 1;
 }
 
-const char* op_name(Op op) {
-    switch (op) {
-        case Op::Move:
-            return "Move";
-        case Op::LoadConst:
-            return "LoadConst";
-        case Op::LoadInt:
-            return "LoadInt";
-        case Op::Add:
-            return "Add";
-        case Op::Sub:
-            return "Sub";
-        case Op::Mul:
-            return "Mul";
-        case Op::Div:
-            return "Div";
-        case Op::IDiv:
-            return "IDiv";
-        case Op::Mod:
-            return "Mod";
-        case Op::BitAnd:
-            return "BitAnd";
-        case Op::BitOr:
-            return "BitOr";
-        case Op::BitXor:
-            return "BitXor";
-        case Op::Shl:
-            return "Shl";
-        case Op::Shr:
-            return "Shr";
-        case Op::Positive:
-            return "Positive";
-        case Op::Negative:
-            return "Negative";
-        case Op::BitNot:
-            return "BitNot";
-        case Op::Not:
-            return "Not";
-        case Op::GetMember:
-            return "GetMember";
-        case Op::GetMemberConst:
-            return "GetMemberConst";
-        case Op::SetMember:
-            return "SetMember";
-        case Op::SetField:
-            return "SetField";
-        case Op::CallMember:
-            return "CallMember";
-        case Op::CallMemberVararg:
-            return "CallMemberVararg";
-        case Op::Eq:
-            return "Eq";
-        case Op::Ne:
-            return "Ne";
-        case Op::Lt:
-            return "Lt";
-        case Op::Le:
-            return "Le";
-        case Op::Gt:
-            return "Gt";
-        case Op::Ge:
-            return "Ge";
-        case Op::Is:
-            return "Is";
-        case Op::Jump:
-            return "Jump";
-        case Op::TestFalse:
-            return "TestFalse";
-        case Op::TestTrue:
-            return "TestTrue";
-        case Op::MakeClosure:
-            return "MakeClosure";
-        case Op::MakeClass:
-            return "MakeClass";
-        case Op::SetClassBase:
-            return "SetClassBase";
-        case Op::NewObject:
-            return "NewObject";
-        case Op::MakePlainObject:
-            return "MakePlainObject";
-        case Op::GetUpvalue:
-            return "GetUpvalue";
-        case Op::SetUpvalue:
-            return "SetUpvalue";
-        case Op::CloseUpvalues:
-            return "CloseUpvalues";
-        case Op::GetGlobal:
-            return "GetGlobal";
-        case Op::GetGlobalConst:
-            return "GetGlobalConst";
-        case Op::GetVararg:
-            return "GetVararg";
-        case Op::Call:
-            return "Call";
-        case Op::CallValue:
-            return "CallValue";
-        case Op::CallValueVararg:
-            return "CallValueVararg";
-        case Op::PrepareIterator:
-            return "PrepareIterator";
-        case Op::CallIterator:
-            return "CallIterator";
-        case Op::TestNoResults:
-            return "TestNoResults";
-        case Op::AdjustResults:
-            return "AdjustResults";
-        case Op::Ret:
-            return "Ret";
-        case Op::ReturnValue:
-            return "ReturnValue";
-        case Op::ReturnVararg:
-            return "ReturnVararg";
-        case Op::YieldValue:
-            return "YieldValue";
-        case Op::YieldVararg:
-            return "YieldVararg";
-        case Op::Halt:
-            return "Halt";
-    }
-    return "?";
-}
-
-void dump_function(const FunctionPrototype& prototype, std::size_t function, std::FILE* output) {
-    std::fprintf(output, "\n=== P%zu constants (%zu) ===\n", function, prototype.constants.size());
-    for (std::size_t i = 0; i < prototype.constants.size(); ++i) {
-        const std::string text = value_text(prototype.constants[i]);
-        std::fprintf(output, "K%-3zu %s\n", i, text.c_str());
-    }
-
-    std::fprintf(output, "\n=== P%zu bytecode (%zu instructions) ===\n", function, prototype.code.size());
-    for (std::size_t pc = 0; pc < prototype.code.size(); ++pc) {
-        const Instruction instruction = prototype.code[pc];
-        const Op op = GET_OP(instruction);
-        const int a = GET_A(instruction);
-        const int b = GET_B(instruction);
-        const int c = GET_C(instruction);
-        const int bx = GET_Bx(instruction);
-        const int ax = GET_Ax(instruction);
-        const unsigned line = pc < prototype.lines.size() ? prototype.lines[pc] : 0;
-        std::fprintf(output, "%04zu  %08X  line=%-5u %-17s ", pc, static_cast<unsigned>(instruction), line,
-            op_name(op));
-
-        switch (op) {
-            case Op::Move:
-                std::fprintf(output, "r%d, r%d", a, b);
-                break;
-            case Op::LoadConst:
-                std::fprintf(output, "r%d, K%d", a, bx);
-                break;
-            case Op::LoadInt:
-                std::fprintf(output, "r%d, %d", a, bx);
-                break;
-            case Op::Add:
-            case Op::Sub:
-            case Op::Mul:
-            case Op::Div:
-            case Op::IDiv:
-            case Op::Mod:
-            case Op::BitAnd:
-            case Op::BitOr:
-            case Op::BitXor:
-            case Op::Shl:
-            case Op::Shr:
-            case Op::Eq:
-            case Op::Ne:
-            case Op::Lt:
-            case Op::Le:
-            case Op::Gt:
-            case Op::Ge:
-            case Op::Is:
-                std::fprintf(output, "r%d, r%d, r%d", a, b, c);
-                break;
-            case Op::Positive:
-            case Op::Negative:
-            case Op::BitNot:
-            case Op::Not:
-                std::fprintf(output, "r%d, r%d", a, b);
-                break;
-            case Op::GetMember:
-                std::fprintf(output, "r%d, r%d, name=r%d", a, b, c);
-                break;
-            case Op::GetMemberConst:
-                std::fprintf(output, "r%d, K%d", a, bx);
-                break;
-            case Op::SetMember:
-                std::fprintf(output, "r%d, r%d, name=r%d", a, b, c);
-                break;
-            case Op::SetField:
-                std::fprintf(output, "r%d, r%d, key=r%d", a, b, c);
-                break;
-            case Op::CallMember:
-                std::fprintf(output, "base=r%d, name=r%d, nargs=%d", a, b, c);
-                break;
-            case Op::CallMemberVararg:
-                std::fprintf(output, "base=r%d, name=r%d, fixed=%d", a, b, c);
-                break;
-            case Op::Jump:
-                std::fprintf(output, "%d", ax);
-                break;
-            case Op::TestFalse:
-            case Op::TestTrue:
-                std::fprintf(output, "r%d", a);
-                break;
-            case Op::MakeClosure:
-                std::fprintf(output, "r%d, P%d", a, bx);
-                break;
-            case Op::MakeClass:
-                std::fprintf(output, "r%d, C%d", a, bx);
-                break;
-            case Op::SetClassBase:
-            case Op::NewObject:
-                std::fprintf(output, "r%d, r%d", a, b);
-                break;
-            case Op::MakePlainObject:
-                std::fprintf(output, "r%d", a);
-                break;
-            case Op::GetUpvalue:
-                std::fprintf(output, "r%d, U%d", a, b);
-                break;
-            case Op::SetUpvalue:
-                std::fprintf(output, "U%d, r%d", a, b);
-                break;
-            case Op::CloseUpvalues:
-                std::fprintf(output, "r%d+", a);
-                break;
-            case Op::GetGlobal:
-                std::fprintf(output, "r%d, name=r%d", a, b);
-                break;
-            case Op::GetGlobalConst:
-                std::fprintf(output, "r%d, K%d", a, bx);
-                break;
-            case Op::GetVararg:
-                std::fprintf(output, "r%d, vararg[%d]", a, b);
-                break;
-            case Op::Call:
-                std::fprintf(output, "nargs=%d, target=%d", a, bx);
-                break;
-            case Op::CallValue:
-                std::fprintf(output, "base=r%d, function=r%d, nargs=%d", a, b, c);
-                break;
-            case Op::CallValueVararg:
-                std::fprintf(output, "base=r%d, function=r%d, fixed=%d", a, b, c);
-                break;
-            case Op::PrepareIterator:
-                std::fprintf(output, "iterator=r%d, callable=r%d", a, b);
-                break;
-            case Op::CallIterator:
-                std::fprintf(output, "base=r%d, iterator=r%d, callable=r%d", a, b, c);
-                break;
-            case Op::TestNoResults:
-                std::fprintf(output, "base=r%d", a);
-                break;
-            case Op::AdjustResults:
-                std::fprintf(output, "base=r%d, count=%d", a, b);
-                break;
-            case Op::Ret:
-                std::fprintf(output, "nret=%d", a);
-                break;
-            case Op::ReturnValue:
-            case Op::ReturnVararg:
-            case Op::YieldValue:
-            case Op::YieldVararg:
-                std::fprintf(output, "base=r%d, count=%d", a, b);
-                break;
-            case Op::Halt:
-                break;
-        }
-        std::fputc('\n', output);
-    }
-}
-
-void dump_bytecode(const CompiledUnit& unit, std::FILE* output) {
-    std::fprintf(output, "=== source %s ===\n", unit.source_name.empty() ? "<unknown>" : unit.source_name.c_str());
-    std::fprintf(output, "=== function prototypes (%zu) ===\n", unit.function_prototypes.size());
-    for (std::size_t i = 0; i < unit.function_prototypes.size(); ++i) {
-        const FunctionPrototype& prototype = unit.function_prototypes[i];
-        const char* name = prototype.name.empty() ? (i == 0 ? "<chunk>" : "<anonymous>") : prototype.name.c_str();
-        std::fprintf(output, "P%-3zu name=%s entry=%llu arity=%zu stack=%zu variadic=%s upvalues=%zu code=%zu", i, name,
-            static_cast<unsigned long long>(prototype.entry), prototype.arity, prototype.stack_size,
-            prototype.variadic ? "true" : "false", prototype.upvalues.size(), prototype.code.size());
-        for (const UpvalueDescriptor& upvalue : prototype.upvalues) {
-            std::fprintf(output, " [%s:%u:%s]", upvalue.from_local ? "local" : "upvalue",
-                static_cast<unsigned>(upvalue.index), upvalue.name.empty() ? "?" : upvalue.name.c_str());
-        }
-        std::fputc('\n', output);
-    }
-
-    std::fprintf(output, "\n=== class prototypes (%zu) ===\n", unit.class_prototypes.size());
-    for (std::size_t i = 0; i < unit.class_prototypes.size(); ++i) {
-        const ClassPrototype& prototype = unit.class_prototypes[i];
-        std::fprintf(output, "C%-3zu name=%s methods=%zu\n", i, prototype.name.c_str(), prototype.methods.size());
-        for (const ClassMethodPrototype& method : prototype.methods) {
-            std::fprintf(output, "      method %s prototype=%zu\n", method.name.c_str(), method.function_prototype);
-        }
-    }
-
-    for (std::size_t i = 0; i < unit.function_prototypes.size(); ++i) {
-        dump_function(unit.function_prototypes[i], i, output);
-    }
-    std::fputc('\n', output);
-}
-
-void dump_bytecode(const VM& vm, std::FILE* output) {
-    std::fprintf(output, "=== globals (%zu) ===\n", vm.globals.size());
-    for (const auto& global : vm.globals) {
-        const std::string name = print_text(global.first);
-        const std::string value = value_text(global.second);
-        std::fprintf(output, "%s = %s\n", name.c_str(), value.c_str());
-    }
-
-    const CompiledUnit* unit = vm.host_unit;
-    for (auto it = vm.current_thread()->stack.rbegin(); it != vm.current_thread()->stack.rend(); ++it) {
-        if (it->is_bytecode_function()) {
-            unit = it->as_closure()->unit;
-            break;
-        }
-    }
-    if (unit != nullptr) {
-        std::fputc('\n', output);
-        dump_bytecode(*unit, output);
-    }
-}
-
-void CompiledUnit::trace(GarbageCollector& collector) {
-    collector.mark(source_name);
-    for (const FunctionPrototype& prototype : function_prototypes) {
-        collector.mark(prototype.name);
-        for (const LocalDebugInfo& local : prototype.locals) {
-            collector.mark(local.name);
-        }
-        for (const UpvalueDescriptor& upvalue : prototype.upvalues) {
-            collector.mark(upvalue.name);
-        }
-        for (const Value& constant : prototype.constants) {
-            collector.mark(constant);
-        }
-    }
-    for (const ClassPrototype& prototype : class_prototypes) {
-        collector.mark(prototype.name);
-        for (const ClassMethodPrototype& method : prototype.methods) {
-            collector.mark(method.name);
-        }
-    }
-}
-
 VM::VM()
     : gc(*this), host_unit(gc.allocate<CompiledUnit>()), code(host_unit->function_prototypes.front().code),
       constants(host_unit->function_prototypes.front().constants), function_prototypes(host_unit->function_prototypes),
@@ -1042,7 +698,7 @@ void VM::remove_host_root(const Value* value) noexcept {
 }
 
 void VM::retain_host_value(const Value& value) {
-    if (!value.is_object()) {
+    if (!value.is_gc_object()) {
         return;
     }
     const auto found = std::find_if(retained_host_values.begin(), retained_host_values.end(),
@@ -1053,7 +709,7 @@ void VM::retain_host_value(const Value& value) {
 }
 
 void VM::release_host_value(const Value& value) noexcept {
-    if (!value.is_object()) {
+    if (!value.is_gc_object()) {
         return;
     }
     const auto found = std::find_if(retained_host_values.begin(), retained_host_values.end(),
@@ -2633,7 +2289,7 @@ void VM::run_until(std::size_t call_depth) {
                 auto root = gc.root(class_object);
                 for (const ClassMethodPrototype& method : prototype.methods) {
                     ClosureObject* closure = instantiate_closure(active_unit, method.function_prototype);
-                    class_object->add_method(method.name, closure);
+                    class_object->set_method(method.name, closure);
                 }
 
                 Value value = Value::from_class(class_object);

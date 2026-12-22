@@ -2,6 +2,7 @@
 
 #include "alang/compiler.h"
 #include "alang/debug.h"
+#include "alang/vm.h"
 #include "stdlib/stdlib.h"
 
 #include <cstdio>

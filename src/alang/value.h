@@ -198,7 +198,7 @@ public:
     bool is_field_object() const noexcept { return is_class() || is_dynamic_object(); }
 
     // 是否是 GC 堆对象类型
-    bool is_object() const noexcept {
+    bool is_gc_object() const noexcept {
         return type == ValueType::Function || type == ValueType::CFunction || type == ValueType::String ||
                type == ValueType::Class || type == ValueType::Object || type == ValueType::PlainObject;
     }
@@ -220,7 +220,7 @@ public:
     }
 
     ClosureObject* as_closure() const noexcept;
-    std::uint64_t as_function() const noexcept;
+    std::uint64_t function_entry() const noexcept;
     CFunction as_c_function() const noexcept;
 
     StringObject* as_string() const noexcept {
@@ -237,7 +237,7 @@ public:
     FieldObject* as_field_object() const noexcept;
 
     Object* as_object() const noexcept {
-        assert(is_object());
+        assert(is_gc_object());
         return read_payload<Object*>();
     }
 };
@@ -435,6 +435,8 @@ struct FieldObject : Object {
     const Value* find_metamethod(MetaMethod method) const;
     bool set_field(const Value& key, const Value& value);
     bool set_field(const StringValue& name, const Value& value);
+    // Own fields only. False means absent or frozen; null remains a present field.
+    bool erase_field(const Value& key);
     void set_field_unchecked(const Value& key, const Value& value);
     void set_field_unchecked(const StringValue& name, const Value& value);
 };
@@ -452,7 +454,7 @@ struct ClassObject : FieldObject {
     bool set_base(ClassObject* value) noexcept;
     bool inherits_from(const ClassObject* value) const noexcept;
     bool can_use_new() const noexcept;
-    void add_method(const StringValue& name, ClosureObject* closure);
+    void set_method(const StringValue& name, ClosureObject* closure);
     ClosureObject* find_method(const StringValue& name) const;
     ClosureObject* find_method(std::string_view name) const;
     template <std::size_t Size> ClosureObject* find_method(const char (&name)[Size]) const {

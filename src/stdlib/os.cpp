@@ -1,5 +1,8 @@
 #include "stdlib/os.h"
 
+#include "alang/native.h"
+#include "alang/vm.h"
+
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
@@ -76,12 +79,6 @@ void filesystem_error(VM& vm, const char* function, std::string_view action, con
         message += error.message();
     }
     os_runtime_error(vm, function, message);
-}
-
-void add_os_function(VM& vm, ClassObject& os, const char* name, CFunction function, std::size_t arity) {
-    Value callable = vm.make_c_function(function, arity);
-    auto callable_root = vm.gc.root(callable);
-    os.set_field(vm.make_string_value(name), callable);
 }
 
 int builtin_os_exit(VM& vm) {
@@ -402,20 +399,20 @@ void register_os(VM& vm) {
     auto os_root = vm.gc.root(os_value);
     ClassObject& os = *os_value.as_class();
 
-    add_os_function(vm, os, "exit", builtin_os_exit, 1);
-    add_os_function(vm, os, "exec", builtin_os_exec, 1);
-    add_os_function(vm, os, "getenv", builtin_os_getenv, 1);
-    add_os_function(vm, os, "cwd", builtin_os_cwd, 0);
-    add_os_function(vm, os, "exists", builtin_os_exists, 1);
-    add_os_function(vm, os, "stat", builtin_os_stat, 1);
-    add_os_function(vm, os, "listdir", builtin_os_listdir, 1);
-    add_os_function(vm, os, "mkdir", builtin_os_mkdir, 1);
-    add_os_function(vm, os, "remove", builtin_os_remove, 1);
-    add_os_function(vm, os, "rename", builtin_os_rename, 2);
-    add_os_function(vm, os, "base", builtin_os_path_part<&std::filesystem::path::filename>, 1);
-    add_os_function(vm, os, "dir", builtin_os_path_part<&std::filesystem::path::parent_path>, 1);
-    add_os_function(vm, os, "ext", builtin_os_path_part<&std::filesystem::path::extension>, 1);
-    add_os_function(vm, os, "join", builtin_os_join, 1);
+    set_native_function(vm, os, "exit", builtin_os_exit, 1);
+    set_native_function(vm, os, "exec", builtin_os_exec, 1);
+    set_native_function(vm, os, "getenv", builtin_os_getenv, 1);
+    set_native_function(vm, os, "cwd", builtin_os_cwd, 0);
+    set_native_function(vm, os, "exists", builtin_os_exists, 1);
+    set_native_function(vm, os, "stat", builtin_os_stat, 1);
+    set_native_function(vm, os, "listdir", builtin_os_listdir, 1);
+    set_native_function(vm, os, "mkdir", builtin_os_mkdir, 1);
+    set_native_function(vm, os, "remove", builtin_os_remove, 1);
+    set_native_function(vm, os, "rename", builtin_os_rename, 2);
+    set_native_function(vm, os, "base", builtin_os_path_part<&std::filesystem::path::filename>, 1);
+    set_native_function(vm, os, "dir", builtin_os_path_part<&std::filesystem::path::parent_path>, 1);
+    set_native_function(vm, os, "ext", builtin_os_path_part<&std::filesystem::path::extension>, 1);
+    set_native_function(vm, os, "join", builtin_os_join, 1);
     const char separator = static_cast<char>(std::filesystem::path::preferred_separator);
     os.set_field(vm.make_string_value("separator"), vm.make_string(std::string_view(&separator, 1)));
     os.frozen = true;

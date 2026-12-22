@@ -469,7 +469,7 @@ Object 保存自己的 fields，并保留其最具体的 Class；fields 和 meth
 
 Class 值可以按名称读取 method Closure。`Base.method` 得到普通 Function，`Base.method(object, arguments)` 不会再次注入 receiver；它和动态调用 `object.method(arguments)` 进入函数后的参数布局完全相同。这样可以明确调用某一祖先实现，也可以先把 method 赋给变量再调用。Class 上的 method 查找同样沿继承链进行，例如 `Child.method` 可以取得最近祖先提供的实现。当前不实现 `super`；若要调用指定基类实现，基类名必须按普通词法规则在当前作用域可见。继承链只保存 ClassObject 指针，不会把所有祖先类名隐式注入派生类或模块的名称空间；未来跨模块代码需要显式导入对应类名。
 
-调用对象字段前，VM 会先沿完整继承链检查是否存在同名 Class method。若存在，该字段就是对象级 method override，优先于 Class 链并在调用时注入 Object；否则它是普通 callback，只接收括号内的显式参数。这使 `object.method = replacement` 可以只覆盖一个 Object 的继承方法，同时保留 `object.callback = callback` 的普通函数语义。覆盖方法的闭包需要把 receiver 声明为自己的第一个形参，例如 `fun replacement(self, value) { ... }`。字段也可以保存带 `__call` 的对象；作为普通 callback 时，`__call` 接收 callable 对象自身和显式参数；覆盖 method 时，在两者之间再传入 method receiver。不可调用字段即使与继承方法同名也会遮蔽它，并在调用时报告“成员不可调用”。Class 静态字段和 `__get` 返回值同样支持 callable 对象，不额外注入 Class 或被访问对象。脚本成员调用与 C++ `Runtime::call_method` 共用这套解析规则。
+调用对象字段前，VM 会先沿完整继承链检查是否存在同名 Class method。若存在，该字段就是对象级 method override，优先于 Class 链并在调用时注入 Object；否则它是普通 callback，只接收括号内的显式参数。这使 `object.method = replacement` 可以只覆盖一个 Object 的继承方法，同时保留 `object.callback = callback` 的普通函数语义。覆盖方法的闭包需要把 receiver 声明为自己的第一个形参，例如 `fun replacement(self, value) { ... }`。字段也可以保存带 `__call` 的对象；作为普通 callback 时，`__call` 接收 callable 对象自身和显式参数；覆盖 method 时，在两者之间再传入 method receiver。不可调用字段即使与继承方法同名也会遮蔽它，并在调用时报告“成员不可调用”。Class 静态字段和 `__get` 返回值同样支持 callable 对象，不额外注入 Class 或被访问对象。脚本成员调用与 C++ `Runtime::call_member` 共用这套解析规则。
 
 Object 可以通过名为 `__call` 的字段变成可调用值。执行 `object(arguments)` 时，VM 先查对象自身的 `fields["__call"]`，再按“当前 Class → base”顺序查找 Class fields；不查询 Class methods。命中的值必须是 Function 或 CFunction，VM 自动形成 `[object, argument1, ...]` 参数序列，因此 `__call` 的第一个固定形参是 receiver，变参版本的第一个 `...` 值也是 receiver。对象自己的同名字段会遮蔽 Class field，即使它不是函数也不会继续向父类回退，而是报告运行时错误。该协议沿用普通调用的固定参数补齐、变参展开和多返回值规则，也适用于 C++ embedding API 发起的调用。
 
@@ -608,7 +608,9 @@ alang 的 Int 是有符号 64 位，因此 `u8/u16/u32` 都能完整表示，`u6
 
 每个通过运行时标准入口创建的 Class 都有静态函数字段 `inherits`，用 `Child.inherits(Base)` 判断 Child 是否等于或派生自 Base；它只检查 Class 继承关系，不检查普通值。该字段是捕获所属 Class 的普通 CFunction，不接收隐式 receiver，参数必须是一个 Class。脚本定义、内置注册和嵌入 API 创建 Class 时都统一使用 `VM::make_class`，从而保证该字段存在；底层原生扩展也应使用此入口，而不是直接 `allocate<ClassObject>`。
 
-`src/stdlib/array.h` 提供可选的原生 Class `array`。裸 `VM` 不认识数组；宿主应在编译使用数组的脚本前显式执行 `register_array(vm)`，或通过 `register_standard_library(vm)` 加载当前实现的全部标准库，由扩展自行向 globals 注册类型，不修改 VM 实现。数组由 `array.create(values...)` 创建，初始元素按实参顺序保存，零参数时仍创建空数组；`array.from(iterable)` 依照统一迭代器协议把每轮第一个返回值收集到新数组。实例提供 `push(value)`、`extend(iterable)`、`pop()`、`set(index, value)`、`get(index)`、`size()`、`find(value)`、`find_if(predicate)`、`insert(index, value)`、`remove_at(index)`、`remove_if(predicate)`、`resize(size)`、`clear()`、`tostring()`、`sort([less])` 和 `sort_by(key)`。`push`、`extend`、`insert` 原地修改且不返回值；`extend` 接受任意 iterable，自身扩展自身时复制调用开始时的元素；`pop` 删除并返回末尾元素，空数组上调用会报错；`remove_at(index)` 按下标删除并返回指定元素；`remove_if(predicate)` 删除所有谓词为真的元素并返回删除数量。`find(value)` 使用 `==` 查找，`find`、`find_if` 都返回首个匹配元素的 0 基下标，未找到返回 `null`；predicate 接收一个元素，其第一个返回值按普通布尔转换规则处理，零返回值等价于 `null`。`find_if` 和 `remove_if` 的 predicate 及 `find` 的相等比较元方法不得改变数组长度。`insert` 的合法下标范围是 `0..size`，其余基于元素的下标要求是范围内的非负 `Int`。`set` 只替换已有元素，追加使用 `push`。`resize` 缩小时释放被移除的值，扩大时用 `null` 填充新位置。`tostring()` 返回 `[value1, value2]` 形式的浅层字符串，各元素使用与 `print` 相同的表示；嵌套 Array 暂不递归展开，后续可改为统一的字符串转换元方法。`sort()` 使用语言的 `<` 比较规则原地升序排列，`sort(less)` 则调用 `less(left, right)` 判断前者是否应排在后者之前，因此可以定义降序或其他顺序；`sort_by(key)` 先按原顺序对每个元素恰好调用一次 `key(value)`，缓存其第一个返回值，再使用这些 key 的 `<` 做排序，适合计算成本较高的映射。三种形式底层都使用 `std::stable_sort`，在比较规则或 key 下等价的元素保持原有先后顺序；key 函数不得改变数组长度。Array 自身实现 `==`、`<` 和 `<=` 元方法：相等比较要求长度相同且元素逐项 `==`，顺序比较逐项使用元素的 `<`，等价前缀之后由长度决定，因此 `!=`、`>` 和 `>=` 也自然获得字典序语义；与非 Array 比较是否相等为 `false`，顺序比较则报错。数组可保存任意 `Value`，变量复制数组时共享同一实例。Array 原生实现 `__iter`，所以可以直接写 `for value in arrayValue { ... }`；每次进入循环都会创建独立的 CFunction iterator closure，其 closed upvalue 保存目标 Array 和从 0 开始的当前下标，因此嵌套遍历互不干扰，数组中的真实 `null` 也会正常产出。`array.create` 与 `array.from` 是 Class 静态 CFunction 字段，不接收 receiver；其余操作是实例 method，VM 会把 Array Object 放入参数 0。原生实例沿用普通 Object 的成员分派，但由宿主派生的 `ArrayObject` 保存实际数据；`new array` 会在运行时报错，避免生成不带原生存储的普通 `ObjectInstance`。
+`src/stdlib/array.h` 提供可选的原生 Class `array`。裸 `VM` 不认识数组；宿主应在编译使用数组的脚本前显式执行 `register_array(vm)`，或通过 `register_standard_library(vm)` 加载当前实现的全部标准库，由扩展自行向 globals 注册类型，不修改 VM 实现。数组由 `array.create(values...)` 创建，初始元素按实参顺序保存，零参数时仍创建空数组；`array.from(iterable)` 依照统一迭代器协议把每轮第一个返回值收集到新数组。实例提供 `push(value)`、`extend(iterable)`、`pop()`、`set(index, value)`、`get(index)`、`size()`、`find(value)`、`find_if(predicate)`、`insert(index, value)`、`remove_at(index)`、`remove_if(predicate)`、`resize(size)`、`clear()`、`to_string()`、`sort([less])` 和 `sort_by(key)`。`push`、`extend`、`insert` 原地修改且不返回值；`extend` 接受任意 iterable，自身扩展自身时复制调用开始时的元素；`pop` 删除并返回末尾元素，空数组上调用会报错；`remove_at(index)` 按下标删除并返回指定元素；`remove_if(predicate)` 删除所有谓词为真的元素并返回删除数量。`find(value)` 使用 `==` 查找，`find`、`find_if` 都返回首个匹配元素的 0 基下标，未找到返回 `null`；predicate 接收一个元素，其第一个返回值按普通布尔转换规则处理，零返回值等价于 `null`。`find_if` 和 `remove_if` 的 predicate 及 `find` 的相等比较元方法不得改变数组长度。`insert` 的合法下标范围是 `0..size`，其余基于元素的下标要求是范围内的非负 `Int`。`set` 只替换已有元素，追加使用 `push`。`resize` 缩小时释放被移除的值，扩大时用 `null` 填充新位置。`to_string()` 返回 `[value1, value2]` 形式的浅层字符串，各元素使用与 `print` 相同的表示；嵌套 Array 暂不递归展开，后续可改为统一的字符串转换元方法。`sort()` 使用语言的 `<` 比较规则原地升序排列，`sort(less)` 则调用 `less(left, right)` 判断前者是否应排在后者之前，因此可以定义降序或其他顺序；`sort_by(key)` 先按原顺序对每个元素恰好调用一次 `key(value)`，缓存其第一个返回值，再使用这些 key 的 `<` 做排序，适合计算成本较高的映射。三种形式底层都使用 `std::stable_sort`，在比较规则或 key 下等价的元素保持原有先后顺序；key 函数不得改变数组长度。Array 自身实现 `==`、`<` 和 `<=` 元方法：相等比较要求长度相同且元素逐项 `==`，顺序比较逐项使用元素的 `<`，等价前缀之后由长度决定，因此 `!=`、`>` 和 `>=` 也自然获得字典序语义；与非 Array 比较是否相等为 `false`，顺序比较则报错。数组可保存任意 `Value`，变量复制数组时共享同一实例。Array 原生实现 `__iter`，所以可以直接写 `for value in arrayValue { ... }`；每次进入循环都会创建独立的 CFunction iterator closure，其 closed upvalue 保存目标 Array 和从 0 开始的当前下标，因此嵌套遍历互不干扰，数组中的真实 `null` 也会正常产出。`array.create` 与 `array.from` 是 Class 静态 CFunction 字段，不接收 receiver；其余操作是实例 method，VM 会把 Array Object 放入参数 0。原生实例沿用普通 Object 的成员分派，但由宿主派生的 `ArrayObject` 保存实际数据；`new array` 会在运行时报错，避免生成不带原生存储的普通 `ObjectInstance`。
+
+Array 的 `a[index]`/`a[index] = value` 通过原生 `__get/__set` 访问元素，编译器和 VM 不依赖 Array，也没有新增指令。Int key 必须在 `0..size-1`，负数和越界报错；写入不追加。非整数 key 保留普通动态字段语义（包括 Float key，`0.0` 不作为下标 0）。原始 fields/methods 仍优先：`object.raw_set(a, 0, value)` 可以显式建立遮蔽元素的字段，删除后恢复元素访问；`object.has/keys/items` 只处理这些 fields，不枚举 Array 元素。冻结 Array 会拒绝下标赋值，现有 `push/set/resize` 等原生方法仍按原先规则操作内部存储，`freeze` 不表示深度冻结原生容器。C++ 可在 `stdlib/array.h` 使用 `make_array(vm)`、`as_array(value)`，Bytes 的同等入口是 `make_bytes(vm, size, byte_order)`、`as_bytes(value)`；返回 Value 在跨后续 GC 分配前需显式保活。
 
 内置 Class `thread` 使用相同的原生 Object 扩展方式，但由 VM 自动注册。`thread.create(function)` 接收字节码 closure 或 CFunction，并返回持有该入口函数的 Thread Object；`thread.current()` 返回正在执行调用的 Thread Object，在顶层代码中是 main thread，在 worker 入口及其普通函数调用中是该 worker。对应的 C++ API 是 `VM::current_thread()`。`new thread` 不合法。Ready Thread 的第一次 `threadObject.run(arguments...)` 把所有显式实参转交入口函数；执行到 `yield` 时，本次 `run` 得到 yield 的零个、一个或多个值，Thread 保留完整调用栈并进入 `Suspended`。对 Suspended Thread 执行无参 `run()` 会继续运行，最终入口函数 `return` 的值由最后一次 `run` 得到，状态进入 `Dead`。嵌套 `run` 返回后，`thread.current()` 会重新指向调用方。Dead 或正在 Running 的 Thread 不能再次运行。
 
@@ -717,6 +719,29 @@ Class 分开保存两类成员：`fields` 是从 Class 值本身访问的动态�
 
 `object.create()` 创建一个不属于任何脚本 Class 的纯字段对象。它没有 `class_value`、继承链或 methods 表，不能用于 `new`；成员读取和赋值只操作自身 fields。字段仍可保存任意 Value，包括 Function 和 CFunction；`value.callback(arguments)` 把函数字段当普通 callback 调用，不注入 `value`。纯字段对象可以在自身 fields 中定义 `__get`、`__set`、`__call`、`__iter` 及运算元方法，这些协议仍显式接收对象本身。`object` global 是不可 `new` 的内建类型描述及 `create` 静态函数的承载者，不参与所创建对象的成员分派。纯字段对象适合模块导出、配置、记录和临时命名空间。
 
+`object` 同时提供对任意 FieldObject（Class、Class 实例、纯字段对象）的静态字段工具，避免与对象自身的同名字段冲突：
+
+| 接口 | 语义 |
+| --- | --- |
+| `object.has(obj, key)` | 自身 fields 是否包含 key，值为 null 也返回 true |
+| `object.raw_get(obj, key)` | 读取自身字段，不存在返回 null；用 has 区分缺失/null |
+| `object.raw_set(obj, key, value)` | 写入自身字段，返回 obj，冻结时出错 |
+| `object.erase(obj, key)` | 删除自身字段，返回是否删除；冻结时出错（包括不存在的 key） |
+| `object.keys(obj)` | 返回每次产出一个 key 的迭代函数 |
+| `object.items(obj)` | 返回每次产出 key、value 两个值的迭代函数 |
+
+这些工具不查继承链、不包含 methods，不触发 `__get/__set`。删除元方法也更新缺失缓存；删除自身的覆盖字段后可重新看到继承的行为。字段名仍可为任意 Value，沿用字段哈希的类型/值规则，不调用脚本相等元方法。
+
+`keys/items` 取得的是创建时的浅快照，顺序未指定；循环内可以修改或删除原对象字段。快照保存的对象引用由 GC 追踪，修改引用对象内部仍会被看到。`keys` 仅保活 key，`items` 保活 key 和 value；快照直到迭代函数被回收才释放。`null` key/value 正常产出，返回零个值才表示结束；不依赖 Array 扩展：
+
+```al
+var record = {.name: 'alang', .optional: null}
+for key, value in object.items(record) {
+    print(key)
+    object.erase(record, key)
+}
+```
+
 对象字面量直接创建纯字段对象，语法为 `{ ObjectFieldList? }`，字段之间用逗号分隔并允许末尾逗号：
 
 ```text
@@ -729,13 +754,13 @@ ObjectFieldList ::= ObjectField (',' ObjectField)* ','?
 
 动态下标使用 `object[key]` 读取、`object[key] = value` 写入，key 是任意可求值为 `Value` 的表达式。字符串 key 与点号成员共享同一个字段，例如 `object['name']` 与 `object.name` 互通；非字符串 key 只参与 fields 查找，不参与 Class method 名称查找。缺失字段仍按现有规则调用 `__get(self, key)` 或 `__set(self, key, value)`，传入的是未经转换的原始 key；冻结检查同样适用于下标赋值。Class 的非字符串静态字段沿单继承链读取，写入当前 Class 自身。`object[key]()` 先按普通下标取得值，再作为普通 callable 调用，不自动注入 receiver。编译器直接复用 `GetMember` 和 `SetMember`，点号访问继续使用字符串常量版本 `GetMemberConst`，没有增加方括号专用字节码。
 
-每个 `FieldObject` 都有内部 `frozen` 状态。global `freeze(object)` 将 Class、Class 实例或纯字段对象冻结，`unfreeze(object)` 将其解冻；两者都返回传入的同一个 Value，因此可以直接写 `var config = freeze({...})`。冻结是浅层的：它禁止新增字段和覆盖已有字段，并且在 `__set` 分派之前拒绝赋值，但不会递归冻结字段中引用的其他对象。解冻后可恢复普通字段写入。传入基础值或其他不含 fields 的值会产生运行时错误。原生对象由 VM 自己维护的内部状态不属于动态 fields，必要时可通过内部 unchecked 写入口更新。
+每个 `FieldObject` 都有内部 `frozen` 状态。global `freeze(object)` 将 Class、Class 实例或纯字段对象冻结，`unfreeze(object)` 将其解冻；两者都返回传入的同一个 Value，因此可以直接写 `var config = freeze({...})`。冻结是浅层的：它禁止新增、覆盖和删除字段，并且在 `__set` 分派之前拒绝赋值，但不会递归冻结字段中引用的其他对象。解冻后可恢复普通字段写入。传入基础值或其他不含 fields 的值会产生运行时错误。原生对象由 VM 自己维护的内部状态不属于动态 fields，必要时可通过内部 unchecked 写入口更新。
 
 VM 注册完成后会默认冻结所有内建 Class，包括基本类型、`object`、`string`、`thread`、`error` 和可选的 `array`，避免脚本意外覆盖内建静态字段；显式调用 `unfreeze` 仍可重新开放。运行错误产生的 Error Object 也是冻结的错误快照。用户定义的 Class、普通 Object、Array 实例和 Thread 实例不默认冻结：它们仍可承载脚本自己的动态字段，Array 与 Thread 的原生状态也继续由各自接口维护。
 
 Object 成员缺失时支持 `__get(self, name)` 和 `__set(self, name, value)` 元方法，两者必须是 Function 或 CFunction。读取严格按“Object field → Class method → Object `__get` field → Class 继承链中的 `__get` field”处理；字段即使显式保存 `null` 也算命中，不会调用 `__get`。调用缺失成员时先用相同规则取得值，再把它当普通 callback 调用，不额外注入 receiver。赋值会先直接覆盖已有 Object field；与 Class method 同名时仍直接创建 Object field 以遮蔽 method；只有全新名称才按“Object `__set` field → Class 继承链中的 `__set` field”调用 setter，没有 setter 时创建普通 Object field。Class 自身的静态成员读写不触发这两个实例元方法。
 
-所有元方法统一使用 `MetaMethod` 枚举，并在每个拥有 fields 的 Object 和 Class 上用一个 32 位位图缓存“该对象自己的 fields 中不存在某元方法”。查找 Class 元方法时逐层检查每个 Class 自己的缓存，因此运行时向任意基类加入元方法只需使该 Class 对应 bit 失效，不需要维护派生类反向列表。通过 `set_field` 写入元方法会自动清除相应的缺失 bit；缓存只记录不存在，不缓存函数地址。
+所有元方法统一使用 `MetaMethod` 枚举，并在每个拥有 fields 的 Object 和 Class 上用一个 32 位位图缓存“该对象自己的 fields 中不存在某元方法”。查找 Class 元方法时逐层检查每个 Class 自己的缓存，因此运行时向任意基类加入元方法只需使该 Class 对应 bit 失效，不需要维护派生类反向列表。通过 `set_field` 写入或 `erase_field` 删除元方法会自动清除相应的缺失 bit；缓存只记录不存在，不缓存函数地址。
 
 当前使用 STL 哈希表只是实现阶段的过渡方案。空表在 MSVC 下仍有显著的对象大小和默认构造分配成本；实测数据、自有开放寻址 hash map 的目标以及迁移约束记录在[实现路线图](roadmap.md#stl-空容器成本与自有-hash-map)中。
 
@@ -848,10 +873,15 @@ GC 根包括 VM 的 main/current thread、内置 thread Class、宿主 compiled 
 - `token.h/.cpp`：Token 定义与词法状态机；
 - `parser.h/.cpp`：AST 定义与语法分析；
 - `compiler.h/.cpp`：AST 到 VM 字节码的编译；
+- `bytecode.h/.cpp`：指令编码/解码、Op 和可读字节码输出；
+- `compiled_unit.h/.cpp`：函数/Class 原型、源码调试元数据、GC 编译单元；
 - `value.h/.cpp`：Value、闭包、对象和成员协议；
+- `object.h/.cpp`：自身字段操作与 GC 管理的快照迭代器；
+- `native.h/.cpp`：CFunction 参数/结果辅助和原生函数、方法注册；
+- `embed.h/.cpp`：借用宿主 VM 的高层 C++ Runtime；
 - `gc.h/.cpp`：对象分配、临时根与 mark-sweep；
 - `thread.h/.cpp`：独立的值栈、调用帧、open upvalue、错误与 Thread 生命周期；
-- `vm.h/.cpp`：指令格式、运行时接口和 VM 执行；
+- `vm.h/.cpp`：运行时接口和 VM 执行；
 - `stack.h/.cpp`：自管连续内存的运行时值栈、逻辑 top、容量预留与 GC 后按需收缩。
 
 `src/stdlib/` 当前包含 `array.h/.cpp` 原生数组扩展、`bytes.h/.cpp` 可变二进制缓冲区、`io.h/.cpp` 标准 C 文件接口、`math.h/.cpp` 数学与随机数接口、`os.h/.cpp` 进程与文件系统接口、`time.h/.cpp` 时间接口，以及 `stdlib.h/.cpp` 的 `register_standard_library(VM&)` 全量注册入口。未来标准库继续沿用独立 `register_xxx(VM&)` 和统一注册入口，核心 VM 不直接依赖具体扩展。

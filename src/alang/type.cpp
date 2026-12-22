@@ -1,5 +1,6 @@
 #include "alang/type.h"
 
+#include "alang/object.h"
 #include "alang/thread.h"
 #include "alang/vm.h"
 
@@ -59,17 +60,6 @@ int builtin_class_inherits(VM& vm) {
     }
 
     thread.stack.set_local(0, Value(source.as_class()->inherits_from(thread.stack.local(0).as_class())));
-    return 1;
-}
-
-int builtin_object_create(VM& vm) {
-    Thread& thread = *vm.current_thread();
-    if (thread.argument_count() != 0) {
-        type_runtime_error(vm, "object.create expects no arguments");
-        return 0;
-    }
-
-    thread.stack.set_local(0, Value::from_plain_object(vm.allocate<PlainObject>()));
     return 1;
 }
 
@@ -140,9 +130,7 @@ void register_types(VM& vm) {
     vm.class_class = create_type_class(vm, CLASS_TYPE_GLOBAL_NAME);
     vm.object_class = create_type_class(vm, OBJECT_TYPE_GLOBAL_NAME);
 
-    Value object_create = vm.make_c_function(builtin_object_create, 0);
-    auto object_create_root = vm.gc.root(object_create);
-    vm.object_class->set_field(vm.make_string_value("create"), object_create);
+    register_object(vm);
 
     ClassObject* type_classes[] = {
         vm.null_class,

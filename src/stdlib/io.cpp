@@ -1,5 +1,8 @@
 #include "stdlib/io.h"
 
+#include "alang/native.h"
+#include "alang/vm.h"
+
 #include "stdlib/bytes.h"
 
 #include <cerrno>
@@ -49,18 +52,6 @@ void io_system_error(VM& vm, const char* function, const char* action) {
         message += detail;
     }
     io_runtime_error(vm, function, message);
-}
-
-void add_native_class_member(VM& vm, ClassObject& class_value, const char* name, CFunction function, std::size_t arity,
-    bool is_method) {
-    Value callable = vm.make_c_function(function, arity);
-    auto root = vm.gc.root(callable);
-    const StringValue member_name = vm.make_string_value(name);
-    if (is_method) {
-        class_value.add_method(member_name, callable.as_closure());
-    } else {
-        class_value.set_field(member_name, callable);
-    }
 }
 
 IOFileObject* file_receiver(VM& vm, const char* method_name, bool allow_closed = false) {
@@ -411,15 +402,15 @@ void register_io(VM& vm) {
     auto file_type_root = vm.gc.root(file_type);
     ClassObject& file_class_value = *file_type.as_class();
 
-    add_native_class_member(vm, file_class_value, "close", builtin_file_close, 1, true);
-    add_native_class_member(vm, file_class_value, "flush", builtin_file_flush, 1, true);
-    add_native_class_member(vm, file_class_value, "read", builtin_file_read, 2, true);
-    add_native_class_member(vm, file_class_value, "write", builtin_file_write, 2, true);
-    add_native_class_member(vm, file_class_value, "seek", builtin_file_seek, 3, true);
-    add_native_class_member(vm, file_class_value, "tell", builtin_file_tell, 1, true);
-    add_native_class_member(vm, file_class_value, "eof", builtin_file_eof, 1, true);
-    add_native_class_member(vm, file_class_value, "error", builtin_file_error, 1, true);
-    add_native_class_member(vm, file_class_value, "clearerr", builtin_file_clearerr, 1, true);
+    set_native_method(vm, file_class_value, "close", builtin_file_close, 1);
+    set_native_method(vm, file_class_value, "flush", builtin_file_flush, 1);
+    set_native_method(vm, file_class_value, "read", builtin_file_read, 2);
+    set_native_method(vm, file_class_value, "write", builtin_file_write, 2);
+    set_native_method(vm, file_class_value, "seek", builtin_file_seek, 3);
+    set_native_method(vm, file_class_value, "tell", builtin_file_tell, 1);
+    set_native_method(vm, file_class_value, "eof", builtin_file_eof, 1);
+    set_native_method(vm, file_class_value, "error", builtin_file_error, 1);
+    set_native_method(vm, file_class_value, "clearerr", builtin_file_clearerr, 1);
     file_class_value.frozen = true;
 
     const StringValue io_name = vm.make_string_value(IO_GLOBAL_NAME);
@@ -428,7 +419,7 @@ void register_io(VM& vm) {
     auto io_type_root = vm.gc.root(io_type);
     ClassObject& io_class_value = *io_type.as_class();
 
-    add_native_class_member(vm, io_class_value, "open", builtin_io_open, 2, false);
+    set_native_function(vm, io_class_value, "open", builtin_io_open, 2);
     io_class_value.set_field(vm.make_string_value(IO_FILE_CLASS_FIELD_NAME), file_type);
     io_class_value.set_field(vm.make_string_value("seek_set"), Value(static_cast<std::int64_t>(SEEK_SET)));
     io_class_value.set_field(vm.make_string_value("seek_cur"), Value(static_cast<std::int64_t>(SEEK_CUR)));

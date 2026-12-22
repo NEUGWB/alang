@@ -62,7 +62,7 @@ void GarbageCollector::collect() {
 }
 
 void GarbageCollector::mark(const Value& value) {
-    if (value.is_object()) {
+    if (value.is_gc_object()) {
         mark(value.as_object());
     }
 }

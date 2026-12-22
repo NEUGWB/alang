@@ -1,5 +1,7 @@
 #include "stdlib/math.h"
 
+#include "alang/native.h"
+
 #include "alang/vm.h"
 
 #include <array>
@@ -360,19 +362,6 @@ int builtin_math_random_int(VM& vm) {
     return 1;
 }
 
-void add_math_function(VM& vm, ClassObject& math, const char* name, CFunction function, std::size_t arity) {
-    Value callable = vm.make_c_function(function, arity);
-    auto callable_root = vm.gc.root(callable);
-    math.set_field(vm.make_string_value(name), callable);
-}
-
-void add_random_function(VM& vm, ClassObject& math, const Value& state, const char* name, CFunction function,
-    std::size_t arity) {
-    Value callable = vm.make_c_function(function, arity, &state, 1);
-    auto callable_root = vm.gc.root(callable);
-    math.set_field(vm.make_string_value(name), callable);
-}
-
 } // namespace
 
 void register_math(VM& vm) {
@@ -382,34 +371,34 @@ void register_math(VM& vm) {
     auto math_root = vm.gc.root(math_value);
     ClassObject& math = *math_value.as_class();
 
-#define REGISTER_UNARY_FUNCTION(name, function) add_math_function(vm, math, #name, builtin_math_##name, 1);
+#define REGISTER_UNARY_FUNCTION(name, function) set_native_function(vm, math, #name, builtin_math_##name, 1);
     ALANG_MATH_UNARY_FUNCTIONS(REGISTER_UNARY_FUNCTION)
 #undef REGISTER_UNARY_FUNCTION
 
-#define REGISTER_BINARY_FUNCTION(name, function) add_math_function(vm, math, #name, builtin_math_##name, 2);
+#define REGISTER_BINARY_FUNCTION(name, function) set_native_function(vm, math, #name, builtin_math_##name, 2);
     ALANG_MATH_BINARY_FUNCTIONS(REGISTER_BINARY_FUNCTION)
 #undef REGISTER_BINARY_FUNCTION
 
-#define REGISTER_CLASSIFICATION_FUNCTION(name, function) add_math_function(vm, math, #name, builtin_math_##name, 1);
+#define REGISTER_CLASSIFICATION_FUNCTION(name, function) set_native_function(vm, math, #name, builtin_math_##name, 1);
     ALANG_MATH_CLASSIFICATION_FUNCTIONS(REGISTER_CLASSIFICATION_FUNCTION)
 #undef REGISTER_CLASSIFICATION_FUNCTION
 
-    add_math_function(vm, math, "abs", builtin_math_abs, 1);
-    add_math_function(vm, math, "min", builtin_math_fmin, 2);
-    add_math_function(vm, math, "max", builtin_math_fmax, 2);
-    add_math_function(vm, math, "fma", builtin_math_fma, 3);
-    add_math_function(vm, math, "clamp", builtin_math_clamp, 3);
-    add_math_function(vm, math, "frexp", builtin_math_frexp, 1);
-    add_math_function(vm, math, "modf", builtin_math_modf, 1);
-    add_math_function(vm, math, "ldexp", builtin_math_scale<false>, 2);
-    add_math_function(vm, math, "scalbn", builtin_math_scale<true>, 2);
-    add_math_function(vm, math, "ilogb", builtin_math_ilogb, 1);
+    set_native_function(vm, math, "abs", builtin_math_abs, 1);
+    set_native_function(vm, math, "min", builtin_math_fmin, 2);
+    set_native_function(vm, math, "max", builtin_math_fmax, 2);
+    set_native_function(vm, math, "fma", builtin_math_fma, 3);
+    set_native_function(vm, math, "clamp", builtin_math_clamp, 3);
+    set_native_function(vm, math, "frexp", builtin_math_frexp, 1);
+    set_native_function(vm, math, "modf", builtin_math_modf, 1);
+    set_native_function(vm, math, "ldexp", builtin_math_scale<false>, 2);
+    set_native_function(vm, math, "scalbn", builtin_math_scale<true>, 2);
+    set_native_function(vm, math, "ilogb", builtin_math_ilogb, 1);
 
     Value random_state_value = Value::from_instance(vm.allocate<RandomStateObject>(vm.object_class));
     auto random_state_root = vm.gc.root(random_state_value);
-    add_random_function(vm, math, random_state_value, "seed", builtin_math_seed, 1);
-    add_random_function(vm, math, random_state_value, "random", builtin_math_random, 0);
-    add_random_function(vm, math, random_state_value, "random_int", builtin_math_random_int, 2);
+    set_native_function(vm, math, "seed", builtin_math_seed, 1, &random_state_value, 1);
+    set_native_function(vm, math, "random", builtin_math_random, 0, &random_state_value, 1);
+    set_native_function(vm, math, "random_int", builtin_math_random_int, 2, &random_state_value, 1);
 
     math.set_field(vm.make_string_value("pi"), Value(3.141592653589793238462643383279502884));
     math.set_field(vm.make_string_value("e"), Value(2.718281828459045235360287471352662498));

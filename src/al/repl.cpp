@@ -1,6 +1,7 @@
 #include "al/repl.h"
 
 #include "alang/compiler.h"
+#include "alang/vm.h"
 #include "stdlib/stdlib.h"
 
 #include <cstdio>

@@ -1,6 +1,7 @@
 #include "alang/compiler.h"
 #include "alang/debug.h"
 #include "alang/loader.h"
+#include "alang/vm.h"
 #include "stdlib/array.h"
 #include "stdlib/bytes.h"
 #include "stdlib/io.h"
@@ -1398,7 +1399,7 @@ static void test_builtin_array() {
     assert(array_class->as_class()->find_field("create") != nullptr);
     assert(array_class->as_class()->find_field(ITER_METAMETHOD_NAME) != nullptr);
     assert(array_class->as_class()->find_method("resize") != nullptr);
-    assert(array_class->as_class()->find_method("tostring") != nullptr);
+    assert(array_class->as_class()->find_method("to_string") != nullptr);
     assert(array_class->as_class()->find_method("sort") != nullptr);
     assert(array_class->as_class()->find_method("sort_by") != nullptr);
     assert(array_class->as_class()->find_field("from") != nullptr);

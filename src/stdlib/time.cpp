@@ -1,5 +1,8 @@
 #include "stdlib/time.h"
 
+#include "alang/native.h"
+#include "alang/vm.h"
+
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -25,12 +28,6 @@ bool expect_arguments(VM& vm, const char* function, std::size_t expected) {
     time_runtime_error(vm, function,
         "expects " + std::to_string(expected) + (expected == 1 ? " argument" : " arguments"));
     return false;
-}
-
-void add_time_function(VM& vm, ClassObject& time, const char* name, CFunction function, std::size_t arity) {
-    Value callable = vm.make_c_function(function, arity);
-    auto callable_root = vm.gc.root(callable);
-    time.set_field(vm.make_string_value(name), callable);
 }
 
 ClassObject* time_class(VM& vm) {
@@ -240,10 +237,10 @@ void register_time(VM& vm) {
     auto time_type_root = vm.gc.root(time_type);
     ClassObject& time = *time_type.as_class();
 
-    add_time_function(vm, time, "now", builtin_time_now, 0);
-    add_time_function(vm, time, "local", builtin_time_convert<false>, 1);
-    add_time_function(vm, time, "gmt", builtin_time_convert<true>, 1);
-    add_time_function(vm, time, "format", builtin_time_format, 2);
+    set_native_function(vm, time, "now", builtin_time_now, 0);
+    set_native_function(vm, time, "local", builtin_time_convert<false>, 1);
+    set_native_function(vm, time, "gmt", builtin_time_convert<true>, 1);
+    set_native_function(vm, time, "format", builtin_time_format, 2);
     time.frozen = true;
     vm.define_global(TIME_GLOBAL_NAME, time_type);
 }

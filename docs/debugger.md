@@ -106,6 +106,7 @@ CFunction 不算作可进入的脚本帧。不过，如果 CFunction 同步回�
 ```cpp
 #include "alang/debug.h"
 #include "alang/embed.h"
+#include "alang/vm.h"
 
 alang::VM machine;
 alang::Runtime runtime(machine);
@@ -169,6 +170,8 @@ switch (debugger.read(command)) {
 
 ```cpp
 #include "alang/debug.h"
+
+#include "alang/vm.h"
 
 void instruction_hook(alang::VM&, alang::Thread& thread, void* context) {
     auto& io = *static_cast<alang::Debugger*>(context);

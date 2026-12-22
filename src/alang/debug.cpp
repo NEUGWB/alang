@@ -1,5 +1,7 @@
 #include "alang/debug.h"
 
+#include "alang/vm.h"
+
 #include <algorithm>
 #include <cctype>
 #include <charconv>

@@ -2,6 +2,53 @@
 
 本文说明如何用 C++ 函数向 alang 脚本提供原生能力，覆盖固定参数、变参、多返回值，以及 global、Class 静态字段和实例 method 的注册方式。完整的原生类型示例可参考 [`array.h`](../src/stdlib/array.h) 和 [`array.cpp`](../src/stdlib/array.cpp)。
 
+## 推荐入口：`alang/native.h`
+
+新的扩展可以用 `NativeCall` 简化参数检查与结果写回，不需要改变下面介绍的 CFunction ABI。它只借用当前调用，不拥有 VM，也不额外创建 GC 根；`name` 是借用的诊断名，需在本次函数调用期间有效，通常传字符串字面量。
+
+```cpp
+#include "alang/native.h"
+#include "alang/vm.h"
+
+int native_add(alang::VM& vm) {
+    alang::NativeCall call(vm, "native_add");
+    if (!call.expect_arguments(2) || !call.expect_type(0, alang::ValueType::Int) ||
+        !call.expect_type(1, alang::ValueType::Int)) {
+        return 0;
+    }
+    return call.return_value(alang::Value(call.argument(0).as_int() + call.argument(1).as_int()));
+}
+
+int native_swap(alang::VM& vm) {
+    alang::NativeCall call(vm, "native_swap");
+    if (!call.expect_arguments(2)) { return 0; }
+    return call.return_values({call.argument(1), call.argument(0)});
+}
+```
+
+- `argument_count()` 是实际实参数量，包括 method receiver。`argument(i)` 按值复制，缺少的参数返回 null；它不保存参数快照，写结果前仍应读完所需输入。
+- `expect_arguments(count)` 或 `expect_arguments(min, max)` 检查数量；失败设置脚本 Error 并返回 false。
+- `expect_type(i, type)` 检查 ValueType；String 同时接受短/长字符串，Function 同时接受脚本函数和 CFunction。
+- `instance<T>(i = 0)` 用 `dynamic_cast` 检查原生 `ObjectInstance` 派生类型；`field_object(i = 0)` 接受 Class、Class 实例和纯字段对象。不匹配时设置脚本 Error 并返回 nullptr。
+- `capture(i)`、`set_capture(i, value)` 读写当前 CFunction 的闭包捕获；越界属于扩展代码错误，抛出 `std::out_of_range`。
+- `return_value(v)` 返回一个值；`return_values({a, b})` 返回多个值；动态数量可用 `set_result(i, value)` 后返回数量；零返回值直接 `return 0`。
+- `return call.error(message)` 设置带函数名的脚本错误；不创建 NativeCall 时也可 `return native_error(vm, message)`。
+
+原生注册分为两个明确入口，不再用 bool 区分 field/method：
+
+```cpp
+// owner 可以是 Class 或任意 FieldObject；普通函数字段不自动注入 receiver。
+alang::set_native_function(vm, owner, "add", native_add, 2);
+// class_value 是 ClassObject；arity 包含自动注入的 receiver。
+alang::set_native_method(vm, class_value, "push", native_push, 2);
+// 最后两个参数可提供捕获数组，保存为 closed upvalue。
+alang::set_native_function(vm, owner, "next", native_next, 0, captures, capture_count);
+```
+
+两个入口都会覆盖同名成员，目标冻结时返回 false 且不修改；注册期间临时保活 owner、callable 和捕获值。注册结束后 owner 仍需由 global、VM 栈、其他可达对象或宿主 GC 根持有。所有 Value/Object 必须属于同一个 VM。`arity` 仍仅控制补 null 的参数槽，不代替数量检查。Array、Bytes、IO、Thread、String、Error、Math、OS 和 Time 已复用这些入口。
+
+`native.h` 只依赖 Value，不要求包含整个 VM。要创建 VM、分配对象或操作 GC 时显式包含 `alang/vm.h`；要写自定义 native 类型，继承 `ObjectInstance` 并在 `trace` 中标记额外保存的 Value。完整例子及手工 ABI 如下。
+
 ## 1. CFunction ABI
 
 CFunction 的类型定义在 `src/alang/value.h` 中：
@@ -252,7 +299,7 @@ var object = NativeClass.create(1, 2, 3)
 
 ```cpp
 alang::Value callable = vm.make_c_function(native_push, 2);
-class_value.add_method("push", callable.as_closure());
+class_value.set_method("push", callable.as_closure());
 ```
 
 method 的运行时参数布局与字节码 method 相同：

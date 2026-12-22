@@ -1,19 +1,20 @@
 #include "stdlib/array.h"
 
+#include "alang/native.h"
+#include "alang/vm.h"
+
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <limits>
 #include <numeric>
+#include <stdexcept>
 
 namespace alang {
 
 void ArrayObject::push(const Value& value) { elements.push_back(value); }
 
-void ArrayObject::set(std::size_t index, const Value& value) {
-    assert(index < elements.size());
-    elements[index] = value;
-}
+void ArrayObject::set(std::size_t index, const Value& value) { elements.at(index) = value; }
 
 void ArrayObject::resize(std::size_t size) { elements.resize(size, Value::null()); }
 
@@ -24,6 +25,18 @@ void ArrayObject::trace(GarbageCollector& collector) {
     for (const Value& element : elements) {
         collector.mark(element);
     }
+}
+
+ArrayObject* as_array(const Value& value) noexcept {
+    return value.is_instance() ? dynamic_cast<ArrayObject*>(value.as_instance()) : nullptr;
+}
+
+Value make_array(VM& vm) {
+    const Value* type = vm.find_global(ARRAY_GLOBAL_NAME);
+    if (type == nullptr || !type->is_class()) {
+        throw std::logic_error("array class is not registered");
+    }
+    return Value::from_instance(vm.allocate<ArrayObject>(type->as_class()));
 }
 
 namespace {
@@ -65,18 +78,6 @@ public:
 void array_runtime_error(VM& vm, const std::string& message) {
     Thread& thread = *vm.current_thread();
     thread.set_error("ip=" + std::to_string(thread.ip) + ": " + message);
-}
-
-void add_native_class_member(VM& vm, ClassObject& class_value, const char* name, CFunction function, std::size_t arity,
-    bool is_method) {
-    Value callable = vm.make_c_function(function, arity);
-    auto root = vm.gc.root(callable);
-    const StringValue member_name = vm.make_string_value(name);
-    if (is_method) {
-        class_value.add_method(member_name, callable.as_closure());
-    } else {
-        class_value.set_field(member_name, callable);
-    }
 }
 
 ArrayObject* array_receiver(VM& vm, const char* method_name) {
@@ -380,7 +381,7 @@ ArrayObject* create_array(VM& vm, Value& result) {
         array_runtime_error(vm, "array class is not registered");
         return nullptr;
     }
-    result = Value::from_instance(vm.allocate<ArrayObject>(array_class->as_class()));
+    result = make_array(vm);
     return static_cast<ArrayObject*>(result.as_instance());
 }
 
@@ -500,6 +501,53 @@ int builtin_array_get(VM& vm) {
     }
     vm.current_thread()->stack.set_local(0, array->elements[index]);
     return 1;
+}
+
+int builtin_array_get_index(VM& vm) {
+    NativeCall call(vm, "array.__get");
+    if (!call.expect_arguments(2)) {
+        return 0;
+    }
+    ArrayObject* array = call.instance<ArrayObject>();
+    if (array == nullptr) {
+        return 0;
+    }
+    const Value key = call.argument(1);
+    if (!key.is_int()) {
+        // Existing fields and methods have already been checked by the VM.
+        return call.error("has no field for key " + print_text(key));
+    }
+    std::size_t index = 0;
+    if (!array_index(vm, "__get", key, array->elements.size(), index)) {
+        return 0;
+    }
+    return call.return_value(array->at(index));
+}
+
+int builtin_array_set_index(VM& vm) {
+    NativeCall call(vm, "array.__set");
+    if (!call.expect_arguments(3)) {
+        return 0;
+    }
+    ArrayObject* array = call.instance<ArrayObject>();
+    if (array == nullptr) {
+        return 0;
+    }
+    if (array->frozen) {
+        return call.error("cannot modify frozen object");
+    }
+    const Value key = call.argument(1);
+    if (!key.is_int()) {
+        // Non-integer keys retain ordinary dynamic-field semantics.
+        array->set_field(key, call.argument(2));
+        return 0;
+    }
+    std::size_t index = 0;
+    if (!array_index(vm, "__set", key, array->elements.size(), index)) {
+        return 0;
+    }
+    array->set(index, call.argument(2));
+    return 0;
 }
 
 int builtin_array_find(VM& vm) {
@@ -697,8 +745,8 @@ int builtin_array_clear(VM& vm) {
     return 0;
 }
 
-int builtin_array_tostring(VM& vm) {
-    ArrayObject* array = array_receiver(vm, "tostring");
+int builtin_array_to_string(VM& vm) {
+    ArrayObject* array = array_receiver(vm, "to_string");
     if (array == nullptr) {
         return 0;
     }
@@ -876,28 +924,30 @@ void register_array(VM& vm) {
     Value array_class = Value::from_class(vm.make_class(class_name, false));
     auto root = vm.gc.root(array_class);
     ClassObject& class_value = *array_class.as_class();
-    add_native_class_member(vm, class_value, "create", builtin_array_create, 0, false);
-    add_native_class_member(vm, class_value, "from", builtin_array_from, 1, false);
-    add_native_class_member(vm, class_value, "push", builtin_array_push, 2, true);
-    add_native_class_member(vm, class_value, "extend", builtin_array_extend, 2, true);
-    add_native_class_member(vm, class_value, "pop", builtin_array_pop, 1, true);
-    add_native_class_member(vm, class_value, "set", builtin_array_set, 3, true);
-    add_native_class_member(vm, class_value, "get", builtin_array_get, 2, true);
-    add_native_class_member(vm, class_value, "size", builtin_array_size, 1, true);
-    add_native_class_member(vm, class_value, "find", builtin_array_find, 2, true);
-    add_native_class_member(vm, class_value, "find_if", builtin_array_find_if, 2, true);
-    add_native_class_member(vm, class_value, "insert", builtin_array_insert, 3, true);
-    add_native_class_member(vm, class_value, "remove_at", builtin_array_remove_at, 2, true);
-    add_native_class_member(vm, class_value, "remove_if", builtin_array_remove_if, 2, true);
-    add_native_class_member(vm, class_value, "resize", builtin_array_resize, 2, true);
-    add_native_class_member(vm, class_value, "clear", builtin_array_clear, 1, true);
-    add_native_class_member(vm, class_value, "tostring", builtin_array_tostring, 1, true);
-    add_native_class_member(vm, class_value, "sort", builtin_array_sort, 2, true);
-    add_native_class_member(vm, class_value, "sort_by", builtin_array_sort_by, 2, true);
-    add_native_class_member(vm, class_value, ITER_METAMETHOD_NAME, builtin_array_iter, 1, false);
-    add_native_class_member(vm, class_value, EQUAL_METAMETHOD_NAME, builtin_array_equal, 2, false);
-    add_native_class_member(vm, class_value, LESS_METAMETHOD_NAME, builtin_array_less, 2, false);
-    add_native_class_member(vm, class_value, LESS_EQUAL_METAMETHOD_NAME, builtin_array_less_equal, 2, false);
+    set_native_function(vm, class_value, GET_METAMETHOD_NAME, builtin_array_get_index, 2);
+    set_native_function(vm, class_value, SET_METAMETHOD_NAME, builtin_array_set_index, 3);
+    set_native_function(vm, class_value, "create", builtin_array_create, 0);
+    set_native_function(vm, class_value, "from", builtin_array_from, 1);
+    set_native_method(vm, class_value, "push", builtin_array_push, 2);
+    set_native_method(vm, class_value, "extend", builtin_array_extend, 2);
+    set_native_method(vm, class_value, "pop", builtin_array_pop, 1);
+    set_native_method(vm, class_value, "set", builtin_array_set, 3);
+    set_native_method(vm, class_value, "get", builtin_array_get, 2);
+    set_native_method(vm, class_value, "size", builtin_array_size, 1);
+    set_native_method(vm, class_value, "find", builtin_array_find, 2);
+    set_native_method(vm, class_value, "find_if", builtin_array_find_if, 2);
+    set_native_method(vm, class_value, "insert", builtin_array_insert, 3);
+    set_native_method(vm, class_value, "remove_at", builtin_array_remove_at, 2);
+    set_native_method(vm, class_value, "remove_if", builtin_array_remove_if, 2);
+    set_native_method(vm, class_value, "resize", builtin_array_resize, 2);
+    set_native_method(vm, class_value, "clear", builtin_array_clear, 1);
+    set_native_method(vm, class_value, "to_string", builtin_array_to_string, 1);
+    set_native_method(vm, class_value, "sort", builtin_array_sort, 2);
+    set_native_method(vm, class_value, "sort_by", builtin_array_sort_by, 2);
+    set_native_function(vm, class_value, ITER_METAMETHOD_NAME, builtin_array_iter, 1);
+    set_native_function(vm, class_value, EQUAL_METAMETHOD_NAME, builtin_array_equal, 2);
+    set_native_function(vm, class_value, LESS_METAMETHOD_NAME, builtin_array_less, 2);
+    set_native_function(vm, class_value, LESS_EQUAL_METAMETHOD_NAME, builtin_array_less_equal, 2);
     class_value.frozen = true;
     vm.define_global(ARRAY_GLOBAL_NAME, array_class);
 }

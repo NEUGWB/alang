@@ -10,11 +10,11 @@ fun make_iterator(limit) {
 }
 
 var generated = array.from(make_iterator(3))
-print(generated.tostring())
+print(generated.to_string())
 
 var source = array.create(10, 20)
 var copied = array.from(source)
-print(copied.tostring())
+print(copied.to_string())
 
 class Range {}
 Range.__iter = fun(self) {
@@ -34,16 +34,16 @@ var range = new Range
 range.first = 2
 range.last = 4
 var from_range = array.from(range)
-print(from_range.tostring())
+print(from_range.to_string())
 
 var values = array.create(1)
 values.extend(range)
-print(values.tostring())
+print(values.to_string())
 values.extend(values)
-print(values.tostring())
+print(values.to_string())
 values.push(5)
 print(values.pop())
-print(values.tostring())
+print(values.to_string())
 
 print(values.find(2))
 print(values.find(9))
@@ -52,11 +52,11 @@ print(values.find_if(fun(value) { return value > 3 }))
 values.insert(0, 0)
 values.insert(5, 99)
 values.insert(values.size(), 100)
-print(values.tostring())
+print(values.to_string())
 print(values.remove_at(5))
-print(values.tostring())
+print(values.to_string())
 print(values.remove_if(fun(value) { return value % 2 == 0 }))
-print(values.tostring())
+print(values.to_string())
 
 class Box {}
 Box.__eq = fun(left, right) {
@@ -74,7 +74,7 @@ print(boxes.find(search))
 
 var descending = array.create(4, 1, 3, 2)
 descending.sort(fun(left, right) { return left > right })
-print(descending.tostring())
+print(descending.to_string())
 
 var sequence = array.create(1, 2)
 var equal_sequence = array.create(1, 2)
@@ -98,12 +98,12 @@ words.sort_by(fun(value) {
     key_calls = key_calls + 1
     return value.size()
 })
-print(words.tostring())
+print(words.to_string())
 print(key_calls)
 
 var keyed_numbers = array.create(2, 4, 1, 3)
 keyed_numbers.sort_by(fun(value) { return -value })
-print(keyed_numbers.tostring())
+print(keyed_numbers.to_string())
 
 var recursive_left = array.create()
 recursive_left.push(recursive_left)

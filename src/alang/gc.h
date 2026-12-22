@@ -61,7 +61,7 @@ public:
     }
 
     RootGuard root(Object* object) { return RootGuard(*this, object); }
-    RootGuard root(const Value& value) { return RootGuard(*this, value.is_object() ? value.as_object() : nullptr); }
+    RootGuard root(const Value& value) { return RootGuard(*this, value.is_gc_object() ? value.as_object() : nullptr); }
 
     void collect();
     void mark(const Value& value);

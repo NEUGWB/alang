@@ -1,4 +1,5 @@
 #include "alang/loader.h"
+#include "alang/vm.h"
 
 #include "alang/compiler.h"
 

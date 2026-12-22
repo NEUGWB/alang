@@ -1,6 +1,6 @@
 #pragma once
 
-#include "alang/vm.h"
+#include "alang/value.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -86,7 +86,7 @@ public:
     CallResult call(const Value& function, const std::vector<Value>& arguments = {});
     // Same dispatch as receiver.name(...): fields/methods, then __get;
     // callable objects are supported and only declared method slots inject receiver.
-    CallResult call_method(const Value& receiver, std::string_view name, const std::vector<Value>& arguments = {});
+    CallResult call_member(const Value& receiver, std::string_view name, const std::vector<Value>& arguments = {});
 
     CallResult arithmetic(ArithmeticOperation operation, const Value& left, const Value& right);
     CallResult bitwise(BitwiseOperation operation, const Value& left, const Value& right);
@@ -95,7 +95,7 @@ public:
 
     Value create_class(std::string_view name, bool newable = true);
     Value create_class(std::string_view name, const Value& base, bool newable = true);
-    bool add_method(const Value& class_value, std::string_view name, const Value& function);
+    bool set_method(const Value& class_value, std::string_view name, const Value& function);
     Value new_instance(const Value& class_value);
     Value create_object();
 
@@ -106,6 +106,17 @@ public:
     std::optional<Value> member(const Value& receiver, const Value& key);
     bool assign(const Value& receiver, std::string_view name, const Value& value);
     bool assign(const Value& receiver, const Value& key, const Value& value);
+
+    // Own fields only, without inherited members or metamethods. Iterators use
+    // snapshots and yield keys or (key, value) pairs, including null values.
+    std::optional<Value> own_field(const Value& receiver, const Value& key);
+    std::optional<Value> own_field(const Value& receiver, std::string_view name);
+    bool has_field(const Value& receiver, const Value& key) const;
+    bool has_field(const Value& receiver, std::string_view name) const;
+    bool erase_field(const Value& receiver, const Value& key);
+    bool erase_field(const Value& receiver, std::string_view name);
+    Value field_keys(const Value& receiver);
+    Value field_items(const Value& receiver);
 
     // Language-level access. Unlike member/assign, these operations apply
     // normal member rules and may invoke __get/__set.

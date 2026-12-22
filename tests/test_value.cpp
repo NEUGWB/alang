@@ -22,7 +22,7 @@ static void print_value(const Value& v) {
             printf("%f\n", v.as_float());
             break;
         case ValueType::Function:
-            printf("function@%llu\n", (unsigned long long)v.as_function());
+            printf("function@%llu\n", (unsigned long long)v.function_entry());
             break;
         case ValueType::CFunction:
             printf("cfunction@0x%llx\n",
@@ -72,7 +72,7 @@ int main() {
     assert(v_fun.is_function());
     assert(v_fun.is_bytecode_function());
     assert(!v_fun.is_c_function());
-    assert(v_fun.as_function() == 123);
+    assert(v_fun.function_entry() == 123);
     assert(v_fun.as_closure()->is_bytecode());
     assert(v_cfun.is_function());
     assert(v_cfun.is_c_function());
@@ -131,7 +131,7 @@ int main() {
     ClassObject* child_class = vm.allocate<ClassObject>("Child");
     base_class->set_field("inherited", Value((int64_t)7));
     ClosureObject* base_method = vm.allocate_extra<ClosureObject>(0, std::uint64_t{123}, 1, false, std::size_t{0});
-    base_class->add_method("method", base_method);
+    base_class->set_method("method", base_method);
     assert(child_class->set_base(base_class));
     assert(child_class->base == base_class);
     assert(child_class->inherits_from(base_class));
@@ -144,7 +144,7 @@ int main() {
 
     base_class->set_field("shadowed", Value((int64_t)1));
     ClosureObject* child_method = vm.allocate_extra<ClosureObject>(0, std::uint64_t{456}, 1, false, std::size_t{0});
-    child_class->add_method("shadowed", child_method);
+    child_class->set_method("shadowed", child_method);
     assert(child_class->find_class_member("shadowed", class_member));
     assert(class_member.is_function());
     assert(class_member.as_closure() == child_method);

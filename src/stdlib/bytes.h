@@ -1,6 +1,6 @@
 #pragma once
 
-#include "alang/vm.h"
+#include "alang/value.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -29,5 +29,9 @@ struct BytesObject final : ObjectInstance {
 };
 
 void register_bytes(VM& vm);
+
+// Requires register_bytes. Root the returned Value before another VM allocation.
+Value make_bytes(VM& vm, std::size_t size = 0, ByteOrder byte_order = native_byte_order());
+BytesObject* as_bytes(const Value& value) noexcept;
 
 } // namespace alang

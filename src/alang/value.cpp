@@ -199,6 +199,14 @@ bool FieldObject::set_field(const Value& key, const Value& value) {
 
 bool FieldObject::set_field(const StringValue& name, const Value& value) { return set_field(name.as_value(), value); }
 
+bool FieldObject::erase_field(const Value& key) {
+    if (frozen) {
+        return false;
+    }
+    invalidate_metamethod_cache(missing_metamethods, key);
+    return fields.erase(key) != 0;
+}
+
 void FieldObject::set_field_unchecked(const Value& key, const Value& value) {
     invalidate_metamethod_cache(missing_metamethods, key);
     set_value_field(fields, key, value);
@@ -340,7 +348,7 @@ bool ClassObject::can_use_new() const noexcept {
     return true;
 }
 
-void ClassObject::add_method(const StringValue& name, ClosureObject* closure) {
+void ClassObject::set_method(const StringValue& name, ClosureObject* closure) {
     assert(closure != nullptr);
     const auto result = methods.emplace(name, closure);
     if (!result.second) {
@@ -474,7 +482,7 @@ ClosureObject* Value::as_closure() const noexcept {
     return static_cast<ClosureObject*>(as_object());
 }
 
-std::uint64_t Value::as_function() const noexcept {
+std::uint64_t Value::function_entry() const noexcept {
     assert(is_bytecode_function());
     return as_closure()->entry;
 }

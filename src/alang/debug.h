@@ -1,6 +1,6 @@
 #pragma once
 
-#include "alang/vm.h"
+#include "alang/value.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -11,6 +11,9 @@
 #include <vector>
 
 namespace alang {
+
+class Stack;
+struct FunctionPrototype;
 
 inline constexpr char DEBUG_GLOBAL_NAME[] = "debug";
 

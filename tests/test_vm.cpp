@@ -331,7 +331,7 @@ static void test_call_function_value() {
     assert(vm.current_thread()->stack.local(2).as_int() == 42);
 }
 
-static int add_method(VM& vm) {
+static int native_add_method(VM& vm) {
     Thread& thread = *vm.current_thread();
     assert(thread.argument_count() == 2);
     assert(thread.stack.local(0).is_int());
@@ -343,9 +343,9 @@ static int add_method(VM& vm) {
 static void test_primitive_class_method() {
     VM vm;
     vm.function_prototypes.front().stack_size = 5;
-    Value method = vm.make_c_function(add_method, 2);
+    Value method = vm.make_c_function(native_add_method, 2);
     auto method_root = vm.gc.root(method);
-    vm.int_class->add_method(vm.make_string_value("add"), method.as_closure());
+    vm.int_class->set_method(vm.make_string_value("add"), method.as_closure());
     vm.constants = {
         Value((int64_t)40),
         Value((int64_t)2),

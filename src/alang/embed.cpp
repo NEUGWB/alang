@@ -1,6 +1,7 @@
 #include "alang/embed.h"
 
 #include "alang/compiler.h"
+#include "alang/object.h"
 #include "alang/parser.h"
 #include "alang/vm.h"
 
@@ -97,7 +98,7 @@ std::string CallResult::error_trace() const {
 }
 
 Value Runtime::export_value(const Value& value) {
-    if (value.is_object() && !machine.gc.owns(value.as_object())) {
+    if (value.is_gc_object() && !machine.gc.owns(value.as_object())) {
         throw std::invalid_argument("Value object is not owned by this runtime");
     }
     machine.retain_host_value(value);
@@ -111,7 +112,7 @@ void Runtime::export_values(std::vector<Value>& values) {
 }
 
 bool Runtime::owns(const Value& value) const noexcept {
-    return !value.is_object() || machine.gc.owns(value.as_object());
+    return !value.is_gc_object() || machine.gc.owns(value.as_object());
 }
 
 bool Runtime::idle() const noexcept {
@@ -368,7 +369,7 @@ CallResult Runtime::compare(ComparisonOperation operation, const Value& left, co
     }
 }
 
-CallResult Runtime::call_method(const Value& receiver, std::string_view name, const std::vector<Value>& arguments) {
+CallResult Runtime::call_member(const Value& receiver, std::string_view name, const std::vector<Value>& arguments) {
     if (!owns(receiver)) {
         return failure("method receiver is not owned by this runtime");
     }
@@ -429,7 +430,7 @@ Value Runtime::create_class(std::string_view name, const Value& base, bool newab
     return export_value(Value::from_class(class_object));
 }
 
-bool Runtime::add_method(const Value& class_value, std::string_view name, const Value& function) {
+bool Runtime::set_method(const Value& class_value, std::string_view name, const Value& function) {
     if (!owns(class_value) || !class_value.is_class() || !owns(function) || !function.is_function()) {
         return false;
     }
@@ -438,7 +439,7 @@ bool Runtime::add_method(const Value& class_value, std::string_view name, const 
         return false;
     }
     const StringValue method_name = machine.make_string_value(name);
-    class_object->add_method(method_name, function.as_closure());
+    class_object->set_method(method_name, function.as_closure());
     return true;
 }
 
@@ -527,6 +528,55 @@ bool Runtime::assign(const Value& receiver, const Value& key, const Value& value
         return receiver.as_class()->set_field(key, value);
     }
     return false;
+}
+
+std::optional<Value> Runtime::own_field(const Value& receiver, const Value& key) {
+    if (!owns(receiver) || !receiver.is_field_object() || !owns(key)) {
+        return std::nullopt;
+    }
+    const Value* field = receiver.as_field_object()->find_field(key);
+    return field == nullptr ? std::nullopt : std::optional<Value>(export_value(*field));
+}
+
+std::optional<Value> Runtime::own_field(const Value& receiver, std::string_view name) {
+    if (!owns(receiver) || !receiver.is_field_object()) {
+        return std::nullopt;
+    }
+    const Value* field = receiver.as_field_object()->find_field(name);
+    return field == nullptr ? std::nullopt : std::optional<Value>(export_value(*field));
+}
+
+bool Runtime::has_field(const Value& receiver, const Value& key) const {
+    return owns(receiver) && receiver.is_field_object() && owns(key) &&
+           receiver.as_field_object()->find_field(key) != nullptr;
+}
+
+bool Runtime::has_field(const Value& receiver, std::string_view name) const {
+    return owns(receiver) && receiver.is_field_object() && receiver.as_field_object()->find_field(name) != nullptr;
+}
+
+bool Runtime::erase_field(const Value& receiver, const Value& key) {
+    return owns(receiver) && receiver.is_field_object() && owns(key) && receiver.as_field_object()->erase_field(key);
+}
+
+bool Runtime::erase_field(const Value& receiver, std::string_view name) {
+    const Value key = machine.make_string(name);
+    auto key_root = machine.gc.root(key);
+    return erase_field(receiver, key);
+}
+
+Value Runtime::field_keys(const Value& receiver) {
+    if (!owns(receiver)) {
+        throw std::invalid_argument("field object is not owned by this runtime");
+    }
+    return export_value(alang::field_keys(machine, receiver));
+}
+
+Value Runtime::field_items(const Value& receiver) {
+    if (!owns(receiver)) {
+        throw std::invalid_argument("field object is not owned by this runtime");
+    }
+    return export_value(alang::field_items(machine, receiver));
 }
 
 CallResult Runtime::get_member(const Value& receiver, std::string_view name) {

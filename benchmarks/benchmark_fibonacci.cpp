@@ -1,4 +1,5 @@
 #include "alang/compiler.h"
+#include "alang/vm.h"
 
 #include <chrono>
 #include <cstdio>

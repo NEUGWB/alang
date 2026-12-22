@@ -1,5 +1,7 @@
 #include "alang/thread.h"
 
+#include "alang/native.h"
+
 #include "alang/gc.h"
 #include "alang/vm.h"
 
@@ -32,18 +34,6 @@ namespace {
 void thread_runtime_error(VM& vm, const std::string& message) {
     Thread& current = *vm.current_thread();
     current.set_error("ip=" + std::to_string(current.ip) + ": " + message);
-}
-
-void add_native_class_member(VM& vm, ClassObject& class_value, const char* name, CFunction function, std::size_t arity,
-    bool is_method) {
-    Value callable = vm.make_c_function(function, arity);
-    auto root = vm.gc.root(callable);
-    const StringValue member_name = vm.make_string_value(name);
-    if (is_method) {
-        class_value.add_method(member_name, callable.as_closure());
-    } else {
-        class_value.set_field(member_name, callable);
-    }
 }
 
 Thread* thread_receiver(VM& vm, std::string_view method) {
@@ -140,10 +130,10 @@ void register_thread(VM& vm) {
     Value thread_class = Value::from_class(vm.thread_class);
     auto root = vm.gc.root(thread_class);
     ClassObject& class_value = *thread_class.as_class();
-    add_native_class_member(vm, class_value, "create", builtin_thread_create, 1, false);
-    add_native_class_member(vm, class_value, "current", builtin_thread_current, 0, false);
-    add_native_class_member(vm, class_value, "run", builtin_thread_run, 1, true);
-    add_native_class_member(vm, class_value, "error", builtin_thread_error, 1, true);
+    set_native_function(vm, class_value, "create", builtin_thread_create, 1);
+    set_native_function(vm, class_value, "current", builtin_thread_current, 0);
+    set_native_method(vm, class_value, "run", builtin_thread_run, 1);
+    set_native_method(vm, class_value, "error", builtin_thread_error, 1);
     class_value.set_field(vm.make_string_value("ready"), Value(static_cast<std::int64_t>(ThreadState::Ready)));
     class_value.set_field(vm.make_string_value("running"), Value(static_cast<std::int64_t>(ThreadState::Running)));
     class_value.set_field(vm.make_string_value("suspended"), Value(static_cast<std::int64_t>(ThreadState::Suspended)));

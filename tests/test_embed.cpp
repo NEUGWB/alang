@@ -1,7 +1,11 @@
 #include "alang/embed.h"
 
 #include "alang/debug.h"
+#include "alang/native.h"
+#include "alang/object.h"
 #include "alang/vm.h"
+#include "stdlib/array.h"
+#include "stdlib/bytes.h"
 
 #include <array>
 #include <cassert>
@@ -158,6 +162,232 @@ void expect_int(const Value& value, std::int64_t expected) {
     assert(value.as_int() == expected);
 }
 
+int helper_sum(VM& vm) {
+    NativeCall call(vm, "native_tools.sum");
+    std::int64_t sum = 0;
+    for (std::size_t i = 0; i < call.argument_count(); ++i) {
+        if (!call.expect_type(i, ValueType::Int)) {
+            return 0;
+        }
+        sum += call.argument(i).as_int();
+    }
+    return call.return_value(Value(sum));
+}
+
+int helper_pair(VM& vm) {
+    NativeCall call(vm, "native_tools.pair");
+    if (!call.expect_arguments(2)) {
+        return 0;
+    }
+    return call.return_values({call.argument(1), call.argument(0)});
+}
+
+int helper_echo(VM& vm) {
+    NativeCall call(vm, "native_tools.echo");
+    if (!call.expect_arguments(1) || !call.expect_type(0, ValueType::String)) {
+        return 0;
+    }
+    return call.return_value(call.argument(0));
+}
+
+int helper_count(VM& vm) {
+    NativeCall call(vm, "native_tools.count");
+    if (!call.expect_arguments(0)) {
+        return 0;
+    }
+    const Value result(call.capture(0).as_int() + 1);
+    call.set_capture(0, result);
+    return call.return_value(result);
+}
+
+int helper_box_create(VM& vm) {
+    NativeCall call(vm, "native_tools.create");
+    if (!call.expect_arguments(0)) {
+        return 0;
+    }
+    return call.return_value(Value::from_instance(vm.allocate<NativeBox>(call.capture(0).as_class(), 40)));
+}
+
+int helper_box_add(VM& vm) {
+    NativeCall call(vm, "NativeBox.add");
+    if (!call.expect_arguments(2) || !call.expect_type(1, ValueType::Int)) {
+        return 0;
+    }
+    NativeBox* box = call.instance<NativeBox>();
+    if (box == nullptr) {
+        return 0;
+    }
+    box->payload += static_cast<int>(call.argument(1).as_int());
+    return call.return_value(Value(box->payload));
+}
+
+int helper_sparse_result(VM& vm) {
+    NativeCall call(vm, "sparse_result");
+    assert(call.argument_count() == 0 && call.argument(100).is_null());
+    call.set_result(1000, Value(42));
+    vm.gc.collect();
+    return 1001;
+}
+
+void test_native_helpers() {
+    VM machine;
+    Runtime runtime(machine);
+    runtime.set_global("host_collect", runtime.c_function(native_collect));
+    const Value tools = runtime.create_object();
+    FieldObject& owner = *tools.as_field_object();
+    assert(set_native_function(machine, owner, "sum", helper_sum));
+    assert(set_native_function(machine, owner, "pair", helper_pair, 2));
+    assert(set_native_function(machine, owner, "echo", helper_echo, 1));
+    const Value initial_count(40);
+    assert(set_native_function(machine, owner, "count", helper_count, 0, &initial_count, 1));
+    const Value type = runtime.create_class("NativeBox", false);
+    assert(set_native_function(machine, owner, "create", helper_box_create, 0, &type, 1));
+    assert(set_native_method(machine, *type.as_class(), "add", helper_box_add, 2));
+    runtime.set_global("NativeBox", type);
+    runtime.set_global("native_tools", tools);
+    assert(runtime.freeze(tools));
+    assert(!set_native_function(machine, owner, "sum", helper_pair, 2));
+    assert(runtime.freeze(type));
+    assert(!set_native_method(machine, *type.as_class(), "add", helper_pair, 2));
+    CallResult result = runtime.call(runtime.loadfile(script_path("native_helpers.al").string()));
+    if (!result) {
+        std::fprintf(stderr, "%s\n", result.error_trace().c_str());
+    }
+    assert(result && result.values.size() == 1 && result.values[0].as_bool());
+
+    result = runtime.call(runtime.c_function(helper_sparse_result));
+    assert(result && result.values.size() == 1001);
+    for (std::size_t i = 0; i < 1000; ++i) {
+        assert(result.values[i].is_null());
+    }
+    expect_int(result.values[1000], 42);
+
+    // Registration must root an unpublished owner while allocating its callable/name.
+    PlainObject* temporary = machine.allocate<PlainObject>();
+    machine.gc.set_next_collection(0);
+    assert(set_native_function(machine, *temporary, "long_unpublished_native_function", helper_pair, 2));
+    auto temporary_root = machine.gc.root(temporary);
+    machine.gc.collect();
+    const Value* function = temporary->find_field("long_unpublished_native_function");
+    assert(function != nullptr && function->is_c_function());
+    assert(runtime.call(*function, {Value(1), Value(2)}));
+
+    ClassObject* temporary_type = machine.make_class(machine.make_string_value("TemporaryNativeType"), false);
+    machine.gc.set_next_collection(0);
+    assert(set_native_method(machine, *temporary_type, "long_unpublished_native_method", helper_box_add, 2));
+    auto temporary_type_root = machine.gc.root(temporary_type);
+    machine.gc.collect();
+    assert(temporary_type->find_method("long_unpublished_native_method") != nullptr);
+}
+
+void test_array_and_object_api() {
+    VM machine;
+    Runtime runtime(machine);
+    register_array(machine);
+    register_bytes(machine);
+    runtime.set_global("host_collect", runtime.c_function(native_collect));
+    CallResult result = runtime.call(runtime.loadfile(script_path("array_object_api.al").string()));
+    if (!result) {
+        std::fprintf(stderr, "%s\n", result.error_trace().c_str());
+    }
+    assert(result && result.values.size() == 1 && result.values[0].as_bool());
+
+    Value array = runtime.root_value(make_array(machine));
+    ArrayObject* native_array = as_array(array);
+    assert(native_array != nullptr && as_array(Value(0)) == nullptr);
+    native_array->push(Value(10));
+    native_array->push(runtime.string("an element held by the native array"));
+    runtime.collect_garbage();
+    expect_int(native_array->at(0), 10);
+    assert(native_array->at(1).as_string_view() == "an element held by the native array");
+    assert(runtime.set_member(array, Value(0), Value(42)));
+    expect_int(native_array->at(0), 42);
+    expect_int(runtime.get_member(array, Value(0)).values[0], 42);
+    assert(!runtime.get_member(array, Value(-1)));
+    assert(!runtime.set_member(array, Value(2), Value(1)));
+    bool out_of_range = false;
+    try {
+        native_array->set(2, Value(1));
+    } catch (const std::out_of_range&) {
+        out_of_range = true;
+    }
+    assert(out_of_range);
+    Value bytes = runtime.root_value(make_bytes(machine, 4, ByteOrder::Big));
+    assert(as_bytes(bytes) != nullptr && as_bytes(array) == nullptr);
+    assert(as_bytes(bytes)->byte_order == ByteOrder::Big && as_bytes(bytes)->data.size() == 4);
+    assert(as_bytes(runtime.root_value(make_bytes(machine)))->byte_order == native_byte_order());
+
+    Value object = runtime.create_object();
+    Value key = runtime.create_object();
+    Value value = runtime.string("a long value retained by a fields snapshot");
+    assert(runtime.assign(object, key, value));
+    assert(runtime.assign(object, "null_field", Value::null()));
+    assert(runtime.has_field(object, key) && runtime.has_field(object, "null_field"));
+    assert(runtime.own_field(object, "null_field")->is_null());
+    assert(!runtime.own_field(object, "missing"));
+    assert(!runtime.has_field(Value(0), "missing"));
+    Value items = runtime.field_items(object);
+    Value keys = runtime.field_keys(object);
+    assert(runtime.freeze(object));
+    assert(!runtime.erase_field(object, key));
+    assert(runtime.unfreeze(object));
+    assert(runtime.erase_field(object, key));
+    assert(runtime.erase_field(object, "null_field"));
+    assert(!runtime.erase_field(object, "null_field"));
+    runtime.release(key);
+    runtime.release(value);
+    runtime.release(object);
+    runtime.collect_garbage();
+    CallResult prepared = runtime.prepare_iterator(items);
+    bool found_null = false;
+    bool found_object_key = false;
+    for (int i = 0; i < 2; ++i) {
+        CallResult entry = runtime.iterator_next(prepared.values[0], prepared.values[1]);
+        assert(entry && entry.values.size() == 2);
+        if (entry.values[0].is_string()) {
+            assert(entry.values[0].as_string_view() == "null_field" && entry.values[1].is_null());
+            found_null = true;
+        } else {
+            assert(entry.values[0].is_plain_object());
+            assert(entry.values[1].as_string_view() == "a long value retained by a fields snapshot");
+            found_object_key = true;
+        }
+    }
+    assert(found_null && found_object_key);
+    assert(runtime.iterator_next(prepared.values[0], prepared.values[1]).values.empty());
+    assert(runtime.call(keys).values.size() == 1);
+    assert(runtime.call(keys).values.size() == 1);
+    assert(runtime.call(keys).values.empty());
+
+    const Value base = runtime.create_class("FieldBase");
+    const Value child = runtime.create_class("FieldChild", base);
+    assert(runtime.assign(base, "inherited_field", Value(12)));
+    assert(runtime.member(child, "inherited_field").has_value());
+    assert(!runtime.own_field(child, "inherited_field"));
+    assert(!runtime.has_field(child, "inherited_field"));
+    assert(!runtime.erase_field(child, "inherited_field"));
+    assert(runtime.has_field(base, "inherited_field"));
+    assert(runtime.assign(child, "inherited_field", Value::null()));
+    assert(runtime.own_field(child, "inherited_field")->is_null());
+    assert(runtime.erase_field(child, "inherited_field"));
+    expect_int(*runtime.member(child, "inherited_field"), 12);
+
+    VM unregistered;
+    for (bool array_factory : {true, false}) {
+        bool rejected = false;
+        try {
+            if (array_factory) {
+                make_array(unregistered);
+            } else {
+                make_bytes(unregistered);
+            }
+        } catch (const std::logic_error&) {
+            rejected = true;
+        }
+        assert(rejected);
+    }
+}
+
 void test_runtime_gc_roots() {
     static_assert(!std::is_copy_constructible<Runtime>::value);
     static_assert(!std::is_move_constructible<Runtime>::value);
@@ -290,8 +520,8 @@ void test_cpp_exception_recovery() {
     expect_int(captured.values[0], 42);
     expect_int(captured.values[1], 7);
 
-    expect_exception([&] { runtime.call_method(proxy, "run", {Value(42)}); });
-    expect_exception([&] { runtime.call_method(proxy, "missing"); });
+    expect_exception([&] { runtime.call_member(proxy, "run", {Value(42)}); });
+    expect_exception([&] { runtime.call_member(proxy, "missing"); });
     expect_exception([&] { runtime.get_member(proxy, "a_long_missing_member"); });
     expect_exception([&] { runtime.set_member(proxy, "a_long_missing_member", Value(42)); });
     expect_exception([&] { runtime.arithmetic(ArithmeticOperation::Add, proxy, Value(2)); });
@@ -304,10 +534,10 @@ void test_cpp_exception_recovery() {
     auto* target = dynamic_cast<Thread*>(worker.as_instance());
     assert(target != nullptr && target->state == ThreadState::Dead);
     assert(target->call_stack.empty() && target->open_upvalues.empty() && target->stack.size() == 0);
-    expect_exception([&] { runtime.call_method(api, "nested_thread", {Value(42)}); });
+    expect_exception([&] { runtime.call_member(api, "nested_thread", {Value(42)}); });
 
     for (const char* name : {"catch_nested", "catch_get"}) {
-        CallResult result = runtime.call_method(api, name);
+        CallResult result = runtime.call_member(api, name);
         assert(result && result.values.size() == 1);
         expect_int(result.values[0], 42);
     }
@@ -349,8 +579,8 @@ void test_member_call_consistency() {
         Value test = runtime.member(cases, entry.name).value();
         Value target = runtime.member(test, "target").value();
         machine.gc.set_next_collection(0);
-        CallResult host = runtime.call_method(target, entry.member, {Value(2)});
-        CallResult script = runtime.call_method(test, "invoke", {Value(2)});
+        CallResult host = runtime.call_member(target, entry.member, {Value(2)});
+        CallResult script = runtime.call_member(test, "invoke", {Value(2)});
         assert(host && script && host.values.size() == 1 && script.values.size() == 1);
         expect_int(host.values[0], entry.expected);
         expect_int(script.values[0], entry.expected);
@@ -362,15 +592,15 @@ void test_member_call_consistency() {
     for (const auto& entry : failures) {
         Value test = runtime.member(cases, entry.name).value();
         Value target = runtime.member(test, "target").value();
-        CallResult host = runtime.call_method(target, entry.member);
-        CallResult script = runtime.call_method(test, "invoke");
+        CallResult host = runtime.call_member(target, entry.member);
+        CallResult script = runtime.call_member(test, "invoke");
         assert(!host && !script && host.error_message() == script.error_message());
     }
     runtime.collect_garbage();
     const std::size_t baseline = machine.gc.object_count();
     Value dynamic = runtime.member(runtime.member(cases, "dynamic").value(), "target").value();
     for (int i = 0; i < 100; ++i) {
-        assert(runtime.call_method(dynamic, "run", {Value(2)}));
+        assert(runtime.call_member(dynamic, "run", {Value(2)}));
     }
     runtime.collect_garbage();
     assert(machine.gc.object_count() == baseline);
@@ -383,14 +613,14 @@ void test_thread_error_access() {
     CallResult loaded = runtime.call(runtime.loadfile(script_path("thread_errors.al").string()));
     assert(loaded && loaded.values.size() == 4);
     runtime.collect_garbage();
-    CallResult error = runtime.call_method(loaded.values[0], "error");
+    CallResult error = runtime.call_member(loaded.values[0], "error");
     assert(error && error.values.size() == 1 && runtime.is_error(error.values[0]));
     assert(error.values[0].as_instance() == loaded.values[1].as_instance());
     auto* failure = dynamic_cast<ErrorObject*>(error.values[0].as_instance());
     assert(failure != nullptr);
     assert(failure->trace_text().find("thread_errors.al") != std::string::npos);
     assert(failure->trace_text().find("'fail'") != std::string::npos);
-    CallResult normal = runtime.call_method(loaded.values[3], "error");
+    CallResult normal = runtime.call_member(loaded.values[3], "error");
     assert(normal && normal.values.size() == 1 && normal.values[0].is_null());
 }
 
@@ -690,6 +920,8 @@ void test_host_threads_and_iterators() {
 } // namespace
 
 int main() {
+    test_native_helpers();
+    test_array_and_object_api();
     test_runtime_gc_roots();
     test_member_key_temporary_roots();
     test_cpp_exception_recovery();
@@ -731,7 +963,7 @@ int main() {
     Value counter = runtime.new_instance(counter_class);
     assert(counter.is_dynamic_object());
     assert(runtime.assign(counter, "start", runtime.integer(5)));
-    CallResult increased = runtime.call_method(counter, "increase_by_value", {runtime.integer(7)});
+    CallResult increased = runtime.call_member(counter, "increase_by_value", {runtime.integer(7)});
     assert(increased && increased.values.size() == 1);
     expect_int(increased.values[0], 42);
 
@@ -741,10 +973,10 @@ int main() {
     assert(read_static && read_static->as_string_view() == "static value stored in GC");
 
     Value base = runtime.create_class("CppCreatedBaseClass");
-    assert(runtime.add_method(base, "host_defined_method", host_method));
+    assert(runtime.set_method(base, "host_defined_method", host_method));
     Value string_class = runtime.global("string").value();
     assert(!runtime.assign(string_class, "host_field", runtime.integer(1)));
-    assert(!runtime.add_method(string_class, "host_method", host_method));
+    assert(!runtime.set_method(string_class, "host_method", host_method));
     Value derived = runtime.create_class("CppCreatedDerivedClass", base);
     Value inherits = runtime.member(derived, "inherits").value();
     CallResult inherits_base = runtime.call(inherits, {base});
@@ -754,7 +986,7 @@ int main() {
     runtime.collect_garbage();
     read_static = runtime.member(counter_class, "very_long_static_field");
     assert(read_static && read_static->as_string_view() == "static value stored in GC");
-    CallResult inherited = runtime.call_method(object, "host_defined_method", {runtime.integer(2)});
+    CallResult inherited = runtime.call_member(object, "host_defined_method", {runtime.integer(2)});
     assert(inherited && inherited.values.size() == 1);
     expect_int(inherited.values[0], 42);
 
@@ -776,7 +1008,7 @@ int main() {
     assert(runtime.assign(record, "answer", runtime.integer(42)));
     expect_int(runtime.member(record, "answer").value(), 42);
     assert(runtime.assign(record, "double", native));
-    CallResult record_call = runtime.call_method(record, "double", {runtime.integer(21)});
+    CallResult record_call = runtime.call_member(record, "double", {runtime.integer(21)});
     assert(record_call && record_call.values.size() == 1);
     expect_int(record_call.values[0], 42);
 
@@ -790,10 +1022,10 @@ int main() {
     expect_int(runtime.member(record, "answer").value(), 100);
 
     Value text = runtime.string("hello");
-    CallResult text_size = runtime.call_method(text, "size");
+    CallResult text_size = runtime.call_member(text, "size");
     assert(text_size && text_size.values.size() == 1);
     expect_int(text_size.values[0], 5);
-    CallResult substring = runtime.call_method(text, "sub", {runtime.integer(1), runtime.integer(3)});
+    CallResult substring = runtime.call_member(text, "sub", {runtime.integer(1), runtime.integer(3)});
     assert(substring && substring.values.size() == 1);
     assert(substring.values[0].as_string_view() == "ell");
 

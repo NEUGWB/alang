@@ -35,5 +35,5 @@ fun permutations(values) {
 }
 
 for permutation in permutations(array.create(1, 2, 3)) {
-    print(permutation.tostring())
+    print(permutation.to_string())
 }

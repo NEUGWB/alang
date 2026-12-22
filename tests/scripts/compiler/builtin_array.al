@@ -1,6 +1,6 @@
 var values = array.create()
 print(values)
-print(values.tostring())
+print(values.to_string())
 print(values.size())
 values.push('first')
 values.push(fun() { return 'callback' })
@@ -28,4 +28,4 @@ array.push(values, 'explicit native')
 print(values.get(0))
 var native_get = array.get
 print(native_get(values, 0))
-print(array.create(1, 'text', null).tostring())
+print(array.create(1, 'text', null).to_string())

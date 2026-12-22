@@ -1,5 +1,7 @@
 #include "alang/error.h"
 
+#include "alang/native.h"
+
 #include "alang/gc.h"
 #include "alang/thread.h"
 #include "alang/vm.h"
@@ -113,28 +115,14 @@ int builtin_error_raise(VM& vm) {
     return 0;
 }
 
-void add_error_method(VM& vm, ClassObject& class_value, const char* name, CFunction function, std::size_t arity) {
-    Value callable = vm.make_c_function(function, arity);
-    auto callable_root = vm.gc.root(callable);
-    const StringValue member_name = vm.make_string_value(name);
-    class_value.add_method(member_name, callable.as_closure());
-}
-
-void add_error_class_member(VM& vm, ClassObject& class_value, const char* name, CFunction function, std::size_t arity) {
-    Value callable = vm.make_c_function(function, arity);
-    auto callable_root = vm.gc.root(callable);
-    const StringValue member_name = vm.make_string_value(name);
-    class_value.set_field(member_name, callable);
-}
-
 } // namespace
 
 void register_error(VM& vm) {
     const StringValue class_name = vm.make_string_value(ERROR_GLOBAL_NAME);
     auto class_name_root = vm.gc.root(class_name.as_value());
     vm.error_class = vm.make_class(class_name, false);
-    add_error_class_member(vm, *vm.error_class, "raise", builtin_error_raise, 1);
-    add_error_method(vm, *vm.error_class, "trace", builtin_error_trace, 1);
+    set_native_function(vm, *vm.error_class, "raise", builtin_error_raise, 1);
+    set_native_method(vm, *vm.error_class, "trace", builtin_error_trace, 1);
     vm.error_class->frozen = true;
     vm.define_global(ERROR_GLOBAL_NAME, Value::from_class(vm.error_class));
 }

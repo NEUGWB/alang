@@ -1,5 +1,7 @@
 #include "alang/string.h"
 
+#include "alang/native.h"
+
 #include "alang/vm.h"
 
 #include <algorithm>
@@ -27,14 +29,6 @@ char ascii_upper(char character) noexcept {
 void string_runtime_error(VM& vm, const std::string& message) {
     Thread& thread = *vm.current_thread();
     thread.set_error("ip=" + std::to_string(thread.ip) + ": " + message);
-}
-
-void add_static_string_function(VM& vm, ClassObject& class_value, const char* name, CFunction function,
-    std::size_t arity) {
-    Value callable = vm.make_c_function(function, arity);
-    auto callable_root = vm.gc.root(callable);
-    const StringValue member_name = vm.make_string_value(name);
-    class_value.set_field(member_name, callable);
 }
 
 bool string_argument(const Value* arguments, std::size_t index, const char* error, std::string_view& result,
@@ -690,12 +684,6 @@ int builtin_string_size(VM& vm) {
     return 1;
 }
 
-void add_string_method(VM& vm, ClassObject& class_value, const char* name, CFunction method) {
-    Value callable = vm.make_c_function(method);
-    auto callable_root = vm.gc.root(callable);
-    class_value.add_method(vm.make_string_value(name), callable.as_closure());
-}
-
 } // namespace
 
 void register_string(VM& vm) {
@@ -705,22 +693,22 @@ void register_string(VM& vm) {
     auto class_root = vm.gc.root(string_class);
     vm.string_class = string_class.as_class();
     ClassObject& class_value = *string_class.as_class();
-    add_static_string_function(vm, class_value, "concat", builtin_string_concat, 0);
-    add_static_string_function(vm, class_value, "join", builtin_string_join, 2);
-    add_static_string_function(vm, class_value, "format", builtin_string_format, 1);
-    add_static_string_function(vm, class_value, "from", builtin_string_from, 1);
-    add_string_method(vm, class_value, "size", builtin_string_size);
-    add_string_method(vm, class_value, "sub", builtin_string_method<string_sub_member>);
-    add_string_method(vm, class_value, "find", builtin_string_method<string_find_member>);
-    add_string_method(vm, class_value, "rfind", builtin_string_method<string_rfind_member>);
-    add_string_method(vm, class_value, "replace", builtin_string_method<string_replace_member>);
-    add_string_method(vm, class_value, "split", builtin_string_method<string_split_member>);
-    add_string_method(vm, class_value, "starts_with", builtin_string_method<string_starts_with_member>);
-    add_string_method(vm, class_value, "ends_with", builtin_string_method<string_ends_with_member>);
-    add_string_method(vm, class_value, "lower", builtin_string_method<string_lower_member>);
-    add_string_method(vm, class_value, "upper", builtin_string_method<string_upper_member>);
-    add_string_method(vm, class_value, "trim", builtin_string_method<string_trim_member>);
-    add_string_method(vm, class_value, "to_number", builtin_string_method<string_to_number_member>);
+    set_native_function(vm, class_value, "concat", builtin_string_concat, 0);
+    set_native_function(vm, class_value, "join", builtin_string_join, 2);
+    set_native_function(vm, class_value, "format", builtin_string_format, 1);
+    set_native_function(vm, class_value, "from", builtin_string_from, 1);
+    set_native_method(vm, class_value, "size", builtin_string_size);
+    set_native_method(vm, class_value, "sub", builtin_string_method<string_sub_member>);
+    set_native_method(vm, class_value, "find", builtin_string_method<string_find_member>);
+    set_native_method(vm, class_value, "rfind", builtin_string_method<string_rfind_member>);
+    set_native_method(vm, class_value, "replace", builtin_string_method<string_replace_member>);
+    set_native_method(vm, class_value, "split", builtin_string_method<string_split_member>);
+    set_native_method(vm, class_value, "starts_with", builtin_string_method<string_starts_with_member>);
+    set_native_method(vm, class_value, "ends_with", builtin_string_method<string_ends_with_member>);
+    set_native_method(vm, class_value, "lower", builtin_string_method<string_lower_member>);
+    set_native_method(vm, class_value, "upper", builtin_string_method<string_upper_member>);
+    set_native_method(vm, class_value, "trim", builtin_string_method<string_trim_member>);
+    set_native_method(vm, class_value, "to_number", builtin_string_method<string_to_number_member>);
     class_value.frozen = true;
     vm.define_global(STRING_GLOBAL_NAME, string_class);
 }

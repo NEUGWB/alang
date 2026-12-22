@@ -1,9 +1,13 @@
 #include "stdlib/bytes.h"
 
+#include "alang/native.h"
+#include "alang/vm.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
@@ -13,6 +17,21 @@ ByteOrder native_byte_order() noexcept {
     std::uint8_t first_byte = 0;
     std::memcpy(&first_byte, &value, sizeof(first_byte));
     return first_byte == 1 ? ByteOrder::Little : ByteOrder::Big;
+}
+
+BytesObject* as_bytes(const Value& value) noexcept {
+    return value.is_instance() ? dynamic_cast<BytesObject*>(value.as_instance()) : nullptr;
+}
+
+Value make_bytes(VM& vm, std::size_t size, ByteOrder byte_order) {
+    const Value* type = vm.find_global(BYTES_GLOBAL_NAME);
+    if (type == nullptr || !type->is_class()) {
+        throw std::logic_error("bytes class is not registered");
+    }
+    if (byte_order != ByteOrder::Little && byte_order != ByteOrder::Big) {
+        throw std::invalid_argument("invalid byte order");
+    }
+    return Value::from_instance(vm.allocate<BytesObject>(type->as_class(), size, byte_order));
 }
 
 namespace {
@@ -70,18 +89,6 @@ const ByteOrder NATIVE_BYTE_ORDER = native_byte_order();
 void bytes_runtime_error(VM& vm, const std::string& message) {
     Thread& thread = *vm.current_thread();
     thread.set_error("ip=" + std::to_string(thread.ip) + ": " + message);
-}
-
-void add_native_class_member(VM& vm, ClassObject& class_value, const char* name, CFunction function, std::size_t arity,
-    bool is_method) {
-    Value callable = vm.make_c_function(function, arity);
-    auto root = vm.gc.root(callable);
-    const StringValue member_name = vm.make_string_value(name);
-    if (is_method) {
-        class_value.add_method(member_name, callable.as_closure());
-    } else {
-        class_value.set_field(member_name, callable);
-    }
 }
 
 BytesObject* bytes_receiver(VM& vm, const char* method_name) {
@@ -351,7 +358,7 @@ BytesObject* create_bytes(VM& vm, std::size_t size, ByteOrder byte_order, Value&
         bytes_runtime_error(vm, "bytes class is not registered");
         return nullptr;
     }
-    result = Value::from_instance(vm.allocate<BytesObject>(bytes_class->as_class(), size, byte_order));
+    result = make_bytes(vm, size, byte_order);
     return static_cast<BytesObject*>(result.as_instance());
 }
 
@@ -535,14 +542,14 @@ int builtin_bytes_to_string(VM& vm) {
 
 template <IntegerFormat Format> void add_integer_methods(VM& vm, ClassObject& class_value) {
     const IntegerFormatInfo& info = INTEGER_FORMATS[static_cast<std::size_t>(Format)];
-    add_native_class_member(vm, class_value, info.read_name, builtin_bytes_read_integer<Format>, 2, true);
-    add_native_class_member(vm, class_value, info.write_name, builtin_bytes_write_integer<Format>, 3, true);
+    set_native_method(vm, class_value, info.read_name, builtin_bytes_read_integer<Format>, 2);
+    set_native_method(vm, class_value, info.write_name, builtin_bytes_write_integer<Format>, 3);
 }
 
 template <FloatFormat Format> void add_float_methods(VM& vm, ClassObject& class_value) {
     const FloatFormatInfo& info = FLOAT_FORMATS[static_cast<std::size_t>(Format)];
-    add_native_class_member(vm, class_value, info.read_name, builtin_bytes_read_float<Format>, 2, true);
-    add_native_class_member(vm, class_value, info.write_name, builtin_bytes_write_float<Format>, 3, true);
+    set_native_method(vm, class_value, info.read_name, builtin_bytes_read_float<Format>, 2);
+    set_native_method(vm, class_value, info.write_name, builtin_bytes_write_float<Format>, 3);
 }
 
 } // namespace
@@ -554,14 +561,14 @@ void register_bytes(VM& vm) {
     auto class_root = vm.gc.root(bytes_class);
     ClassObject& class_value = *bytes_class.as_class();
 
-    add_native_class_member(vm, class_value, "create", builtin_bytes_create, 2, false);
-    add_native_class_member(vm, class_value, "from_string", builtin_bytes_from_string, 2, false);
-    add_native_class_member(vm, class_value, "from_hex", builtin_bytes_from_hex, 2, false);
-    add_native_class_member(vm, class_value, "size", builtin_bytes_size, 1, true);
-    add_native_class_member(vm, class_value, "endian", builtin_bytes_endian, 1, true);
-    add_native_class_member(vm, class_value, "resize", builtin_bytes_resize, 2, true);
-    add_native_class_member(vm, class_value, "clear", builtin_bytes_clear, 1, true);
-    add_native_class_member(vm, class_value, "to_string", builtin_bytes_to_string, 1, true);
+    set_native_function(vm, class_value, "create", builtin_bytes_create, 2);
+    set_native_function(vm, class_value, "from_string", builtin_bytes_from_string, 2);
+    set_native_function(vm, class_value, "from_hex", builtin_bytes_from_hex, 2);
+    set_native_method(vm, class_value, "size", builtin_bytes_size, 1);
+    set_native_method(vm, class_value, "endian", builtin_bytes_endian, 1);
+    set_native_method(vm, class_value, "resize", builtin_bytes_resize, 2);
+    set_native_method(vm, class_value, "clear", builtin_bytes_clear, 1);
+    set_native_method(vm, class_value, "to_string", builtin_bytes_to_string, 1);
 
     add_integer_methods<IntegerFormat::I8>(vm, class_value);
     add_integer_methods<IntegerFormat::I16>(vm, class_value);
