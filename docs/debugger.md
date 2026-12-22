@@ -107,8 +107,9 @@ CFunction 不算作可进入的脚本帧。不过，如果 CFunction 同步回�
 #include "alang/debug.h"
 #include "alang/embed.h"
 
-alang::Runtime runtime;
-alang::Handle chunk = runtime.compile(R"(
+alang::VM machine;
+alang::Runtime runtime(machine);
+alang::Value chunk = runtime.compile(R"(
     var value = 40
     value = value + 2
     print(value)
@@ -220,7 +221,7 @@ if (alang::get_debug_frame(thread, 0, frame)) {
 
 `level == 0` 表示最内层活动字节码帧，数值增大时向调用方移动。CFunction 帧不占 level，因此从 CFunction 内检查时，level 0 仍然是调用它的脚本帧。View 还提供 closure、CompiledUnit、FunctionPrototype、PC 和 FP；local 只包含当前位置词法可见的具名变量，编译器临时寄存器不会暴露。upvalue 同时支持 open、closed 和多级转发状态。
 
-`DebugFrameView` 是对当前 Thread 执行状态的借用视图，适合在 hook 或暂停期间同步读取。不要在继续执行、栈变化或 GC 之后长期保存其中的裸指针；需要跨越执行保存对象值时，应使用 VM GC root 或嵌入 API 的 `Handle`。
+`DebugFrameView` 是对当前 Thread 执行状态的借用视图，适合在 hook 或暂停期间同步读取。不要在继续执行、栈变化或 GC 之后长期保存其中的裸指针；需要跨越执行保存对象值时，应通过嵌入 API 的 `Runtime::root_value` 注册宿主根，使用完后调用 `release`。
 
 ## 脚本侧 `debug` global
 

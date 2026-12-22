@@ -73,6 +73,7 @@ public:
     std::size_t object_count() const noexcept { return objects.size(); }
     std::size_t next_collection() const noexcept { return collection_threshold; }
     void set_next_collection(std::size_t bytes) noexcept { collection_threshold = bytes; }
+    bool owns(const Object* object) const noexcept;
 
 private:
     friend class RootGuard;

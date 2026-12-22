@@ -10,116 +10,176 @@
 
 namespace alang {
 
-namespace detail {
-
-struct RuntimeState {
-    VM vm;
-};
-
-struct RootNode {
-    std::shared_ptr<RuntimeState> owner;
-    Value value = Value::null();
-
-    RootNode(std::shared_ptr<RuntimeState> owner, const Value& value) : owner(std::move(owner)), value(value) {
-        this->owner->vm.add_host_root(&this->value);
-    }
-
-    ~RootNode() { owner->vm.remove_host_root(&value); }
-};
-
-} // namespace detail
-
 namespace {
 
-const Value& checked_value(const Handle& handle) {
-    if (!handle.valid()) {
-        throw std::logic_error("invalid alang handle");
+Op arithmetic_op(ArithmeticOperation operation) {
+    switch (operation) {
+        case ArithmeticOperation::Add:
+            return Op::Add;
+        case ArithmeticOperation::Subtract:
+            return Op::Sub;
+        case ArithmeticOperation::Multiply:
+            return Op::Mul;
+        case ArithmeticOperation::Divide:
+            return Op::Div;
+        case ArithmeticOperation::IntegerDivide:
+            return Op::IDiv;
+        case ArithmeticOperation::Modulo:
+            return Op::Mod;
     }
-    return handle.value();
+    throw std::invalid_argument("unknown arithmetic operation");
+}
+
+Op bitwise_op(BitwiseOperation operation) {
+    switch (operation) {
+        case BitwiseOperation::And:
+            return Op::BitAnd;
+        case BitwiseOperation::Or:
+            return Op::BitOr;
+        case BitwiseOperation::Xor:
+            return Op::BitXor;
+        case BitwiseOperation::ShiftLeft:
+            return Op::Shl;
+        case BitwiseOperation::ShiftRight:
+            return Op::Shr;
+    }
+    throw std::invalid_argument("unknown bitwise operation");
+}
+
+Op unary_op(UnaryOperation operation) {
+    switch (operation) {
+        case UnaryOperation::Positive:
+            return Op::Positive;
+        case UnaryOperation::Negative:
+            return Op::Negative;
+        case UnaryOperation::BitwiseNot:
+            return Op::BitNot;
+        case UnaryOperation::LogicalNot:
+            return Op::Not;
+    }
+    throw std::invalid_argument("unknown unary operation");
+}
+
+Op comparison_op(ComparisonOperation operation) {
+    switch (operation) {
+        case ComparisonOperation::Equal:
+            return Op::Eq;
+        case ComparisonOperation::NotEqual:
+            return Op::Ne;
+        case ComparisonOperation::Less:
+            return Op::Lt;
+        case ComparisonOperation::LessEqual:
+            return Op::Le;
+        case ComparisonOperation::Greater:
+            return Op::Gt;
+        case ComparisonOperation::GreaterEqual:
+            return Op::Ge;
+    }
+    throw std::invalid_argument("unknown comparison operation");
 }
 
 } // namespace
 
-ValueType Handle::type() const { return checked_value(*this).type; }
-
-bool Handle::is_null() const { return checked_value(*this).is_null(); }
-
-bool Handle::is_function() const { return checked_value(*this).is_function(); }
-
-bool Handle::is_class() const { return checked_value(*this).is_class(); }
-
-bool Handle::is_object() const { return checked_value(*this).is_dynamic_object(); }
-
-bool Handle::is_string() const { return checked_value(*this).is_string(); }
-
-bool Handle::is_error() const {
-    const Value& source = checked_value(*this);
-    return source.is_instance() && dynamic_cast<const ErrorObject*>(source.as_instance()) != nullptr;
-}
-
-bool Handle::as_bool() const { return checked_value(*this).as_bool(); }
-
-std::int64_t Handle::as_int() const { return checked_value(*this).as_int(); }
-
-double Handle::as_float() const { return checked_value(*this).as_float(); }
-
-std::string_view Handle::as_string() const { return checked_value(*this).as_string_view(); }
-
-const Value& Handle::value() const {
-    if (root == nullptr) {
-        throw std::logic_error("invalid alang handle");
-    }
-    return root->value;
-}
-
 std::string_view CallResult::error_message() const noexcept {
-    if (!error.valid() || !error.value().is_instance()) {
+    if (!error.has_value() || !error->is_instance()) {
         return {};
     }
-    const ErrorObject* object = dynamic_cast<const ErrorObject*>(error.value().as_instance());
+    const ErrorObject* object = dynamic_cast<const ErrorObject*>(error->as_instance());
     return object == nullptr ? std::string_view{} : object->message();
 }
 
 std::string CallResult::error_trace() const {
-    if (!error.valid() || !error.value().is_instance()) {
+    if (!error.has_value() || !error->is_instance()) {
         return {};
     }
-    const ErrorObject* object = dynamic_cast<const ErrorObject*>(error.value().as_instance());
+    const ErrorObject* object = dynamic_cast<const ErrorObject*>(error->as_instance());
     return object == nullptr ? std::string{} : object->trace_text();
 }
 
-Runtime::Runtime() : state(std::make_shared<detail::RuntimeState>()) {}
+Value Runtime::export_value(const Value& value) {
+    if (value.is_object() && !machine.gc.owns(value.as_object())) {
+        throw std::invalid_argument("Value object is not owned by this runtime");
+    }
+    machine.retain_host_value(value);
+    return value;
+}
 
-Handle Runtime::make_handle(const Value& value) { return Handle(std::make_shared<detail::RootNode>(state, value)); }
+void Runtime::export_values(std::vector<Value>& values) {
+    for (const Value& value : values) {
+        export_value(value);
+    }
+}
 
-bool Runtime::owns(const Handle& value) const noexcept { return value.root != nullptr && value.root->owner == state; }
+bool Runtime::owns(const Value& value) const noexcept {
+    return !value.is_object() || machine.gc.owns(value.as_object());
+}
 
-Handle Runtime::null() { return make_handle(Value::null()); }
+bool Runtime::idle() const noexcept {
+    const Thread* thread = machine.current_thread();
+    return thread != nullptr && thread->call_stack.empty() && thread->vararg_count == 0 && thread->stack.fp == 0;
+}
 
-Handle Runtime::boolean(bool value) { return make_handle(Value(value)); }
+Value Runtime::null() const noexcept { return Value::null(); }
 
-Handle Runtime::integer(std::int64_t value) { return make_handle(Value(value)); }
+Value Runtime::boolean(bool value) const noexcept { return Value(value); }
 
-Handle Runtime::floating(double value) { return make_handle(Value(value)); }
+Value Runtime::integer(std::int64_t value) const noexcept { return Value(value); }
 
-Handle Runtime::string(std::string_view value) { return make_handle(state->vm.make_string(value)); }
+Value Runtime::floating(double value) const noexcept { return Value(value); }
 
-Handle Runtime::c_function(CFunction function, std::size_t arity) {
+Value Runtime::string(std::string_view value) { return export_value(machine.make_string(value)); }
+
+Value Runtime::c_function(CFunction function, std::size_t arity) {
     if (function == nullptr) {
         throw std::invalid_argument("CFunction must not be null");
     }
-    return make_handle(state->vm.make_c_function(function, arity));
+    return export_value(machine.make_c_function(function, arity));
 }
 
-Handle Runtime::compile(std::string_view source) {
-    Thread& thread = *state->vm.current_thread();
-    if (!thread.call_stack.empty() || thread.vararg_count != 0 || thread.stack.fp != 0) {
+Value Runtime::c_function(CFunction function, std::size_t arity, const std::vector<Value>& captures) {
+    if (function == nullptr) {
+        throw std::invalid_argument("CFunction must not be null");
+    }
+    for (const Value& capture : captures) {
+        if (!owns(capture)) {
+            throw std::invalid_argument("CFunction capture is not owned by this runtime");
+        }
+    }
+    return export_value(machine.make_c_function(function, arity, captures.data(), captures.size()));
+}
+
+Value Runtime::root_value(const Value& value) { return export_value(value); }
+
+void Runtime::release(const Value& value) noexcept { machine.release_host_value(value); }
+
+void Runtime::release_all() noexcept { machine.release_all_host_values(); }
+
+Value Runtime::compile(std::string_view source, std::string_view source_name) {
+    Thread& thread = *machine.current_thread();
+    if (!idle()) {
         throw std::logic_error("runtime is already executing a call");
     }
     const int stack_size = thread.stack.size();
     try {
-        const int slot = state->vm.loadstring(source);
-        Handle result = make_handle(thread.stack.at(slot));
+        const int slot = machine.loadstring(source, source_name);
+        Value result = export_value(thread.stack.at(slot));
+        thread.stack.truncate(stack_size);
+        return result;
+    } catch (...) {
+        thread.stack.truncate(stack_size);
+        throw;
+    }
+}
+
+Value Runtime::loadfile(std::string_view filename) {
+    Thread& thread = *machine.current_thread();
+    if (!idle()) {
+        throw std::logic_error("runtime is already executing a call");
+    }
+    const int stack_size = thread.stack.size();
+    try {
+        const int slot = machine.loadfile(filename);
+        Value result = export_value(thread.stack.at(slot));
         thread.stack.truncate(stack_size);
         return result;
     } catch (...) {
@@ -130,15 +190,27 @@ Handle Runtime::compile(std::string_view source) {
 
 CallResult Runtime::failure(std::string_view message) {
     CallResult result;
-    result.error = make_handle(Value::from_instance(state->vm.make_error(message)));
+    result.error = export_value(Value::from_instance(machine.make_error(message)));
     return result;
 }
 
-CallResult Runtime::call(const Handle& function, const std::vector<Handle>& arguments) {
+CallResult Runtime::failure(Thread& thread, std::string_view fallback, bool clear_error) {
+    if (thread.error.empty()) {
+        return failure(fallback);
+    }
+    CallResult result;
+    result.error = export_value(thread.error.as_value());
+    if (clear_error) {
+        thread.clear_error();
+    }
+    return result;
+}
+
+CallResult Runtime::call(const Value& function, const std::vector<Value>& arguments) {
     if (!owns(function)) {
         return failure("call target is not owned by this runtime");
     }
-    for (const Handle& argument : arguments) {
+    for (const Value& argument : arguments) {
         if (!owns(argument)) {
             return failure("call argument is not owned by this runtime");
         }
@@ -147,22 +219,21 @@ CallResult Runtime::call(const Handle& function, const std::vector<Handle>& argu
         return failure("too many call arguments");
     }
 
-    VM& machine = state->vm;
     Thread& thread = *machine.current_thread();
-    if (!thread.call_stack.empty() || thread.vararg_count != 0 || thread.stack.fp != 0) {
+    if (!idle()) {
         return failure("runtime is already executing a call");
     }
     thread.clear_error();
     const int stack_size = thread.stack.size();
-    thread.stack.push(function.value());
-    for (const Handle& argument : arguments) {
-        thread.stack.push(argument.value());
+    thread.stack.push(function);
+    for (const Value& argument : arguments) {
+        thread.stack.push(argument);
     }
 
     CallResult result;
     try {
         if (!machine.call(stack_size, static_cast<int>(arguments.size()))) {
-            result.error = make_handle(thread.error.as_value());
+            result.error = export_value(thread.error.as_value());
             thread.clear_error();
             thread.stack.truncate(stack_size);
             return result;
@@ -170,8 +241,9 @@ CallResult Runtime::call(const Handle& function, const std::vector<Handle>& argu
         result.succeeded = true;
         result.values.reserve(static_cast<std::size_t>(thread.stack.size() - stack_size));
         for (int i = stack_size; i < thread.stack.size(); ++i) {
-            result.values.push_back(make_handle(thread.stack.at(i)));
+            result.values.push_back(thread.stack.at(i));
         }
+        export_values(result.values);
         thread.stack.truncate(stack_size);
         return result;
     } catch (...) {
@@ -180,20 +252,135 @@ CallResult Runtime::call(const Handle& function, const std::vector<Handle>& argu
     }
 }
 
-CallResult Runtime::call_method(const Handle& receiver, std::string_view name, const std::vector<Handle>& arguments) {
+CallResult Runtime::arithmetic(ArithmeticOperation operation, const Value& left, const Value& right) {
+    if (!owns(left) || !owns(right)) {
+        return failure("arithmetic operand is not owned by this runtime");
+    }
+    if (!idle()) {
+        return failure("runtime is already executing a call");
+    }
+
+    Thread& thread = *machine.current_thread();
+    thread.clear_error();
+    const int stack_size = thread.stack.size();
+    try {
+        Value value = Value::null();
+        if (!machine.arithmetic(arithmetic_op(operation), left, right, value)) {
+            CallResult result = failure(thread, "arithmetic operation failed");
+            thread.stack.truncate(stack_size);
+            return result;
+        }
+        CallResult result;
+        result.succeeded = true;
+        result.values.push_back(export_value(value));
+        thread.stack.truncate(stack_size);
+        return result;
+    } catch (...) {
+        thread.stack.truncate(stack_size);
+        throw;
+    }
+}
+
+CallResult Runtime::bitwise(BitwiseOperation operation, const Value& left, const Value& right) {
+    if (!owns(left) || !owns(right)) {
+        return failure("bitwise operand is not owned by this runtime");
+    }
+    if (!idle()) {
+        return failure("runtime is already executing a call");
+    }
+
+    Thread& thread = *machine.current_thread();
+    thread.clear_error();
+    const int stack_size = thread.stack.size();
+    try {
+        Value value = Value::null();
+        if (!machine.bitwise(bitwise_op(operation), left, right, value)) {
+            CallResult result = failure(thread, "bitwise operation failed");
+            thread.stack.truncate(stack_size);
+            return result;
+        }
+        CallResult result;
+        result.succeeded = true;
+        result.values.push_back(export_value(value));
+        thread.stack.truncate(stack_size);
+        return result;
+    } catch (...) {
+        thread.stack.truncate(stack_size);
+        throw;
+    }
+}
+
+CallResult Runtime::unary(UnaryOperation operation, const Value& operand) {
+    if (!owns(operand)) {
+        return failure("unary operand is not owned by this runtime");
+    }
+    if (!idle()) {
+        return failure("runtime is already executing a call");
+    }
+
+    Thread& thread = *machine.current_thread();
+    thread.clear_error();
+    const int stack_size = thread.stack.size();
+    try {
+        Value value = Value::null();
+        if (!machine.unary(unary_op(operation), operand, value)) {
+            CallResult result = failure(thread, "unary operation failed");
+            thread.stack.truncate(stack_size);
+            return result;
+        }
+        CallResult result;
+        result.succeeded = true;
+        result.values.push_back(export_value(value));
+        thread.stack.truncate(stack_size);
+        return result;
+    } catch (...) {
+        thread.stack.truncate(stack_size);
+        throw;
+    }
+}
+
+CallResult Runtime::compare(ComparisonOperation operation, const Value& left, const Value& right) {
+    if (!owns(left) || !owns(right)) {
+        return failure("comparison operand is not owned by this runtime");
+    }
+    if (!idle()) {
+        return failure("runtime is already executing a call");
+    }
+
+    Thread& thread = *machine.current_thread();
+    thread.clear_error();
+    const int stack_size = thread.stack.size();
+    try {
+        Value value = Value::null();
+        if (!machine.compare(comparison_op(operation), left, right, value)) {
+            CallResult result = failure(thread, "comparison operation failed");
+            thread.stack.truncate(stack_size);
+            return result;
+        }
+        CallResult result;
+        result.succeeded = true;
+        result.values.push_back(export_value(value));
+        thread.stack.truncate(stack_size);
+        return result;
+    } catch (...) {
+        thread.stack.truncate(stack_size);
+        throw;
+    }
+}
+
+CallResult Runtime::call_method(const Value& receiver, std::string_view name, const std::vector<Value>& arguments) {
     if (!owns(receiver)) {
         return failure("method receiver is not owned by this runtime");
     }
-    for (const Handle& argument : arguments) {
+    for (const Value& argument : arguments) {
         if (!owns(argument)) {
             return failure("method argument is not owned by this runtime");
         }
     }
 
-    const Value& receiver_value = receiver.value();
-    if (receiver_value.is_dynamic_object()) {
-        FieldObject* object = receiver_value.as_dynamic_object();
-        ObjectInstance* instance = receiver_value.is_instance() ? receiver_value.as_instance() : nullptr;
+    if (receiver.is_dynamic_object()) {
+        FieldObject* object = receiver.as_dynamic_object();
+        ObjectInstance* instance = receiver.is_instance() ? receiver.as_instance() : nullptr;
         ClosureObject* method = instance == nullptr ? nullptr : instance->find_method(name);
         const Value* field = object->find_field(name);
         Value callable = Value::null();
@@ -211,131 +398,381 @@ CallResult Runtime::call_method(const Handle& receiver, std::string_view name, c
             return failure("object has no such method");
         }
 
-        Handle function = make_handle(callable);
         if (!pass_receiver) {
-            return call(function, arguments);
+            return call(callable, arguments);
         }
-        std::vector<Handle> method_arguments;
+        std::vector<Value> method_arguments;
         method_arguments.reserve(arguments.size() + 1);
         method_arguments.push_back(receiver);
         method_arguments.insert(method_arguments.end(), arguments.begin(), arguments.end());
-        return call(function, method_arguments);
+        return call(callable, method_arguments);
     }
 
-    if (receiver_value.is_class()) {
+    if (receiver.is_class()) {
         Value callable = Value::null();
-        if (!receiver_value.as_class()->find_class_member(name, callable)) {
+        if (!receiver.as_class()->find_class_member(name, callable)) {
             return failure("class has no such member");
         }
         if (!callable.is_function()) {
             return failure("class member is not callable");
         }
-        return call(make_handle(callable), arguments);
+        return call(callable, arguments);
     }
 
-    ClassObject* type = state->vm.type_of(receiver_value);
+    ClassObject* type = machine.type_of(receiver);
     ClosureObject* method = type->find_method(name);
     if (method == nullptr) {
         return failure("value has no such method");
     }
-    std::vector<Handle> method_arguments;
+    std::vector<Value> method_arguments;
     method_arguments.reserve(arguments.size() + 1);
     method_arguments.push_back(receiver);
     method_arguments.insert(method_arguments.end(), arguments.begin(), arguments.end());
-    return call(make_handle(Value::from_function(method)), method_arguments);
+    return call(Value::from_function(method), method_arguments);
 }
 
-Handle Runtime::create_class(std::string_view name, const Handle& base, bool newable) {
-    if (base.valid() && (!owns(base) || !base.value().is_class())) {
+Value Runtime::create_class(std::string_view name, bool newable) {
+    const StringValue class_name = machine.make_string_value(name);
+    auto name_root = machine.gc.root(class_name.as_value());
+    return export_value(Value::from_class(machine.make_class(class_name, newable)));
+}
+
+Value Runtime::create_class(std::string_view name, const Value& base, bool newable) {
+    if (!owns(base) || !base.is_class()) {
         throw std::invalid_argument("base must be a class owned by this runtime");
     }
-    const StringValue class_name = state->vm.make_string_value(name);
-    auto name_root = state->vm.gc.root(class_name.as_value());
-    ClassObject* class_object = state->vm.make_class(class_name, newable);
-    if (base.valid() && !class_object->set_base(base.value().as_class())) {
+    const StringValue class_name = machine.make_string_value(name);
+    auto name_root = machine.gc.root(class_name.as_value());
+    ClassObject* class_object = machine.make_class(class_name, newable);
+    if (!class_object->set_base(base.as_class())) {
         throw std::invalid_argument("invalid or cyclic base class");
     }
-    return make_handle(Value::from_class(class_object));
+    return export_value(Value::from_class(class_object));
 }
 
-bool Runtime::add_method(const Handle& class_value, std::string_view name, const Handle& function) {
-    if (!owns(class_value) || !class_value.value().is_class() || !owns(function) || !function.value().is_function()) {
+bool Runtime::add_method(const Value& class_value, std::string_view name, const Value& function) {
+    if (!owns(class_value) || !class_value.is_class() || !owns(function) || !function.is_function()) {
         return false;
     }
-    ClassObject* class_object = class_value.value().as_class();
+    ClassObject* class_object = class_value.as_class();
     if (class_object->frozen) {
         return false;
     }
-    const StringValue method_name = state->vm.make_string_value(name);
-    class_object->add_method(method_name, function.value().as_closure());
+    const StringValue method_name = machine.make_string_value(name);
+    class_object->add_method(method_name, function.as_closure());
     return true;
 }
 
-Handle Runtime::new_instance(const Handle& class_value) {
-    if (!owns(class_value) || !class_value.value().is_class() || !class_value.value().as_class()->can_use_new()) {
-        return {};
+Value Runtime::new_instance(const Value& class_value) {
+    if (!owns(class_value) || !class_value.is_class() || !class_value.as_class()->can_use_new()) {
+        return Value::null();
     }
-    return make_handle(Value::from_instance(state->vm.allocate<ObjectInstance>(class_value.value().as_class())));
+    return export_value(Value::from_instance(machine.allocate<ObjectInstance>(class_value.as_class())));
 }
 
-Handle Runtime::create_object() { return make_handle(Value::from_plain_object(state->vm.allocate<PlainObject>())); }
+Value Runtime::create_object() { return export_value(Value::from_plain_object(machine.allocate<PlainObject>())); }
 
-Handle Runtime::global(std::string_view name) {
-    const Value* value = state->vm.find_global(name);
-    return value == nullptr ? Handle{} : make_handle(*value);
+std::optional<Value> Runtime::global(std::string_view name) {
+    const Value* value = machine.find_global(name);
+    return value == nullptr ? std::nullopt : std::optional<Value>(export_value(*value));
 }
 
-void Runtime::set_global(std::string_view name, const Handle& value) {
+void Runtime::set_global(std::string_view name, const Value& value) {
     if (!owns(value)) {
         throw std::invalid_argument("global value is not owned by this runtime");
     }
-    state->vm.define_global(name, value.value());
+    machine.define_global(name, value);
 }
 
-Handle Runtime::member(const Handle& receiver, std::string_view name) {
+std::optional<Value> Runtime::member(const Value& receiver, std::string_view name) {
     if (!owns(receiver)) {
-        return {};
+        return std::nullopt;
     }
-    const Value& value = receiver.value();
-    if (value.is_dynamic_object()) {
-        FieldObject* object = value.as_dynamic_object();
+    if (receiver.is_dynamic_object()) {
+        FieldObject* object = receiver.as_dynamic_object();
         if (const Value* field = object->find_field(name)) {
-            return make_handle(*field);
+            return export_value(*field);
         }
-        return {};
+        return std::nullopt;
     }
-    if (value.is_class()) {
+    if (receiver.is_class()) {
         Value member_value = Value::null();
-        return value.as_class()->find_class_member(name, member_value) ? make_handle(member_value) : Handle{};
+        return receiver.as_class()->find_class_member(name, member_value)
+                   ? std::optional<Value>(export_value(member_value))
+                   : std::nullopt;
     }
-    return {};
+    return std::nullopt;
 }
 
-bool Runtime::set_member(const Handle& receiver, std::string_view name, const Handle& value) {
+std::optional<Value> Runtime::member(const Value& receiver, const Value& key) {
+    if (!owns(receiver) || !owns(key)) {
+        return std::nullopt;
+    }
+    if (key.is_string()) {
+        return member(receiver, key.as_string_view());
+    }
+    if (receiver.is_dynamic_object()) {
+        const Value* field = receiver.as_dynamic_object()->find_field(key);
+        return field == nullptr ? std::nullopt : std::optional<Value>(export_value(*field));
+    }
+    if (receiver.is_class()) {
+        const Value* field = receiver.as_class()->find_field(key);
+        return field == nullptr ? std::nullopt : std::optional<Value>(export_value(*field));
+    }
+    return std::nullopt;
+}
+
+bool Runtime::assign(const Value& receiver, std::string_view name, const Value& value) {
     if (!owns(receiver) || !owns(value)) {
         return false;
     }
-    const StringValue member_name = state->vm.make_string_value(name);
-    if (receiver.value().is_dynamic_object()) {
-        FieldObject* object = receiver.value().as_dynamic_object();
-        return object->set_field(member_name, value.value());
+    const StringValue member_name = machine.make_string_value(name);
+    if (receiver.is_dynamic_object()) {
+        FieldObject* object = receiver.as_dynamic_object();
+        return object->set_field(member_name, value);
     }
-    if (receiver.value().is_class()) {
-        return receiver.value().as_class()->set_field(member_name, value.value());
+    if (receiver.is_class()) {
+        return receiver.as_class()->set_field(member_name, value);
     }
     return false;
 }
 
-void Runtime::set_input(std::FILE* input) { state->vm.set_input(input); }
+bool Runtime::assign(const Value& receiver, const Value& key, const Value& value) {
+    if (!owns(receiver) || !owns(key) || !owns(value)) {
+        return false;
+    }
+    if (receiver.is_dynamic_object()) {
+        return receiver.as_dynamic_object()->set_field(key, value);
+    }
+    if (receiver.is_class()) {
+        return receiver.as_class()->set_field(key, value);
+    }
+    return false;
+}
 
-void Runtime::set_output(std::FILE* output) { state->vm.set_output(output); }
+CallResult Runtime::get_member(const Value& receiver, std::string_view name) {
+    return get_member(receiver, string(name));
+}
 
-void Runtime::set_error_output(std::FILE* output) { state->vm.set_error_output(output); }
+CallResult Runtime::get_member(const Value& receiver, const Value& key) {
+    if (!owns(receiver) || !owns(key)) {
+        return failure("member operand is not owned by this runtime");
+    }
+    if (!idle()) {
+        return failure("runtime is already executing a call");
+    }
 
-void Runtime::collect_garbage() { state->vm.gc.collect(); }
+    Thread& thread = *machine.current_thread();
+    thread.clear_error();
+    const int stack_size = thread.stack.size();
+    try {
+        Value value = Value::null();
+        if (!machine.get_member(receiver, key, value)) {
+            CallResult result = failure(thread, "member access failed");
+            thread.stack.truncate(stack_size);
+            return result;
+        }
+        CallResult result;
+        result.succeeded = true;
+        result.values.push_back(export_value(value));
+        thread.stack.truncate(stack_size);
+        return result;
+    } catch (...) {
+        thread.stack.truncate(stack_size);
+        throw;
+    }
+}
 
-VM& Runtime::vm() noexcept { return state->vm; }
+CallResult Runtime::set_member(const Value& receiver, std::string_view name, const Value& value) {
+    return set_member(receiver, string(name), value);
+}
 
-const VM& Runtime::vm() const noexcept { return state->vm; }
+CallResult Runtime::set_member(const Value& receiver, const Value& key, const Value& value) {
+    if (!owns(receiver) || !owns(key) || !owns(value)) {
+        return failure("member operand is not owned by this runtime");
+    }
+    if (!idle()) {
+        return failure("runtime is already executing a call");
+    }
+
+    Thread& thread = *machine.current_thread();
+    thread.clear_error();
+    const int stack_size = thread.stack.size();
+    try {
+        if (!machine.set_member(receiver, key, value)) {
+            CallResult result = failure(thread, "member assignment failed");
+            thread.stack.truncate(stack_size);
+            return result;
+        }
+        CallResult result;
+        result.succeeded = true;
+        thread.stack.truncate(stack_size);
+        return result;
+    } catch (...) {
+        thread.stack.truncate(stack_size);
+        throw;
+    }
+}
+
+Value Runtime::type_of(const Value& value) {
+    if (!owns(value)) {
+        return Value::null();
+    }
+    return export_value(Value::from_class(machine.type_of(value)));
+}
+
+bool Runtime::is_instance_of(const Value& value, const Value& class_value) const {
+    return owns(value) && owns(class_value) && class_value.is_class() &&
+           machine.is_instance_of(value, class_value.as_class());
+}
+
+bool Runtime::is_error(const Value& value) const noexcept { return owns(value) && machine.is_error(value); }
+
+bool Runtime::is_thread(const Value& value) const noexcept {
+    return owns(value) && value.is_instance() && dynamic_cast<const Thread*>(value.as_instance()) != nullptr;
+}
+
+bool Runtime::freeze(const Value& value) {
+    if (!owns(value) || !value.is_field_object()) {
+        return false;
+    }
+    value.as_field_object()->frozen = true;
+    return true;
+}
+
+bool Runtime::unfreeze(const Value& value) {
+    if (!owns(value) || !value.is_field_object()) {
+        return false;
+    }
+    value.as_field_object()->frozen = false;
+    return true;
+}
+
+Value Runtime::make_error(std::string_view message) {
+    return export_value(Value::from_instance(machine.make_error(message)));
+}
+
+Value Runtime::current_thread() { return export_value(Value::from_instance(machine.current_thread())); }
+
+Value Runtime::create_thread(const Value& function) {
+    if (!owns(function) || !function.is_function()) {
+        return Value::null();
+    }
+    Thread* thread = machine.create_thread(function);
+    return thread == nullptr ? Value::null() : export_value(Value::from_instance(thread));
+}
+
+CallResult Runtime::run_thread(const Value& thread_value, const std::vector<Value>& arguments) {
+    if (!owns(thread_value) || !thread_value.is_instance()) {
+        return failure("thread is not owned by this runtime");
+    }
+    Thread* target = dynamic_cast<Thread*>(thread_value.as_instance());
+    if (target == nullptr || target->owner != &machine) {
+        return failure("value is not a thread owned by this runtime");
+    }
+    for (const Value& argument : arguments) {
+        if (!owns(argument)) {
+            return failure("thread argument is not owned by this runtime");
+        }
+    }
+    if (arguments.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        return failure("too many thread arguments");
+    }
+    if (!idle()) {
+        return failure("runtime is already executing a call");
+    }
+    if (target->state != ThreadState::Ready && target->state != ThreadState::Suspended) {
+        return failure("thread must be ready or suspended");
+    }
+    if (target->state == ThreadState::Suspended && !arguments.empty()) {
+        return failure("resuming a suspended thread does not accept arguments");
+    }
+
+    Thread& caller = *machine.current_thread();
+    const int caller_stack_size = caller.stack.size();
+    if (target->state == ThreadState::Ready) {
+        try {
+            target->stack.reserve(static_cast<int>(arguments.size()));
+            for (const Value& argument : arguments) {
+                target->stack.push(argument);
+            }
+        } catch (...) {
+            target->stack.truncate(0);
+            throw;
+        }
+    }
+
+    try {
+        int result_count = 0;
+        if (!machine.run(target, result_count)) {
+            caller.stack.truncate(caller_stack_size);
+            return failure(*target, "thread execution failed", false);
+        }
+        CallResult result;
+        result.succeeded = true;
+        result.values.reserve(static_cast<std::size_t>(result_count));
+        for (int i = 0; i < result_count; ++i) {
+            result.values.push_back(caller.stack.at(caller_stack_size + i));
+        }
+        export_values(result.values);
+        caller.stack.truncate(caller_stack_size);
+        return result;
+    } catch (...) {
+        caller.stack.truncate(caller_stack_size);
+        throw;
+    }
+}
+
+CallResult Runtime::prepare_iterator(const Value& iterable) {
+    if (!owns(iterable)) {
+        return failure("iterable is not owned by this runtime");
+    }
+    if (!idle()) {
+        return failure("runtime is already executing a call");
+    }
+
+    Thread& thread = *machine.current_thread();
+    thread.clear_error();
+    const int stack_size = thread.stack.size();
+    try {
+        Value iterator = Value::null();
+        Value callable = Value::null();
+        if (!machine.prepare_iterator(iterable, iterator, callable)) {
+            CallResult result = failure(thread, "iterator preparation failed");
+            thread.stack.truncate(stack_size);
+            return result;
+        }
+        CallResult result;
+        result.succeeded = true;
+        result.values.push_back(export_value(iterator));
+        result.values.push_back(export_value(callable));
+        thread.stack.truncate(stack_size);
+        return result;
+    } catch (...) {
+        thread.stack.truncate(stack_size);
+        throw;
+    }
+}
+
+CallResult Runtime::iterator_next(const Value& iterator, const Value& callable) {
+    if (!owns(iterator) || !owns(callable)) {
+        return failure("iterator value is not owned by this runtime");
+    }
+    if (!callable.is_function()) {
+        return failure("iterator callable must be a function");
+    }
+    if (iterator.is_function()) {
+        return call(callable);
+    }
+    return call(callable, {iterator});
+}
+
+void Runtime::set_input(std::FILE* input) { machine.set_input(input); }
+
+void Runtime::set_output(std::FILE* output) { machine.set_output(output); }
+
+void Runtime::set_error_output(std::FILE* output) { machine.set_error_output(output); }
+
+void Runtime::collect_garbage() { machine.gc.collect(); }
 
 } // namespace alang

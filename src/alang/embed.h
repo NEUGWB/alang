@@ -1,94 +1,133 @@
 #pragma once
 
-#include "alang/value.h"
+#include "alang/vm.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 namespace alang {
 
-struct VM;
+enum class ArithmeticOperation : std::uint8_t {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+    IntegerDivide,
+    Modulo,
+};
 
-namespace detail {
-struct RuntimeState;
-struct RootNode;
-} // namespace detail
+enum class BitwiseOperation : std::uint8_t {
+    And,
+    Or,
+    Xor,
+    ShiftLeft,
+    ShiftRight,
+};
 
-// A persistent reference to an alang value. Handles are copyable and keep GC
-// objects alive even when the value is not reachable from a script stack.
-class Handle {
-public:
-    Handle() = default;
+enum class UnaryOperation : std::uint8_t {
+    Positive,
+    Negative,
+    BitwiseNot,
+    LogicalNot,
+};
 
-    bool valid() const noexcept { return root != nullptr; }
-    explicit operator bool() const noexcept { return valid(); }
-
-    ValueType type() const;
-    bool is_null() const;
-    bool is_function() const;
-    bool is_class() const;
-    bool is_object() const;
-    bool is_string() const;
-    bool is_error() const;
-
-    bool as_bool() const;
-    std::int64_t as_int() const;
-    double as_float() const;
-    std::string_view as_string() const;
-
-    const Value& value() const;
-
-private:
-    friend class Runtime;
-
-    explicit Handle(std::shared_ptr<detail::RootNode> root) : root(std::move(root)) {}
-
-    std::shared_ptr<detail::RootNode> root;
+enum class ComparisonOperation : std::uint8_t {
+    Equal,
+    NotEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
 };
 
 struct CallResult {
     bool succeeded{false};
-    std::vector<Handle> values;
-    Handle error;
+    std::vector<Value> values;
+    std::optional<Value> error;
 
     explicit operator bool() const noexcept { return succeeded; }
     std::string_view error_message() const noexcept;
     std::string error_trace() const;
 };
 
-// High-level C++ embedding API. Runtime may be copied; every copy and Handle
-// shares the same VM lifetime.
+// High-level C++ embedding API. Runtime borrows a host-owned VM and is
+// intentionally non-copyable. The VM must outlive the Runtime and every Value
+// obtained from it. GC objects returned to the host are retained in the VM
+// until release/release_all is called or the VM is destroyed.
 class Runtime {
 public:
-    Runtime();
+    explicit Runtime(VM& machine) noexcept : machine(machine) {}
 
-    Handle null();
-    Handle boolean(bool value);
-    Handle integer(std::int64_t value);
-    Handle floating(double value);
-    Handle string(std::string_view value);
-    Handle c_function(CFunction function, std::size_t arity = 0);
+    Runtime(const Runtime&) = delete;
+    Runtime& operator=(const Runtime&) = delete;
+    Runtime(Runtime&&) = delete;
+    Runtime& operator=(Runtime&&) = delete;
 
-    Handle compile(std::string_view source);
-    CallResult call(const Handle& function, const std::vector<Handle>& arguments = {});
-    CallResult call_method(const Handle& receiver, std::string_view name, const std::vector<Handle>& arguments = {});
+    Value null() const noexcept;
+    Value boolean(bool value) const noexcept;
+    Value integer(std::int64_t value) const noexcept;
+    Value floating(double value) const noexcept;
+    Value string(std::string_view value);
+    Value c_function(CFunction function, std::size_t arity = 0);
+    Value c_function(CFunction function, std::size_t arity, const std::vector<Value>& captures);
 
-    Handle create_class(std::string_view name, const Handle& base = {}, bool newable = true);
-    bool add_method(const Handle& class_value, std::string_view name, const Handle& function);
-    Handle new_instance(const Handle& class_value);
-    Handle create_object();
+    // Validate and retain a low-level Value created by this Runtime's VM.
+    Value root_value(const Value& value);
+    void release(const Value& value) noexcept;
+    void release_all() noexcept;
 
-    Handle global(std::string_view name);
-    void set_global(std::string_view name, const Handle& value);
+    Value compile(std::string_view source, std::string_view source_name = {});
+    Value loadfile(std::string_view filename);
+    CallResult call(const Value& function, const std::vector<Value>& arguments = {});
+    CallResult call_method(const Value& receiver, std::string_view name, const std::vector<Value>& arguments = {});
 
-    Handle member(const Handle& receiver, std::string_view name);
-    bool set_member(const Handle& receiver, std::string_view name, const Handle& value);
+    CallResult arithmetic(ArithmeticOperation operation, const Value& left, const Value& right);
+    CallResult bitwise(BitwiseOperation operation, const Value& left, const Value& right);
+    CallResult unary(UnaryOperation operation, const Value& operand);
+    CallResult compare(ComparisonOperation operation, const Value& left, const Value& right);
+
+    Value create_class(std::string_view name, bool newable = true);
+    Value create_class(std::string_view name, const Value& base, bool newable = true);
+    bool add_method(const Value& class_value, std::string_view name, const Value& function);
+    Value new_instance(const Value& class_value);
+    Value create_object();
+
+    std::optional<Value> global(std::string_view name);
+    void set_global(std::string_view name, const Value& value);
+
+    std::optional<Value> member(const Value& receiver, std::string_view name);
+    std::optional<Value> member(const Value& receiver, const Value& key);
+    bool assign(const Value& receiver, std::string_view name, const Value& value);
+    bool assign(const Value& receiver, const Value& key, const Value& value);
+
+    // Language-level access. Unlike member/assign, these operations apply
+    // normal member rules and may invoke __get/__set.
+    CallResult get_member(const Value& receiver, std::string_view name);
+    CallResult get_member(const Value& receiver, const Value& key);
+    CallResult set_member(const Value& receiver, std::string_view name, const Value& value);
+    CallResult set_member(const Value& receiver, const Value& key, const Value& value);
+
+    Value type_of(const Value& value);
+    bool is_instance_of(const Value& value, const Value& class_value) const;
+    bool is_error(const Value& value) const noexcept;
+    bool is_thread(const Value& value) const noexcept;
+    bool freeze(const Value& value);
+    bool unfreeze(const Value& value);
+    Value make_error(std::string_view message);
+
+    Value current_thread();
+    Value create_thread(const Value& function);
+    CallResult run_thread(const Value& thread, const std::vector<Value>& arguments = {});
+
+    // Returns iterator state and its cached callable. Repeatedly pass both to
+    // iterator_next until it succeeds with zero values.
+    CallResult prepare_iterator(const Value& iterable);
+    CallResult iterator_next(const Value& iterator, const Value& callable);
 
     // The runtime borrows these standard C streams; the host retains ownership
     // and must keep them open until they are replaced or the runtime is gone.
@@ -98,15 +137,18 @@ public:
 
     void collect_garbage();
 
-    VM& vm() noexcept;
-    const VM& vm() const noexcept;
+    VM& vm() noexcept { return machine; }
+    const VM& vm() const noexcept { return machine; }
 
 private:
-    Handle make_handle(const Value& value);
+    Value export_value(const Value& value);
+    void export_values(std::vector<Value>& values);
     CallResult failure(std::string_view message);
-    bool owns(const Handle& value) const noexcept;
+    CallResult failure(Thread& thread, std::string_view fallback, bool clear_error = true);
+    bool owns(const Value& value) const noexcept;
+    bool idle() const noexcept;
 
-    std::shared_ptr<detail::RuntimeState> state;
+    VM& machine;
 };
 
 } // namespace alang

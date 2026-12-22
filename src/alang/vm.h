@@ -317,6 +317,7 @@ struct VM {
 private:
     Thread* active_thread{nullptr};
     std::vector<const Value*> host_roots;
+    std::vector<Value> retained_host_values;
     std::size_t next_string_source{1};
     std::FILE* input_file{stdin};
     std::FILE* output_file{stdout};
@@ -430,6 +431,12 @@ public:
 
     void remove_host_root(const Value* value) noexcept;
 
+    void retain_host_value(const Value& value);
+
+    void release_host_value(const Value& value) noexcept;
+
+    void release_all_host_values() noexcept { retained_host_values.clear(); }
+
     Thread* create_thread(ClosureObject* closure);
 
     Thread* create_thread(const Value& function) {
@@ -493,6 +500,12 @@ public:
     // for each step. Iterator factories are called synchronously.
     bool prepare_iterator(const Value& iterable, Value& iterator, Value& callable);
 
+    // Apply the same field/method and __get/__set rules as script member
+    // access. These helpers may synchronously execute script metamethods.
+    bool get_member(const Value& receiver, const Value& key, Value& result);
+
+    bool set_member(const Value& receiver, const Value& key, const Value& value);
+
     // Evaluate a comparison using Object binary metamethods when present, then
     // fall back to the built-in numeric, string, and identity comparison rules.
     bool compare(Op op, const Value& lhs, const Value& rhs, Value& result);
@@ -500,6 +513,12 @@ public:
     // Evaluate arithmetic using the built-in numeric fast path or an Object
     // binary metamethod when either operand is an Object instance.
     bool arithmetic(Op op, const Value& lhs, const Value& rhs, Value& result);
+
+    // Evaluate integer bitwise and unary operations using the same built-in
+    // and Object metamethod rules as bytecode instructions.
+    bool bitwise(Op op, const Value& lhs, const Value& rhs, Value& result);
+
+    bool unary(Op op, const Value& operand, Value& result);
 
     // Run a fresh thread to completion. On success its return values are
     // appended to the caller thread's stack and result_count reports how many.

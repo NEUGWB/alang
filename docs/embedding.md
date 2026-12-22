@@ -7,8 +7,9 @@
 ```cpp
 #include "alang/embed.h"
 
-alang::Runtime runtime;
-alang::Handle chunk = runtime.compile(R"(
+alang::VM machine;
+alang::Runtime runtime(machine);
+alang::Value chunk = runtime.compile(R"(
     fun add(left, right) {
         return left + right
     }
@@ -16,12 +17,19 @@ alang::Handle chunk = runtime.compile(R"(
 )");
 
 alang::CallResult loaded = runtime.call(chunk);
-alang::Handle add = loaded.values[0];
+alang::Value add = loaded.values[0];
 alang::CallResult result = runtime.call(add, {runtime.integer(20), runtime.integer(22)});
 std::int64_t answer = result.values[0].as_int();
 ```
 
-`compile` 只生成 chunk closure，不会自动执行。`call` 保留脚本实际返回的全部值；失败时 `succeeded` 为 `false`，`error` Handle 持有 GC 管理的 Error Object。`error_message()` 只返回原始消息，`error_trace()` 返回包含源码位置和调用栈的格式化文本，`Handle::is_error()` 可判断 Handle 是否为 Error。Error 内部还保存结构化 frames，使用底层 API 的宿主可以将 Handle 转成 `ErrorObject` 后逐帧读取。
+`compile` 只生成 chunk closure，不会自动执行。第二个参数可指定诊断和调用栈中的源码名；省略时 VM 自动生成 `<dostring:N>`。`loadfile` 从文件编译并返回 chunk closure，同样不会执行：
+
+```cpp
+alang::Value named = runtime.compile(source, "<generated-config>");
+alang::Value file = runtime.loadfile("scripts/main.al");
+```
+
+`call` 保留脚本实际返回的全部值；失败时 `succeeded` 为 `false`，`error` 是持有 GC 管理 Error Object 的 `std::optional<Value>`。`error_message()` 只返回原始消息，`error_trace()` 返回包含源码位置和调用栈的格式化文本，`Runtime::is_error(value)` 可判断值是否为 Error。宿主也可用 `make_error(message)` 创建尚未抛出的 Error Value。Error 内部还保存结构化 frames，使用底层 API 的宿主可以把 Value 转成 `ErrorObject` 后逐帧读取。
 
 ## 调试与标准流重定向
 
@@ -33,12 +41,13 @@ embed 程序可以在调用 closure 前把 `Debugger` 挂到当前 Thread。调�
 #include "alang/debug.h"
 #include "alang/embed.h"
 
-alang::Runtime runtime;
+alang::VM machine;
+alang::Runtime runtime(machine);
 runtime.set_input(script_input);
 runtime.set_output(script_output);
 runtime.set_error_output(script_error);
 
-alang::Handle chunk = runtime.compile("var value = 42\nprint(value)\n");
+alang::Value chunk = runtime.compile("var value = 42\nprint(value)\n");
 alang::Debugger debugger(debug_commands, debug_output);
 debugger.attach(*runtime.vm().current_thread());
 alang::CallResult result = runtime.call(chunk);
@@ -66,25 +75,25 @@ global 必须在编译引用它的脚本之前注册，因为编译器会验证�
 
 ```cpp
 runtime.set_global("host_value", runtime.integer(42));
-alang::Handle value = runtime.global("host_value");
+std::optional<alang::Value> value = runtime.global("host_value");
 ```
 
 脚本返回的 Class 可以直接实例化和交互：
 
 ```cpp
-alang::Handle object = runtime.new_instance(script_class);
-runtime.set_member(object, "name", runtime.string("demo"));
-alang::Handle name = runtime.member(object, "name");
+alang::Value object = runtime.new_instance(script_class);
+runtime.assign(object, "name", runtime.string("demo"));
+std::optional<alang::Value> name = runtime.member(object, "name");
 alang::CallResult result = runtime.call_method(object, "run", {runtime.integer(1)});
 ```
 
 宿主也可以创建脚本可见的 Class、指定单一基类，并把脚本 closure 或 CFunction 加入 method 表：
 
 ```cpp
-alang::Handle base = runtime.create_class("Base");
+alang::Value base = runtime.create_class("Base");
 runtime.add_method(base, "run", script_function);
-alang::Handle child = runtime.create_class("Child", base);
-alang::Handle object = runtime.new_instance(child);
+alang::Value child = runtime.create_class("Child", base);
+alang::Value object = runtime.new_instance(child);
 ```
 
 method 调用遵循语言自身规则：receiver 作为第一个参数传入。Class field 中的函数属于静态成员，不自动传入 Class；普通 Object 函数字段也不传 receiver，只有它遮蔽同名 method 时才继续采用 method 调用约定。每个 `create_class` 结果都带有静态函数字段 `inherits`，脚本可用 `Child.inherits(Base)` 查询单继承链。
@@ -92,21 +101,105 @@ method 调用遵循语言自身规则：receiver 作为第一个参数传入。C
 不需要 Class 和 method 表时，可以创建只有动态 fields 的对象：
 
 ```cpp
-alang::Handle record = runtime.create_object();
-runtime.set_member(record, "name", runtime.string("demo"));
-alang::Handle name = runtime.member(record, "name");
+alang::Value record = runtime.create_object();
+runtime.assign(record, "name", runtime.string("demo"));
+std::optional<alang::Value> name = runtime.member(record, "name");
 ```
 
-对应的脚本入口是 `object.create()`。这种对象不属于脚本 Class，函数字段始终作为普通 callback 调用，不自动注入 receiver；若需要接收对象本身，可以显式定义 `__call`、`__get`、`__set` 等元方法。`Handle::is_object()` 对 Class 实例和纯字段对象都返回 `true`，两者可分别由 `ValueType::Object` 和 `ValueType::PlainObject` 区分。
+对应的脚本入口是 `object.create()`。这种对象不属于脚本 Class，函数字段始终作为普通 callback 调用，不自动注入 receiver；若需要接收对象本身，可以显式定义 `__call`、`__get`、`__set` 等元方法。`Value::is_dynamic_object()` 对 Class 实例和纯字段对象都返回 `true`，两者可分别由 `ValueType::Object` 和 `ValueType::PlainObject` 区分。
 
-脚本调用 `freeze(object)` 后，`Runtime::set_member` 对该对象返回 `false`，不会覆盖或新增字段；对于冻结的 Class，`Runtime::add_method` 同样返回 `false`。调用 `unfreeze(object)` 后恢复写入。两个 global 都返回原对象，可以通过普通 `Runtime::call` 从宿主侧调用。冻结只约束当前 `FieldObject` 的动态 fields，不递归处理字段引用的其他对象。VM 内建 Class 和运行时创建的 Error Object 默认已经冻结；宿主若确实需要修改，可先调用脚本 global `unfreeze`。
+脚本调用 `freeze(object)` 后，`Runtime::assign` 对该对象返回 `false`，不会覆盖或新增字段；对于冻结的 Class，`Runtime::add_method` 同样返回 `false`。调用 `unfreeze(object)` 后恢复写入。两个 global 都返回原对象，可以通过普通 `Runtime::call` 从宿主侧调用。冻结只约束当前 `FieldObject` 的动态 fields，不递归处理字段引用的其他对象。VM 内建 Class 和运行时创建的 Error Object 默认已经冻结；宿主若确实需要修改，可先调用脚本 global `unfreeze`。
 
-## Handle 和 GC
+## Value 和 GC
 
-`Handle` 是持久 GC 根，可以复制。只要任意 Handle 存活，对应的字符串、closure、CompiledUnit、Class 或 Object 就不会被回收。不要把 `Handle::value()` 返回的引用保存到 Handle 生命周期之外。
+嵌入 API 直接收发 16 字节的 `Value`，没有额外的持有包装或共享所有权层。VM 由宿主创建并拥有，`Runtime(VM&)` 只借用它来提供高层操作，而且不可复制、不可移动。VM 必须比 Runtime 以及从中取得的所有 Value 活得更久；通常先声明 VM，再声明 Runtime。
+
+`Runtime` 返回给宿主的 GC 对象会自动进入所借用 VM 的宿主持久根集合，因此保存脚本 closure、Class、Object 或长字符串后可以安全触发 GC。复制 `Value` 不会创建新的根记录；`release(value)` 按对象身份解除该值的宿主根，`release_all()` 一次解除全部宿主根。解除后，只有脚本栈、global、对象字段等其他 GC 根仍引用对象时它才会继续存活。宿主不得在解除根并触发 GC 后继续解引用可能已回收的裸 Value。Int、Float、Bool、Null 和内联短字符串不需要加入根集合。销毁 Runtime 不会销毁 VM，也不会隐式清空 VM 中的宿主根。
+
+这套所有权针对常见嵌入流程设计：宿主创建 VM，再用 Runtime 包装它进行脚本加载和调用，保存脚本返回的 closure/Class/Object，同时向脚本注册 CFunction 或原生 Class。若宿主要长期运行并频繁取得临时对象，应在用完后调用 `release`，或在一个批次结束时调用 `release_all`，避免根集合持续增长。
+
+宿主通过底层 VM 分配自定义 `Object` 子类后，可用 `root_value` 安全地交给高层接口：
+
+```cpp
+struct NativeObject final : alang::ObjectInstance {
+    explicit NativeObject(alang::ClassObject* type) : ObjectInstance(type) {}
+};
+
+alang::Value type = runtime.create_class("NativeObject");
+auto* object = runtime.vm().allocate<NativeObject>(type.as_class());
+alang::Value value = runtime.root_value(alang::Value::from_instance(object));
+```
+
+`root_value` 用于把底层 VM API 产生的 Value 加入同一个宿主根集合。它接受基础值和当前 Runtime 的 GC 对象；传入其他 Runtime 所拥有的对象会抛出 `std::invalid_argument`，避免 GC 根挂到错误的堆上。
 
 运行时持久文本统一使用 `StringValue`：短字符串仍内联在 16 字节 `Value` 中，长字符串由 GC 管理。global/field/method key、Class 名、字节码名称池和 Error Object 的消息、栈帧名称都会参与追踪。解析器 AST、文件路径、C++ 异常等宿主临时文本仍使用标准库字符串，它们不属于脚本堆，也不应依赖某个 VM 的 GC 生命周期。
 
 高级原生扩展可通过 `runtime.vm()` 使用底层 CFunction ABI；创建脚本可见的原生 Class 时应调用 `VM::make_class`，不要直接 `allocate<ClassObject>`，这样 Class 会自动取得标准的 `inherits` 静态字段。固定参数、变参和多返回值规则见 [CFunction 扩展指南](cfunction-extension.md)。
 
 基础值和 Object 都通过各自的 `ClassObject` 分派 method。原生扩展可用 `ClassObject::add_method` 注册自动接收 receiver 的方法；需要计算值的无参操作也注册成 method，并在脚本中写成 `value.name()`。Class 自身的静态成员仍使用 `set_field`，与实例 method 相互独立。
+
+需要给 CFunction 绑定宿主值时，可传入 capture 列表。值被复制到 closure 的 closed upvalues 中，并由 GC 跟踪；CFunction 通过 `current_closure()` 和 `read_upvalue()` 读取：
+
+```cpp
+alang::Value function = runtime.c_function(native_function, 1, {runtime.integer(42)});
+```
+
+## 类型、字段和运算
+
+`type_of(value)` 返回实际负责该值成员分派的 Class Value；`is_instance_of(value, type)` 同时支持精确类型和单继承链判断。`freeze`、`unfreeze` 直接设置 Class、Class 实例或 PlainObject 的可写状态并报告是否成功。
+
+除字符串名称版本外，`member` 和 `assign` 也接受任意 `Value` 作为 key，因此可以直接操作以 `42` 等值为 key 的字段：
+
+```cpp
+alang::Value key = runtime.integer(42);
+runtime.assign(object, key, runtime.string("answer"));
+std::optional<alang::Value> value = runtime.member(object, key);
+```
+
+这两个 API 刻意提供“直接字段”语义：它们不执行 `__get`/`__set`；`member` 在不存在时返回 `std::nullopt`，`assign` 则直接新增字段。字符串 key 查询 Class 时仍遵守现有 Class 静态成员和 method 查找规则。
+
+需要与脚本 `object[key]` 和 `object[key] = value` 相同的分派语义时，使用 `get_member` 和 `set_member`。它们先处理已有 field 或 method，再按语言规则触发 `__get`/`__set`；由于元方法可能执行脚本并失败，结果使用 `CallResult`：
+
+```cpp
+alang::CallResult read = runtime.get_member(object, key);
+alang::CallResult written = runtime.set_member(object, key, runtime.integer(42));
+```
+
+读取成功时 `read.values` 恰有一个值；赋值成功时 `written.values` 为空。通过 `__get` 得到函数后，可将该 Value 交给 `call`。`call_method` 仍用于已声明 method 和普通函数字段的快捷调用，不会代替一次显式的 `get_member`。
+
+`arithmetic` 支持加、减、乘、除、整数除和模，`bitwise` 支持按位与、或、异或和左右移位，`unary` 支持正、负、按位取反和逻辑非，`compare` 支持六种比较。这些接口与 VM 指令使用同一套类型检查和元方法规则，宿主不需要取出底层 `Value` 自行计算。成功时 `values` 恰有一个结果，运行时错误则通过 `CallResult::error` 返回：
+
+```cpp
+alang::CallResult sum = runtime.arithmetic(
+    alang::ArithmeticOperation::Add, runtime.integer(20), runtime.integer(22));
+alang::CallResult bits = runtime.bitwise(
+    alang::BitwiseOperation::And, runtime.integer(12), runtime.integer(10));
+alang::CallResult negative = runtime.unary(
+    alang::UnaryOperation::Negative, runtime.integer(42));
+alang::CallResult less = runtime.compare(
+    alang::ComparisonOperation::Less, runtime.integer(1), runtime.integer(2));
+```
+
+当前 VM 已支持相应的 `__band`、`__bor`、`__bxor`、`__shl`、`__shr`、`__pos`、`__neg`、`__bnot` 和 `__not` 元方法，因此宿主接口也会触发它们；元方法缺失时沿用脚本侧的类型错误或默认真值规则。
+
+## Thread 和迭代器
+
+`current_thread()` 返回当前主 Thread 的 Value。`create_thread(function)` 创建 Ready Thread，`run_thread(thread, arguments)` 第一次运行时将参数交给入口 closure；yield 或最终 return 的零个、一个或多个值都原样出现在 `CallResult::values` 中。当前语言语义不允许向 Suspended Thread 的恢复过程传参，因此第二次及后续 `run_thread` 不应传 arguments。Thread 运行失败时，Error 保存在该 Thread 中，同时作为失败的 `CallResult::error` 返回。
+
+宿主迭代使用与 `for` 完全相同的准备过程：
+
+```cpp
+alang::CallResult prepared = runtime.prepare_iterator(iterable);
+alang::Value iterator = prepared.values[0];
+alang::Value callable = prepared.values[1];
+
+for (;;) {
+    alang::CallResult item = runtime.iterator_next(iterator, callable);
+    if (!item || item.values.empty()) {
+        break;
+    }
+    // item.values 保留迭代器本次返回的所有值。
+}
+```
+
+`prepare_iterator` 会执行一次 `__iter` 并缓存最终 callable，避免每轮重新查找 `__call`。`iterator_next` 以“零返回值”作为结束标记；返回一个 `null` 仍然是一项有效结果。两个 Value 在整个遍历期间都不能提前 `release`。

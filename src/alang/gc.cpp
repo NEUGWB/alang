@@ -21,6 +21,10 @@ GarbageCollector::~GarbageCollector() {
     }
 }
 
+bool GarbageCollector::owns(const Object* object) const noexcept {
+    return object != nullptr && std::find(objects.begin(), objects.end(), object) != objects.end();
+}
+
 void GarbageCollector::collect_if_needed(std::size_t allocation_size) {
     if (is_collecting || (allocated_byte_count < collection_threshold &&
                              allocation_size <= collection_threshold - allocated_byte_count)) {
@@ -114,6 +118,9 @@ void GarbageCollector::trace_roots() {
         if (value != nullptr) {
             mark(*value);
         }
+    }
+    for (const Value& value : vm.retained_host_values) {
+        mark(value);
     }
     for (Object* object : temporary_roots) {
         mark(object);

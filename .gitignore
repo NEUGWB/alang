@@ -17,3 +17,6 @@ CMakeFiles/
 CMakeCache.txt
 cmake_install.cmake
 
+# Local conversation export
+conversation.md
+
