@@ -469,7 +469,7 @@ Object 保存自己的 fields，并保留其最具体的 Class；fields 和 meth
 
 Class 值可以按名称读取 method Closure。`Base.method` 得到普通 Function，`Base.method(object, arguments)` 不会再次注入 receiver；它和动态调用 `object.method(arguments)` 进入函数后的参数布局完全相同。这样可以明确调用某一祖先实现，也可以先把 method 赋给变量再调用。Class 上的 method 查找同样沿继承链进行，例如 `Child.method` 可以取得最近祖先提供的实现。当前不实现 `super`；若要调用指定基类实现，基类名必须按普通词法规则在当前作用域可见。继承链只保存 ClassObject 指针，不会把所有祖先类名隐式注入派生类或模块的名称空间；未来跨模块代码需要显式导入对应类名。
 
-调用对象函数字段前，VM 会先沿完整继承链检查是否存在同名 Class method。若存在，该字段就是对象级 method override，优先于 Class 链并在调用时注入 Object；否则它是普通 callback，只接收括号内的显式参数。这使 `object.method = replacement` 可以只覆盖一个 Object 的继承方法，同时保留 `object.callback = callback` 的普通函数语义。覆盖方法的闭包需要把 receiver 声明为自己的第一个形参，例如 `fun replacement(self, value) { ... }`。非函数对象字段即使与继承方法同名也会遮蔽它，并在调用时报告“成员不可调用”。
+调用对象字段前，VM 会先沿完整继承链检查是否存在同名 Class method。若存在，该字段就是对象级 method override，优先于 Class 链并在调用时注入 Object；否则它是普通 callback，只接收括号内的显式参数。这使 `object.method = replacement` 可以只覆盖一个 Object 的继承方法，同时保留 `object.callback = callback` 的普通函数语义。覆盖方法的闭包需要把 receiver 声明为自己的第一个形参，例如 `fun replacement(self, value) { ... }`。字段也可以保存带 `__call` 的对象；作为普通 callback 时，`__call` 接收 callable 对象自身和显式参数；覆盖 method 时，在两者之间再传入 method receiver。不可调用字段即使与继承方法同名也会遮蔽它，并在调用时报告“成员不可调用”。Class 静态字段和 `__get` 返回值同样支持 callable 对象，不额外注入 Class 或被访问对象。脚本成员调用与 C++ `Runtime::call_method` 共用这套解析规则。
 
 Object 可以通过名为 `__call` 的字段变成可调用值。执行 `object(arguments)` 时，VM 先查对象自身的 `fields["__call"]`，再按“当前 Class → base”顺序查找 Class fields；不查询 Class methods。命中的值必须是 Function 或 CFunction，VM 自动形成 `[object, argument1, ...]` 参数序列，因此 `__call` 的第一个固定形参是 receiver，变参版本的第一个 `...` 值也是 receiver。对象自己的同名字段会遮蔽 Class field，即使它不是函数也不会继续向父类回退，而是报告运行时错误。该协议沿用普通调用的固定参数补齐、变参展开和多返回值规则，也适用于 C++ embedding API 发起的调用。
 
@@ -614,6 +614,17 @@ alang 的 Int 是有符号 64 位，因此 `u8/u16/u32` 都能完整表示，`u6
 
 Thread 状态以 Class field `thread.ready`、`thread.running`、`thread.suspended`、`thread.dead` 暴露，对应整数 `0`、`1`、`2`、`3`。每个 Thread Object 的 `state` 字段保存当前值：创建后为 `thread.ready`，执行期间为 `thread.running`，每次 `yield` 后为 `thread.suspended`，返回或运行错误后为 `thread.dead`。运行时仍以内部 `ThreadState` 为可信状态并在状态切换时重写 Object field，因此脚本即使给 `threadObject.state` 赋值，也不能改变 thread 的真实执行状态。main thread 永远不能暂停；它执行 `yield` 会得到 `yield is not allowed on the main thread` 运行时错误。
 
+`threadObject.error()` 不接收显式参数，返回该 Thread 保存的 Error Object，没有运行错误时返回 `null`。读取不会清除错误，返回的 Error 保留最初的消息和调用栈。worker 失败时 `run()` 仍返回零个值，错误不自动传播到调用方，因此需要显式检查 `error()`，不能仅靠 `state == thread.dead` 区分正常结束与失败：
+
+```alang
+var worker = thread.create(fun() { return 1 / 0 })
+worker.run()
+var failure = worker.error()
+if (failure is error) {
+    print(failure.trace())
+}
+```
+
 每个 VM 默认注册字符串 global `__version__`，内容采用 `alang 0.1.0 (build date, build time) [compiler architecture] on platform` 格式；例如在 VS 2022 的 64 位 Windows 构建中，`print(__version__)` 会输出类似 `alang 0.1.0 (Dec  9 2026, 18:00:00) [MSC v.1944 64 bit (AMD64)] on win32`。完整启动展示文本可以称为 interpreter banner，这个可查询的值本身称为 version string。VM 还注册单参数 `print` CFunction；string 直接输出内容，其他 Value 输出其普通文本表示，例如 `null`、`true`、`42`、`1.5`、`function@12`、`cfunction@0x7ff...`、`class Counter`、`object of Counter` 或纯字段对象的 `object`，最后写入换行。CFunction 后的十六进制数是实际宿主函数入口地址；`object of Counter` 明确表示该值是 `Counter` Class 的 Object 实例。`print` 返回零个值，因而在单值上下文中，`var result = print('text')` 由调用后的 `AdjustResults(1)` 补成 `null`。globals 可保存字符串、基本值、字节码 closure、CFunction、Class 或 Object，后续内置函数和加载入口沿用同一张表。
 
 一次编译若失败，尚未发布的 `CompiledUnit` 会失去临时 GC 根，后续收集即可整体回收，因此同一个 Compiler 与 VM 可以继续编译下一段代码。不同 chunk 当前不直接共享词法变量或编译存储，只共享 VM globals。模块名、模块缓存、导入解析与导出约定仍留给后续多文件层实现。
@@ -742,7 +753,7 @@ print(Counter.combine(20, 22))
 
 `ClassObject`、`ObjectInstance` 和 `PlainObject` 在 C++ 中共同派生自 `FieldObject`；该中间层只统一 `ValueFields`、自身字段读写、自身元方法缺失缓存和 GC 标记，不包含 Class method 或继承查找。`ClassObject` 没有标记为 `final`，为后续原生 Class 特化保留派生能力。语言层继承仍只由 `ClassObject::base` 表示；`ObjectInstance` 引用其最具体的 `class_value`，`PlainObject` 则没有 Class 指针。Class 静态字段、Class 实例字段和纯对象字段始终是相互独立的空间，它们之间的引用由追踪式 GC 扫描。
 
-Object field 可以保存任意 Value。字段与方法同名时字段优先；若这个字段是 `Function`，它会作为 method override 调用并自动把 `obj` 放入参数 0。不与 method 同名的函数字段是普通 callback，只接收调用处写出的参数。两种路径都按各自包含或不包含 receiver 的帧布局宽松绑定参数。
+Object field 可以保存任意 Value。字段与方法同名时字段优先；若这个字段可调用，它会作为 method override 调用并把 `obj` 作为第一个调用参数。不与 method 同名的可调用字段是普通 callback，只接收调用处写出的参数；若字段值本身是带 `__call` 的对象，普通调用协议还会在最前面插入该 callable 对象自身。各路径都按最终参数布局宽松绑定参数。
 
 每个 VM 默认注册一个不可 `new` 的 global Class `string`，提供以下静态函数：
 

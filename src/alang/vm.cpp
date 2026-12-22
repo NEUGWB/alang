@@ -1417,6 +1417,7 @@ bool VM::call(int function_slot, int nargs) {
     }
     const int consumed_end = function_slot + nargs + 1;
     const int call_base = stack.size();
+    const int caller_ip = ip;
 
     // 被调帧必须位于当前宿主值之后。先复制参数，既不要求调用区间在
     // 栈顶，也不会让被调函数的局部变量覆盖其后的其他 chunk/value。
@@ -1426,27 +1427,31 @@ bool VM::call(int function_slot, int nargs) {
             const Value argument = stack.at(function_slot + 1 + i);
             stack.push(argument);
         }
-    } catch (...) {
-        stack.truncate(call_base);
-        throw;
-    }
 
-    // begin_value_call 会把 ip + 1 保存为宿主返回地址。把当前 ip 放在
-    // code 尾后，chunk 返回后 run 自然结束，而不会落入另一个 chunk。
-    ip = 0;
-    const Value& callee = stack.at(function_slot);
-    if (!begin_value_call(thread, call_base, call_base, callee, nargs)) {
-        stack.truncate(call_base);
-        return false;
-    }
-    run_until(0);
-    if (error.empty() && (!call_stack.empty() || active_thread->vararg_count != 0 || stack.fp != 0)) {
-        error = "host-called function ended without returning";
-    }
-    if (!error.empty()) {
+        // begin_value_call saves ip + 1 as the host return address. Execution
+        // stops once the call stack is empty, without entering another chunk.
+        ip = 0;
+        const Value callee = stack.at(function_slot);
+        if (!begin_value_call(thread, call_base, call_base, callee, nargs)) {
+            stack.truncate(call_base);
+            return false;
+        }
+        run_until(0);
+        if (error.empty() && (!call_stack.empty() || thread.vararg_count != 0 || stack.fp != 0)) {
+            error = "host-called function ended without returning";
+        }
+        if (!error.empty()) {
+            unwind_calls(0);
+            stack.truncate(call_base);
+            return false;
+        }
+    } catch (...) {
+        // Close captured locals before truncating their slots. A C++ exception
+        // must leave the VM reusable just like a script runtime error does.
         unwind_calls(0);
         stack.truncate(call_base);
-        return false;
+        ip = caller_ip;
+        throw;
     }
 
     // 当前布局是 [function,args][其后的宿主值][results]。原地旋转后两段，
@@ -1474,22 +1479,30 @@ bool VM::call_from_c_function(int function_slot, int nargs, int& result_count) {
     }
 
     const std::size_t call_depth = call_stack.size();
+    const int caller_ip = thread.ip;
     const Value callee = stack.at(function_slot);
     const int relative_function = function_slot - stack.fp;
-    if (!begin_value_call(thread, relative_function + 1, relative_function, callee, nargs)) {
-        return false;
-    }
-    if (call_stack.size() > call_depth) {
-        run_until(call_depth);
-    }
-    if (!error.empty()) {
+    try {
+        if (!begin_value_call(thread, relative_function + 1, relative_function, callee, nargs)) {
+            return false;
+        }
+        if (call_stack.size() > call_depth) {
+            run_until(call_depth);
+        }
+        if (!error.empty()) {
+            unwind_calls(call_depth);
+            return false;
+        }
+        if (call_stack.size() != call_depth) {
+            error = "nested function ended without returning";
+            unwind_calls(call_depth);
+            return false;
+        }
+    } catch (...) {
         unwind_calls(call_depth);
-        return false;
-    }
-    if (call_stack.size() != call_depth) {
-        error = "nested function ended without returning";
-        unwind_calls(call_depth);
-        return false;
+        stack.truncate(function_slot);
+        thread.ip = caller_ip;
+        throw;
     }
 
     result_count = stack.size() - function_slot;
@@ -1604,6 +1617,36 @@ bool VM::set_member(const Value& receiver, const Value& key, const Value& value)
     return false;
 }
 
+bool VM::resolve_member_call(const Value& receiver, const StringValue& name, Value& callable, bool& pass_receiver) {
+    pass_receiver = false;
+    ClosureObject* method = nullptr;
+    if (receiver.is_instance()) {
+        method = receiver.as_instance()->find_method(name);
+    } else if (!receiver.is_plain_object() && !receiver.is_class()) {
+        method = type_of(receiver)->find_method(name);
+    }
+
+    // The declared method slot determines receiver injection, even when an
+    // instance field overrides it. Ordinary callback fields receive no self.
+    if (method != nullptr) {
+        const Value* field = receiver.is_instance() ? receiver.as_instance()->find_field(name) : nullptr;
+        callable = field == nullptr ? Value::from_function(method) : *field;
+        pass_receiver = true;
+    } else if (!get_member(receiver, name.as_value(), callable)) {
+        return false;
+    }
+
+    // Callable objects follow the ordinary __call protocol. Its function-type
+    // check and insertion of the callable object's own receiver happen in
+    // begin_value_call, just as for a direct function call.
+    if (callable.is_function() || dynamic_object_metamethod(callable, MetaMethod::Call) != nullptr) {
+        return true;
+    }
+    ErrorSink error(*active_thread);
+    error = "ip=" + std::to_string(active_thread->ip) + ": member '" + host_string(name) + "' is not callable";
+    return false;
+}
+
 bool VM::prepare_iterator(const Value& iterable, Value& iterator, Value& callable) {
     ErrorSink error(*active_thread);
     const int caller_ip = active_thread->ip;
@@ -1661,42 +1704,49 @@ bool VM::invoke_metamethod(const Value& callable, MetaMethod metamethod, std::st
     Stack& stack = thread.stack;
     const int saved_top = stack.size();
     const int call_slot = saved_top;
-    stack.reserve(stack.size() + argument_count + 1);
-    stack.push(callable);
-    for (int index = 0; index < argument_count; ++index) {
-        stack.push(arguments[index]);
-    }
     const std::size_t call_depth = thread.call_stack.size();
-    const int relative_function = call_slot - stack.fp;
-    if (!begin_value_call(thread, relative_function + 1, relative_function, callable, argument_count)) {
-        stack._set_top(saved_top);
-        thread.ip = caller_ip;
-        return false;
-    }
-    if (thread.call_stack.size() > call_depth) {
-        run_until(call_depth);
-    }
-    if (error.empty() && thread.state == ThreadState::Suspended) {
-        error = "ip=" + std::to_string(caller_ip) + ": " + std::string(operation_kind) + " metamethod cannot yield";
-        thread.set_state(ThreadState::Running);
-    }
-    if (!error.empty()) {
-        unwind_calls(call_depth);
-        stack._set_top(saved_top);
-        thread.ip = caller_ip;
-        return false;
-    }
-    if (thread.call_stack.size() != call_depth) {
-        error = "ip=" + std::to_string(caller_ip) + ": " + std::string(operation_kind) +
-                " metamethod ended without returning";
-        unwind_calls(call_depth);
-        stack._set_top(saved_top);
-        thread.ip = caller_ip;
-        return false;
-    }
+    try {
+        stack.reserve(stack.size() + argument_count + 1);
+        stack.push(callable);
+        for (int index = 0; index < argument_count; ++index) {
+            stack.push(arguments[index]);
+        }
+        const int relative_function = call_slot - stack.fp;
+        if (!begin_value_call(thread, relative_function + 1, relative_function, callable, argument_count)) {
+            stack._set_top(saved_top);
+            thread.ip = caller_ip;
+            return false;
+        }
+        if (thread.call_stack.size() > call_depth) {
+            run_until(call_depth);
+        }
+        if (error.empty() && thread.state == ThreadState::Suspended) {
+            error = "ip=" + std::to_string(caller_ip) + ": " + std::string(operation_kind) + " metamethod cannot yield";
+            thread.set_state(ThreadState::Running);
+        }
+        if (!error.empty()) {
+            unwind_calls(call_depth);
+            stack._set_top(saved_top);
+            thread.ip = caller_ip;
+            return false;
+        }
+        if (thread.call_stack.size() != call_depth) {
+            error = "ip=" + std::to_string(caller_ip) + ": " + std::string(operation_kind) +
+                    " metamethod ended without returning";
+            unwind_calls(call_depth);
+            stack._set_top(saved_top);
+            thread.ip = caller_ip;
+            return false;
+        }
 
-    const int result_count = stack.size() - call_slot;
-    result = result_count == 0 ? Value::null() : stack._at(call_slot);
+        const int result_count = stack.size() - call_slot;
+        result = result_count == 0 ? Value::null() : stack._at(call_slot);
+    } catch (...) {
+        unwind_calls(call_depth);
+        stack.truncate(saved_top);
+        thread.ip = caller_ip;
+        throw;
+    }
     stack._set_top(saved_top);
     thread.ip = caller_ip;
     return true;
@@ -2471,102 +2521,16 @@ void VM::run_until(std::size_t call_depth) {
                     explicit_count += static_cast<std::size_t>(vararg_count);
                 }
 
-                // base 保存 receiver/返回值，显式参数位于 base+1 ... base+n。
-                // ensure 可能扩容，必须先于取 receiver 引用。
-                (void)stack._local(base + static_cast<int>(explicit_count));
+                // base holds receiver/results; explicit arguments start at base+1.
                 const Value receiver = stack._local(base);
-                if (receiver.is_dynamic_object()) {
-                    FieldObject* object = receiver.as_dynamic_object();
-                    ObjectInstance* instance = receiver.is_instance() ? receiver.as_instance() : nullptr;
-                    // 先沿 Class 继承链确定这个名字是否是 method。只有确实
-                    // 覆盖 method 的对象函数字段才自动接收 receiver 参数。
-                    ClosureObject* method = instance == nullptr ? nullptr : instance->find_method(name);
-                    const Value* field = object->find_field(name);
-                    if (field != nullptr) {
-                        Value callee = *field;
-                        if (!callee.is_function()) {
-                            error = "ip=" + std::to_string(ip) + ": member '" + host_string(name) + "' is not callable";
-                            return;
-                        }
-                        bool called = false;
-                        if (method != nullptr) {
-                            // 同名 Class method 槽决定调用约定：Object 字段中的
-                            // 闭包覆盖方法后，仍以 local[0] = receiver 的方式调用。
-                            ClosureObject* override_closure = callee.as_closure();
-                            called = begin_closure_call(thread, base, base, override_closure,
-                                static_cast<int>(explicit_count + 1));
-                        } else {
-                            // 不对应方法槽的函数字段仍是普通 callback，不注入 receiver。
-                            called = begin_value_call(thread, base + 1, base, callee, static_cast<int>(explicit_count));
-                        }
-                        if (!called)
-                            return;
-                        refresh_active_function();
-                        break;
-                    }
-
-                    if (method == nullptr) {
-                        const Value* getter = dynamic_object_metamethod(receiver, MetaMethod::Get);
-                        if (getter == nullptr) {
-                            const std::string description =
-                                instance == nullptr ? "object"
-                                                    : "object " + host_string(instance->class_value->class_name);
-                            error = "ip=" + std::to_string(ip) + ": " + description + " has no member '" +
-                                    host_string(name) + "'";
-                            return;
-                        }
-
-                        Value callee = Value::null();
-                        const Value arguments[] = {receiver, name.as_value()};
-                        if (!invoke_metamethod(*getter, MetaMethod::Get, "member get", arguments, 2, callee)) {
-                            return;
-                        }
-                        if (!callee.is_function()) {
-                            error = "ip=" + std::to_string(ip) + ": member '" + host_string(name) + "' is not callable";
-                            return;
-                        }
-                        if (!begin_value_call(thread, base + 1, base, callee, static_cast<int>(explicit_count))) {
-                            return;
-                        }
-                        refresh_active_function();
-                        break;
-                    }
-                    const bool called =
-                        begin_closure_call(thread, base, base, method, static_cast<int>(explicit_count + 1));
-                    if (!called)
-                        return;
-                    refresh_active_function();
-                    break;
-                }
-                if (receiver.is_class()) {
-                    ClassObject* class_value = receiver.as_class();
-                    Value callee = Value::null();
-                    if (!class_value->find_class_member(name, callee)) {
-                        error = "ip=" + std::to_string(ip) + ": class " + host_string(class_value->class_name) +
-                                " has no member '" + host_string(name) + "'";
-                        return;
-                    }
-
-                    if (!callee.is_function()) {
-                        error = "ip=" + std::to_string(ip) + ": member '" + host_string(name) + "' is not callable";
-                        return;
-                    }
-                    const bool called =
-                        begin_value_call(thread, base + 1, base, callee, static_cast<int>(explicit_count));
-                    if (!called)
-                        return;
-                    refresh_active_function();
-                    break;
-                }
-                ClassObject* type = type_of(receiver);
-                ClosureObject* method = type->find_method(name);
-                if (method == nullptr) {
-                    error = "ip=" + std::to_string(ip) + ": " + type_name(receiver.type) + " has no member '" +
-                            host_string(name) + "'";
+                Value callee = Value::null();
+                bool pass_receiver = false;
+                if (!resolve_member_call(receiver, name, callee, pass_receiver)) {
                     return;
                 }
-
-                if (!begin_closure_call(thread, base, base, method, static_cast<int>(explicit_count + 1))) {
+                const int argument_base = pass_receiver ? base : base + 1;
+                const int argument_count = static_cast<int>(explicit_count) + (pass_receiver ? 1 : 0);
+                if (!begin_value_call(thread, argument_base, base, callee, argument_count)) {
                     return;
                 }
                 refresh_active_function();

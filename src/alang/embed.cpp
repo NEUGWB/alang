@@ -225,13 +225,13 @@ CallResult Runtime::call(const Value& function, const std::vector<Value>& argume
     }
     thread.clear_error();
     const int stack_size = thread.stack.size();
-    thread.stack.push(function);
-    for (const Value& argument : arguments) {
-        thread.stack.push(argument);
-    }
 
     CallResult result;
     try {
+        thread.stack.push(function);
+        for (const Value& argument : arguments) {
+            thread.stack.push(argument);
+        }
         if (!machine.call(stack_size, static_cast<int>(arguments.size()))) {
             result.error = export_value(thread.error.as_value());
             thread.clear_error();
@@ -378,26 +378,24 @@ CallResult Runtime::call_method(const Value& receiver, std::string_view name, co
         }
     }
 
-    if (receiver.is_dynamic_object()) {
-        FieldObject* object = receiver.as_dynamic_object();
-        ObjectInstance* instance = receiver.is_instance() ? receiver.as_instance() : nullptr;
-        ClosureObject* method = instance == nullptr ? nullptr : instance->find_method(name);
-        const Value* field = object->find_field(name);
+    if (!idle()) {
+        return failure("runtime is already executing a call");
+    }
+
+    Thread& thread = *machine.current_thread();
+    thread.clear_error();
+    const int stack_size = thread.stack.size();
+    const StringValue member_name = machine.make_string_value(name);
+    auto name_root = machine.gc.root(member_name.as_value());
+    try {
         Value callable = Value::null();
         bool pass_receiver = false;
-        if (field != nullptr) {
-            if (!field->is_function()) {
-                return failure("member is not callable");
-            }
-            callable = *field;
-            pass_receiver = method != nullptr;
-        } else if (method != nullptr) {
-            callable = Value::from_function(method);
-            pass_receiver = true;
-        } else {
-            return failure("object has no such method");
+        if (!machine.resolve_member_call(receiver, member_name, callable, pass_receiver)) {
+            CallResult result = failure(thread, "member call failed");
+            thread.stack.truncate(stack_size);
+            return result;
         }
-
+        auto callable_root = machine.gc.root(callable);
         if (!pass_receiver) {
             return call(callable, arguments);
         }
@@ -406,29 +404,10 @@ CallResult Runtime::call_method(const Value& receiver, std::string_view name, co
         method_arguments.push_back(receiver);
         method_arguments.insert(method_arguments.end(), arguments.begin(), arguments.end());
         return call(callable, method_arguments);
+    } catch (...) {
+        thread.stack.truncate(stack_size);
+        throw;
     }
-
-    if (receiver.is_class()) {
-        Value callable = Value::null();
-        if (!receiver.as_class()->find_class_member(name, callable)) {
-            return failure("class has no such member");
-        }
-        if (!callable.is_function()) {
-            return failure("class member is not callable");
-        }
-        return call(callable, arguments);
-    }
-
-    ClassObject* type = machine.type_of(receiver);
-    ClosureObject* method = type->find_method(name);
-    if (method == nullptr) {
-        return failure("value has no such method");
-    }
-    std::vector<Value> method_arguments;
-    method_arguments.reserve(arguments.size() + 1);
-    method_arguments.push_back(receiver);
-    method_arguments.insert(method_arguments.end(), arguments.begin(), arguments.end());
-    return call(Value::from_function(method), method_arguments);
 }
 
 Value Runtime::create_class(std::string_view name, bool newable) {
@@ -551,7 +530,9 @@ bool Runtime::assign(const Value& receiver, const Value& key, const Value& value
 }
 
 CallResult Runtime::get_member(const Value& receiver, std::string_view name) {
-    return get_member(receiver, string(name));
+    const Value key = machine.make_string(name);
+    auto key_root = machine.gc.root(key);
+    return get_member(receiver, key);
 }
 
 CallResult Runtime::get_member(const Value& receiver, const Value& key) {
@@ -584,7 +565,9 @@ CallResult Runtime::get_member(const Value& receiver, const Value& key) {
 }
 
 CallResult Runtime::set_member(const Value& receiver, std::string_view name, const Value& value) {
-    return set_member(receiver, string(name), value);
+    const Value key = machine.make_string(name);
+    auto key_root = machine.gc.root(key);
+    return set_member(receiver, key, value);
 }
 
 CallResult Runtime::set_member(const Value& receiver, const Value& key, const Value& value) {

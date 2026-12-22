@@ -84,6 +84,8 @@ public:
     Value compile(std::string_view source, std::string_view source_name = {});
     Value loadfile(std::string_view filename);
     CallResult call(const Value& function, const std::vector<Value>& arguments = {});
+    // Same dispatch as receiver.name(...): fields/methods, then __get;
+    // callable objects are supported and only declared method slots inject receiver.
     CallResult call_method(const Value& receiver, std::string_view name, const std::vector<Value>& arguments = {});
 
     CallResult arithmetic(ArithmeticOperation operation, const Value& left, const Value& right);

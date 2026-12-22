@@ -70,8 +70,8 @@ std::string read_script() {
     return result;
 }
 
-std::filesystem::path script_path() {
-    return std::filesystem::path(__FILE__).parent_path() / "scripts" / "embed" / "interop.al";
+std::filesystem::path script_path(const char* name = "interop.al") {
+    return std::filesystem::path(__FILE__).parent_path() / "scripts" / "embed" / name;
 }
 
 int native_double(VM& vm) {
@@ -91,6 +91,59 @@ int native_add_capture(VM& vm) {
     const Value& captured = vm.read_upvalue(*closure->upvalues[0]);
     assert(captured.is_int() && thread.argument_count() == 1 && thread.stack.local(0).is_int());
     thread.stack.set_local(0, Value(captured.as_int() + thread.stack.local(0).as_int()));
+    return 1;
+}
+
+int native_throw(VM&) { throw std::runtime_error("host exception for recovery test"); }
+
+int native_collect(VM& vm) {
+    vm.gc.collect();
+    return 0;
+}
+
+int native_catch_nested(VM& vm) {
+    Thread& thread = *vm.current_thread();
+    const Value callable = thread.stack.local(0);
+    const int top = thread.stack.size();
+    const int fp = thread.stack.fp;
+    const int ip = thread.ip;
+    const int depth = thread.call_stack.size();
+    ClosureObject* closure = thread.current_closure();
+    thread.stack.push(callable);
+    thread.stack.push(Value(42));
+    bool caught = false;
+    try {
+        int count = 0;
+        vm.call_from_c_function(top, 1, count);
+    } catch (const std::runtime_error&) {
+        caught = true;
+    }
+    assert(caught && thread.call_stack.size() == depth);
+    assert(thread.stack.size() == top && thread.stack.fp == fp && thread.ip == ip);
+    assert(thread.current_closure() == closure && thread.argument_count() == 1);
+    assert(thread.open_upvalues.empty());
+    thread.stack.set_local(0, Value(42));
+    return 1;
+}
+
+int native_catch_get(VM& vm) {
+    Thread& thread = *vm.current_thread();
+    const Value receiver = thread.stack.local(0);
+    const int top = thread.stack.size();
+    const int fp = thread.stack.fp;
+    const int ip = thread.ip;
+    const int depth = thread.call_stack.size();
+    bool caught = false;
+    try {
+        Value result = Value::null();
+        vm.get_member(receiver, vm.make_string("missing"), result);
+    } catch (const std::runtime_error&) {
+        caught = true;
+    }
+    assert(caught && thread.call_stack.size() == depth);
+    assert(thread.stack.size() == top && thread.stack.fp == fp && thread.ip == ip);
+    assert(thread.open_upvalues.empty());
+    thread.stack.set_local(0, Value(42));
     return 1;
 }
 
@@ -156,6 +209,189 @@ void test_runtime_gc_roots() {
     runtime.release(temporary);
     runtime.collect_garbage();
     assert(runtime.vm().gc.object_count() <= object_count);
+}
+
+void test_member_key_temporary_roots() {
+    VM machine;
+    Runtime runtime(machine);
+    const Value object = runtime.create_object();
+    const char* name = "a_member_name_longer_than_fourteen_bytes";
+    assert(runtime.assign(object, name, Value(42)));
+    runtime.collect_garbage();
+    const std::size_t baseline = machine.gc.object_count();
+    for (int i = 0; i < 100; ++i) {
+        machine.gc.set_next_collection(0);
+        CallResult result = runtime.get_member(object, name);
+        assert(result && result.values.size() == 1);
+        expect_int(result.values[0], 42);
+    }
+    runtime.collect_garbage();
+    assert(machine.gc.object_count() == baseline);
+    for (int i = 0; i < 100; ++i) {
+        machine.gc.set_next_collection(0);
+        assert(runtime.set_member(object, name, Value(42)));
+    }
+    runtime.collect_garbage();
+    assert(machine.gc.object_count() == baseline);
+    for (int i = 0; i < 20; ++i) {
+        CallResult result = runtime.get_member(object, "another_long_name_that_does_not_exist");
+        assert(!result && result.error.has_value());
+        runtime.release(*result.error);
+    }
+    runtime.collect_garbage();
+    assert(machine.gc.object_count() == baseline);
+}
+
+void test_cpp_exception_recovery() {
+    VM machine;
+    Runtime runtime(machine);
+    runtime.set_global("host_throw", runtime.c_function(native_throw));
+    runtime.set_global("host_catch_nested", runtime.c_function(native_catch_nested, 1));
+    runtime.set_global("host_catch_get", runtime.c_function(native_catch_get, 1));
+    Value exports = runtime.create_object();
+    runtime.set_global("exception_exports", exports);
+    CallResult loaded = runtime.call(runtime.loadfile(script_path("exception_recovery.al").string()));
+    assert(loaded && loaded.values.size() == 1);
+    Value api = loaded.values[0];
+    Value nested = runtime.member(api, "nested").value();
+    Value proxy = runtime.member(api, "proxy").value();
+    Value good = runtime.c_function(native_double, 1);
+    Thread& thread = *machine.current_thread();
+    thread.stack.push(Value(123));
+
+    auto expect_exception = [&](auto operation) {
+        const int top = thread.stack.size();
+        const int ip = thread.ip;
+        bool caught = false;
+        try {
+            operation();
+        } catch (const std::runtime_error& error) {
+            caught = true;
+            assert(std::string_view(error.what()) == "host exception for recovery test");
+        }
+        assert(caught);
+        assert(machine.current_thread() == &thread && thread.state == ThreadState::Running);
+        assert(thread.call_stack.empty() && thread.open_upvalues.empty());
+        assert(thread.stack.size() == top && thread.stack.fp == 0 && thread.ip == ip);
+        assert(thread.vararg_base == 0 && thread.vararg_count == 0 && thread.execution_depth == 0);
+        assert(thread.error.empty());
+        expect_int(thread.stack.at(0), 123);
+        runtime.collect_garbage();
+        CallResult success = runtime.call(good, {Value(21)});
+        assert(success && success.values.size() == 1);
+        expect_int(success.values[0], 42);
+    };
+
+    expect_exception([&] { runtime.call(nested, {Value(42), Value(7)}); });
+    Value saved = runtime.member(exports, "saved").value();
+    assert(!saved.as_closure()->upvalues[0]->is_open());
+    CallResult captured = runtime.call(saved);
+    assert(captured && captured.values.size() == 2);
+    expect_int(captured.values[0], 42);
+    expect_int(captured.values[1], 7);
+
+    expect_exception([&] { runtime.call_method(proxy, "run", {Value(42)}); });
+    expect_exception([&] { runtime.call_method(proxy, "missing"); });
+    expect_exception([&] { runtime.get_member(proxy, "a_long_missing_member"); });
+    expect_exception([&] { runtime.set_member(proxy, "a_long_missing_member", Value(42)); });
+    expect_exception([&] { runtime.arithmetic(ArithmeticOperation::Add, proxy, Value(2)); });
+    expect_exception([&] { runtime.bitwise(BitwiseOperation::And, proxy, Value(2)); });
+    expect_exception([&] { runtime.unary(UnaryOperation::Negative, proxy); });
+    expect_exception([&] { runtime.compare(ComparisonOperation::Equal, proxy, Value(2)); });
+    expect_exception([&] { runtime.prepare_iterator(proxy); });
+    Value worker = runtime.create_thread(nested);
+    expect_exception([&] { runtime.run_thread(worker, {Value(42)}); });
+    auto* target = dynamic_cast<Thread*>(worker.as_instance());
+    assert(target != nullptr && target->state == ThreadState::Dead);
+    assert(target->call_stack.empty() && target->open_upvalues.empty() && target->stack.size() == 0);
+    expect_exception([&] { runtime.call_method(api, "nested_thread", {Value(42)}); });
+
+    for (const char* name : {"catch_nested", "catch_get"}) {
+        CallResult result = runtime.call_method(api, name);
+        assert(result && result.values.size() == 1);
+        expect_int(result.values[0], 42);
+    }
+
+    // Exercise the low-level host boundary independently of Runtime::call.
+    thread.stack.push(nested);
+    thread.stack.push(Value(42));
+    expect_exception([&] { machine.call(1, 1); });
+    thread.stack.truncate(1);
+}
+
+void test_member_call_consistency() {
+    VM machine;
+    Runtime runtime(machine);
+    runtime.set_global("host_collect", runtime.c_function(native_collect));
+    runtime.set_global("host_double", runtime.c_function(native_double, 1));
+    CallResult loaded = runtime.call(runtime.loadfile(script_path("member_calls.al").string()));
+    assert(loaded && loaded.values.size() == 1);
+    const Value cases = loaded.values[0];
+    const struct {
+        const char* name;
+        const char* member;
+        int expected;
+    } successes[] = {
+        {"inherited", "run", 42},
+        {"overridden", "run", 43},
+        {"override_object", "run", 52},
+        {"plain", "run", 42},
+        {"callable", "run", 42},
+        {"static", "run", 42},
+        {"dynamic", "run", 42},
+        {"dynamic_callable", "callable", 42},
+        {"inherited_get", "missing", 42},
+        {"field_first", "run", 42},
+        {"native", "run", 4},
+        {"varargs", "run", 42},
+    };
+    for (const auto& entry : successes) {
+        Value test = runtime.member(cases, entry.name).value();
+        Value target = runtime.member(test, "target").value();
+        machine.gc.set_next_collection(0);
+        CallResult host = runtime.call_method(target, entry.member, {Value(2)});
+        CallResult script = runtime.call_method(test, "invoke", {Value(2)});
+        assert(host && script && host.values.size() == 1 && script.values.size() == 1);
+        expect_int(host.values[0], entry.expected);
+        expect_int(script.values[0], entry.expected);
+    }
+    const struct {
+        const char* name;
+        const char* member;
+    } failures[] = {{"null_field", "run"}, {"invalid_call", "run"}, {"bad", "bad"}, {"fail", "fail"}};
+    for (const auto& entry : failures) {
+        Value test = runtime.member(cases, entry.name).value();
+        Value target = runtime.member(test, "target").value();
+        CallResult host = runtime.call_method(target, entry.member);
+        CallResult script = runtime.call_method(test, "invoke");
+        assert(!host && !script && host.error_message() == script.error_message());
+    }
+    runtime.collect_garbage();
+    const std::size_t baseline = machine.gc.object_count();
+    Value dynamic = runtime.member(runtime.member(cases, "dynamic").value(), "target").value();
+    for (int i = 0; i < 100; ++i) {
+        assert(runtime.call_method(dynamic, "run", {Value(2)}));
+    }
+    runtime.collect_garbage();
+    assert(machine.gc.object_count() == baseline);
+}
+
+void test_thread_error_access() {
+    VM machine;
+    Runtime runtime(machine);
+    runtime.set_global("host_collect", runtime.c_function(native_collect));
+    CallResult loaded = runtime.call(runtime.loadfile(script_path("thread_errors.al").string()));
+    assert(loaded && loaded.values.size() == 4);
+    runtime.collect_garbage();
+    CallResult error = runtime.call_method(loaded.values[0], "error");
+    assert(error && error.values.size() == 1 && runtime.is_error(error.values[0]));
+    assert(error.values[0].as_instance() == loaded.values[1].as_instance());
+    auto* failure = dynamic_cast<ErrorObject*>(error.values[0].as_instance());
+    assert(failure != nullptr);
+    assert(failure->trace_text().find("thread_errors.al") != std::string::npos);
+    assert(failure->trace_text().find("'fail'") != std::string::npos);
+    CallResult normal = runtime.call_method(loaded.values[3], "error");
+    assert(normal && normal.values.size() == 1 && normal.values[0].is_null());
 }
 
 void test_debug_io_helpers() {
@@ -455,6 +691,10 @@ void test_host_threads_and_iterators() {
 
 int main() {
     test_runtime_gc_roots();
+    test_member_key_temporary_roots();
+    test_cpp_exception_recovery();
+    test_member_call_consistency();
+    test_thread_error_access();
     test_debug_io_helpers();
     test_embedded_debugger_with_redirected_stdio();
     test_low_level_host_bridges();

@@ -22,6 +22,8 @@ int native_function(alang::VM& vm);
 - C++ 函数的 `int` 返回值表示结果数量；返回 `0` 表示脚本函数没有返回值。
 - 发生运行错误时调用 `vm.current_thread()->set_error(...)` 并返回 `0`。VM 看到非空错误后会终止当前执行，不会把这个 `0` 当作一次成功的空返回。
 
+C++ 异常与脚本 Error 分开处理：CFunction 抛出的异常会在展开相关调用帧、关闭 open upvalue 和恢复执行状态后原样传播给宿主，脚本 `call` 不会将它转换为 Error。宿主捕获后可以继续调用 VM。运行中的 CFunction 通过 `VM::call_from_c_function` 回调脚本时，若回调抛出 C++ 异常，该接口先恢复当前 CFunction 帧并移除临时 callable/参数/结果区，再重新抛出；CFunction 可以自行捕获并继续执行。
+
 创建 CFunction Value 并注册为 global：
 
 ```cpp

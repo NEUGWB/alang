@@ -493,6 +493,7 @@ public:
 
     // Called only by a running CFunction. The callable and its arguments must form the top stack range.
     // On success that range is replaced by every actual return value.
+    // On a C++ exception the range is removed and the caller frame is restored before rethrowing.
     bool call_from_c_function(int function_slot, int nargs, int& result_count);
 
     // Resolve the same callable iterator protocol used by `for ... in ...`.
@@ -505,6 +506,10 @@ public:
     bool get_member(const Value& receiver, const Value& key, Value& result);
 
     bool set_member(const Value& receiver, const Value& key, const Value& value);
+
+    // Shared by bytecode and embedding member calls; may invoke __get.
+    // A declared method slot injects receiver, including field overrides.
+    bool resolve_member_call(const Value& receiver, const StringValue& name, Value& callable, bool& pass_receiver);
 
     // Evaluate a comparison using Object binary metamethods when present, then
     // fall back to the built-in numeric, string, and identity comparison rules.

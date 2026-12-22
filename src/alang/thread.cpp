@@ -46,15 +46,15 @@ void add_native_class_member(VM& vm, ClassObject& class_value, const char* name,
     }
 }
 
-Thread* thread_receiver(VM& vm) {
+Thread* thread_receiver(VM& vm, std::string_view method) {
     const Value& receiver = vm.current_thread()->stack.local(0);
     if (!receiver.is_instance()) {
-        thread_runtime_error(vm, "thread.run receiver must be thread");
+        thread_runtime_error(vm, "thread." + std::string(method) + " receiver must be thread");
         return nullptr;
     }
     Thread* thread = dynamic_cast<Thread*>(receiver.as_instance());
     if (thread == nullptr || thread->owner != &vm) {
-        thread_runtime_error(vm, "thread.run receiver must be thread");
+        thread_runtime_error(vm, "thread." + std::string(method) + " receiver must be thread");
         return nullptr;
     }
     return thread;
@@ -85,7 +85,7 @@ int builtin_thread_current(VM& vm) {
 
 int builtin_thread_run(VM& vm) {
     Thread& caller = *vm.current_thread();
-    Thread* thread = thread_receiver(vm);
+    Thread* thread = thread_receiver(vm, "run");
     if (thread == nullptr) {
         return 0;
     }
@@ -120,6 +120,20 @@ int builtin_thread_run(VM& vm) {
     return result_count;
 }
 
+int builtin_thread_error(VM& vm) {
+    Thread& caller = *vm.current_thread();
+    Thread* thread = thread_receiver(vm, "error");
+    if (thread == nullptr) {
+        return 0;
+    }
+    if (caller.argument_count() != 1) {
+        thread_runtime_error(vm, "thread.error expects no arguments");
+        return 0;
+    }
+    caller.stack.set_local(0, thread->error.as_value());
+    return 1;
+}
+
 } // namespace
 
 void register_thread(VM& vm) {
@@ -129,6 +143,7 @@ void register_thread(VM& vm) {
     add_native_class_member(vm, class_value, "create", builtin_thread_create, 1, false);
     add_native_class_member(vm, class_value, "current", builtin_thread_current, 0, false);
     add_native_class_member(vm, class_value, "run", builtin_thread_run, 1, true);
+    add_native_class_member(vm, class_value, "error", builtin_thread_error, 1, true);
     class_value.set_field(vm.make_string_value("ready"), Value(static_cast<std::int64_t>(ThreadState::Ready)));
     class_value.set_field(vm.make_string_value("running"), Value(static_cast<std::int64_t>(ThreadState::Running)));
     class_value.set_field(vm.make_string_value("suspended"), Value(static_cast<std::int64_t>(ThreadState::Suspended)));

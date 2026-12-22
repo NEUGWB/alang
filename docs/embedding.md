@@ -31,6 +31,8 @@ alang::Value file = runtime.loadfile("scripts/main.al");
 
 `call` 保留脚本实际返回的全部值；失败时 `succeeded` 为 `false`，`error` 是持有 GC 管理 Error Object 的 `std::optional<Value>`。`error_message()` 只返回原始消息，`error_trace()` 返回包含源码位置和调用栈的格式化文本，`Runtime::is_error(value)` 可判断值是否为 Error。宿主也可用 `make_error(message)` 创建尚未抛出的 Error Value。Error 内部还保存结构化 frames，使用底层 API 的宿主可以把 Value 转成 `ErrorObject` 后逐帧读取。
 
+CFunction 抛出的 C++ 异常会继续传播给宿主，不自动转换成脚本 Error。调用边界会先展开此次调用创建的帧、关闭仍指向这些帧的 upvalue，并恢复栈与变参状态；宿主捕获异常后可以继续使用同一 VM。这个规则也覆盖 `get_member`、`set_member`、运算及迭代器准备过程中执行的脚本元方法。
+
 ## 调试与标准流重定向
 
 完整的 CLI 命令、断点和单步语义、自定义 instruction hook 以及脚本 `debug` 接口参见[调试器使用指南](debugger.md)。
@@ -165,7 +167,9 @@ alang::CallResult read = runtime.get_member(object, key);
 alang::CallResult written = runtime.set_member(object, key, runtime.integer(42));
 ```
 
-读取成功时 `read.values` 恰有一个值；赋值成功时 `written.values` 为空。通过 `__get` 得到函数后，可将该 Value 交给 `call`。`call_method` 仍用于已声明 method 和普通函数字段的快捷调用，不会代替一次显式的 `get_member`。
+读取成功时 `read.values` 恰有一个值；赋值成功时 `written.values` 为空。字符串名称重载产生的临时 key 只在操作期间保活，不加入宿主持久根，用户无须释放这些内部 key。
+
+`call_method(receiver, name, arguments)` 与脚本 `receiver.name(arguments...)` 共用成员解析：先查 field/method，缺失时调用 `__get`；取得的值可以是 Function、CFunction 或带 `__call` 的对象。只有与已声明 method 同名的实例字段及 method 本身会注入 receiver；普通字段、Class 静态字段和 `__get` 返回值不额外接收 receiver。如果字段中的 callable 对象覆盖了 method，其 `__call` 参数依次是 callable 对象自身、被覆盖 method 的 receiver、调用处实参。`member/assign` 仍然不触发元方法。
 
 `arithmetic` 支持加、减、乘、除、整数除和模，`bitwise` 支持按位与、或、异或和左右移位，`unary` 支持正、负、按位取反和逻辑非，`compare` 支持六种比较。这些接口与 VM 指令使用同一套类型检查和元方法规则，宿主不需要取出底层 `Value` 自行计算。成功时 `values` 恰有一个结果，运行时错误则通过 `CallResult::error` 返回：
 
@@ -185,6 +189,8 @@ alang::CallResult less = runtime.compare(
 ## Thread 和迭代器
 
 `current_thread()` 返回当前主 Thread 的 Value。`create_thread(function)` 创建 Ready Thread，`run_thread(thread, arguments)` 第一次运行时将参数交给入口 closure；yield 或最终 return 的零个、一个或多个值都原样出现在 `CallResult::values` 中。当前语言语义不允许向 Suspended Thread 的恢复过程传参，因此第二次及后续 `run_thread` 不应传 arguments。Thread 运行失败时，Error 保存在该 Thread 中，同时作为失败的 `CallResult::error` 返回。
+
+脚本通过 `worker.error()` 读取保存的 Error；没有错误时返回 `null`，读取不会清除错误。宿主也可以调用 `runtime.call_method(worker, "error")`，底层 C++ 使用 `Thread::error.as_value()`。脚本的 `worker.run()` 在 worker 失败时仍返回零个值，不把错误传给调用方；需要检查 `worker.error()`，或显式用 `error.raise(worker.error())` 重新抛出。
 
 宿主迭代使用与 `for` 完全相同的准备过程：
 
