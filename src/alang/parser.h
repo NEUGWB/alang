@@ -79,8 +79,6 @@ struct Expr {
     std::size_t column{1};
 };
 
-using LiteralValue = std::variant<std::nullptr_t, bool, std::int64_t, double, std::string>;
-
 struct LiteralExpr final : Expr {
     explicit LiteralExpr(LiteralValue value) : Expr(ExprType::Literal), value(std::move(value)) {}
 
@@ -422,14 +420,6 @@ private:
     std::unique_ptr<Expr> parse_object_expression();
 
     std::unique_ptr<Expr> parse_literal();
-
-    static std::string number_text(const Token& token);
-
-    static std::int64_t parse_int(const Token& token);
-
-    static double parse_float(const Token& token);
-
-    static std::string parse_string(const Token& token);
 
     TokenStream tokens;
 };

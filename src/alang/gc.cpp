@@ -9,11 +9,21 @@
 namespace alang {
 
 GarbageCollector::RootGuard::RootGuard(GarbageCollector& collector, Object* object)
-    : collector(collector), object(object) {
-    collector.push_temporary_root(object);
+    : RootGuard(collector, &object, object != nullptr ? 1 : 0) {}
+
+GarbageCollector::RootGuard::RootGuard(GarbageCollector& collector, Object* const* objects, std::size_t count)
+    : collector(collector), base(collector.temporary_roots.size()), count(count) {
+    if (count != 0) {
+        collector.temporary_roots.insert(collector.temporary_roots.end(), objects, objects + count);
+    }
 }
 
-GarbageCollector::RootGuard::~RootGuard() { collector.pop_temporary_root(object); }
+GarbageCollector::RootGuard::~RootGuard() {
+    if (count != 0) {
+        assert(collector.temporary_roots.size() == base + count);
+        collector.temporary_roots.resize(base);
+    }
+}
 
 GarbageCollector::~GarbageCollector() {
     for (Object* object : objects) {
@@ -84,20 +94,6 @@ void GarbageCollector::mark(const ValueFields& fields) {
     }
 }
 
-void GarbageCollector::push_temporary_root(Object* object) {
-    if (object != nullptr) {
-        temporary_roots.push_back(object);
-    }
-}
-
-void GarbageCollector::pop_temporary_root(Object* object) noexcept {
-    if (object == nullptr) {
-        return;
-    }
-    assert(!temporary_roots.empty() && temporary_roots.back() == object);
-    temporary_roots.pop_back();
-}
-
 void GarbageCollector::trace_roots() {
     mark(vm.host_unit);
     mark(vm.globals);
@@ -121,6 +117,9 @@ void GarbageCollector::trace_roots() {
     }
     for (const Value& value : vm.retained_host_values) {
         mark(value);
+    }
+    for (Object* object : vm.call_result_roots) {
+        mark(object);
     }
     for (Object* object : temporary_roots) {
         mark(object);

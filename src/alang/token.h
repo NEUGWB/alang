@@ -1,10 +1,12 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 
 namespace alang {
 
@@ -133,11 +135,15 @@ inline const char* token_type_name(TokenType type) noexcept {
     return "unknown";
 }
 
+using LiteralValue = std::variant<std::nullptr_t, bool, std::int64_t, double, std::string>;
+
 struct Token {
     TokenType type;
     std::string text;
     std::size_t line;
     std::size_t column;
+    // Decoded numeric/string literal; text retains the original source spelling.
+    LiteralValue value{nullptr};
 };
 
 class ParseError : public std::runtime_error {
@@ -194,12 +200,6 @@ private:
     enum class ScanState {
         Start,
         Identifier,
-        Integer,
-        IntegerSeparator,
-        Fraction,
-        FractionSeparator,
-        StringBody,
-        StringEscape,
         Done,
     };
 
@@ -240,6 +240,10 @@ private:
     void skip_layout();
 
     bool read_next(Token& output);
+
+    LiteralValue read_number(TokenType& type);
+
+    std::string read_string();
 
     void read_operator();
 

@@ -18,6 +18,7 @@ public:
     class RootGuard {
     public:
         RootGuard(GarbageCollector& collector, Object* object);
+        RootGuard(GarbageCollector& collector, Object* const* objects, std::size_t count);
         ~RootGuard();
 
         RootGuard(const RootGuard&) = delete;
@@ -25,7 +26,8 @@ public:
 
     private:
         GarbageCollector& collector;
-        Object* object;
+        std::size_t base;
+        std::size_t count;
     };
 
     explicit GarbageCollector(VM& vm) noexcept : vm(vm) {}
@@ -62,6 +64,7 @@ public:
 
     RootGuard root(Object* object) { return RootGuard(*this, object); }
     RootGuard root(const Value& value) { return RootGuard(*this, value.is_gc_object() ? value.as_object() : nullptr); }
+    RootGuard root(Object* const* roots, std::size_t count) { return RootGuard(*this, roots, count); }
 
     void collect();
     void mark(const Value& value);
@@ -94,8 +97,6 @@ private:
         return object;
     }
 
-    void push_temporary_root(Object* object);
-    void pop_temporary_root(Object* object) noexcept;
     void trace_roots();
     void trace_references();
     void sweep();

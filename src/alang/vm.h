@@ -39,6 +39,7 @@ Value bool_eval(const Value& value, const char*& out_error);
 // ============================================================================
 struct VM {
     friend class GarbageCollector;
+    friend class CallResult;
 
     // Declared before every root container so it is destroyed last.
     GarbageCollector gc;
@@ -67,6 +68,7 @@ private:
     Thread* active_thread{nullptr};
     std::vector<const Value*> host_roots;
     std::vector<Value> retained_host_values;
+    std::vector<Object*> call_result_roots;
     std::size_t next_string_source{1};
     std::FILE* input_file{stdin};
     std::FILE* output_file{stdout};

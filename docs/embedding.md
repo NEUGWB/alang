@@ -18,9 +18,9 @@ alang::Value chunk = runtime.compile(R"(
 )");
 
 alang::CallResult loaded = runtime.call(chunk);
-alang::Value add = loaded.values[0];
+alang::Value add = loaded.values()[0];
 alang::CallResult result = runtime.call(add, {runtime.integer(20), runtime.integer(22)});
-std::int64_t answer = result.values[0].as_int();
+std::int64_t answer = result.values()[0].as_int();
 ```
 
 `compile` 只生成 chunk closure，不会自动执行。第二个参数可指定诊断和调用栈中的源码名；省略时 VM 自动生成 `<dostring:N>`。`loadfile` 从文件编译并返回 chunk closure，同样不会执行：
@@ -30,7 +30,7 @@ alang::Value named = runtime.compile(source, "<generated-config>");
 alang::Value file = runtime.loadfile("scripts/main.al");
 ```
 
-`call` 保留脚本实际返回的全部值；失败时 `succeeded` 为 `false`，`error` 是持有 GC 管理 Error Object 的 `std::optional<Value>`。`error_message()` 只返回原始消息，`error_trace()` 返回包含源码位置和调用栈的格式化文本，`Runtime::is_error(value)` 可判断值是否为 Error。宿主也可用 `make_error(message)` 创建尚未抛出的 Error Value。Error 内部还保存结构化 frames，使用底层 API 的宿主可以把 Value 转成 `ErrorObject` 后逐帧读取。
+`call` 保留脚本实际返回的全部值，通过只读的 `values()` 访问；失败时 `succeeded()` 为 `false`，`error()` 返回持有 GC 管理 Error Object 的 `const Value&`，没有错误时为 `Value::null()`。也可以用 `if (!result)` 判断调用失败。`error_message()` 只返回原始消息，`error_trace()` 返回包含源码位置和调用栈的格式化文本，`Runtime::is_error(value)` 可判断值是否为 Error。成功返回一个 Error Value 不等于调用失败。宿主也可用 `make_error(message)` 创建尚未抛出的 Error Value。Error 内部还保存结构化 frames，使用底层 API 的宿主可以把 Value 转成 `ErrorObject` 后逐帧读取。
 
 CFunction 抛出的 C++ 异常会继续传播给宿主，不自动转换成脚本 Error。调用边界会先展开此次调用创建的帧、关闭仍指向这些帧的 upvalue，并恢复栈与变参状态；宿主捕获异常后可以继续使用同一 VM。这个规则也覆盖 `get_member`、`set_member`、运算及迭代器准备过程中执行的脚本元方法。
 
@@ -172,13 +172,30 @@ std::optional<alang::Value> name = runtime.member(record, "name");
 
 ## Value 和 GC
 
-以下描述当前实现。已规划用独立 GC 结果对象管理 `CallResult` 的 values/error，并在结果析构时移除对应根；目前尚未实现，具体生命周期和迁移约束见[近期实施计划](post-migration-plan.md#1-callresult-的-gc-结果对象)。
+嵌入 API 直接收发 16 字节的 `Value`，没有 per-Value 持有包装、shared_ptr 或引用计数。VM 由宿主创建并拥有，`Runtime(VM&)` 只借用它，而且不可复制、不可移动。VM 必须比 Runtime、所有 CallResult 及仍在使用的 Value 活得更久；通常先声明 VM，再声明 Runtime。CallResult 不依赖 Runtime 包装器的存活。
 
-嵌入 API 直接收发 16 字节的 `Value`，没有额外的持有包装或共享所有权层。VM 由宿主创建并拥有，`Runtime(VM&)` 只借用它来提供高层操作，而且不可复制、不可移动。VM 必须比 Runtime 以及从中取得的所有 Value 活得更久；通常先声明 VM，再声明 Runtime。
+`CallResult` 自己保存返回值和一个 Error Value；无错误时 Error Value 为 `null`。构造时从中筛出 GC 对象指针，放入独立的 `CallResultObject::objects` 数组。GC 只遍历这个 `std::vector<Object*>`，不再逐次判断 Value 类型。纯 Int、Float、Bool、Null、内联短字符串或零返回值不分配结果 GC 对象。结果容器分配前会先临时保护筛选出的对象，避免分配触发 GC 时提前回收。
 
-`Runtime` 返回给宿主的 GC 对象会自动进入所借用 VM 的宿主持久根集合，因此保存脚本 closure、Class、Object 或长字符串后可以安全触发 GC。复制 `Value` 不会创建新的根记录；`release(value)` 按对象身份解除该值的宿主根，`release_all()` 一次解除全部宿主根。解除后，只有脚本栈、global、对象字段等其他 GC 根仍引用对象时它才会继续存活。宿主不得在解除根并触发 GC 后继续解引用可能已回收的裸 Value。Int、Float、Bool、Null 和内联短字符串不需要加入根集合。销毁 Runtime 不会销毁 VM，也不会隐式清空 VM 中的宿主根。
+每个 CallResult 拥有独立的结果根，析构时自动移除，无须逐值 `release`。结果可移动构造，但不可复制或赋值，支持任意销毁顺序；多个结果引用同一个对象时互不影响。`values()`、`error()` 是只读访问器，不能替换其中的值，以免与指针数组脱节；值所引用的脚本对象仍按原有规则读写。
 
-这套所有权针对常见嵌入流程设计：宿主创建 VM，再用 Runtime 包装它进行脚本加载和调用，保存脚本返回的 closure/Class/Object，同时向脚本注册 CFunction 或原生 Class。若宿主要长期运行并频繁取得临时对象，应在用完后调用 `release`，或在一个批次结束时调用 `release_all`，避免根集合持续增长。
+复制裸 Value 不会保活对象。如果需要在 CallResult 析构后继续保存其中的 closure、Class、Object 或长字符串，应趁结果仍存活时调用 `root_value`，或写入其他可达对象/global：
+
+```cpp
+alang::Value saved;
+{
+    alang::CallResult result = runtime.call(chunk);
+    saved = runtime.root_value(result.values().at(0));
+}
+runtime.collect_garbage(); // saved 仍由宿主持久根保护
+// 使用 saved 后：
+runtime.release(saved);
+```
+
+不要把 `runtime.call(chunk).values()[0]` 仅复制给裸 Value 就长期保存；临时结果在该语句末尾析构。可以先保存 CallResult，也可以在同一表达式中调用 `runtime.root_value(runtime.call(chunk).values().at(0))`。
+
+直接返回 Value 或 optional<Value> 的接口（如 `compile`、`loadfile`、`create_object`、`member`）仍自动加入 VM 的宿主持久根集合。`release(value)` 按对象身份解除持久根，`release_all()` 解除全部持久根；两者都不移除存活 CallResult 的独立结果根。持久根按对象身份去重，不代表多个组件各自的所有权。移除根后，只有其他可达引用仍在时对象才会继续存活；不得继续使用可能已回收的裸 Value。销毁 Runtime 不会销毁 VM，也不会隐式清空持久根。
+
+旧宿主代码需把 `.values`、`.error`、`.succeeded` 改成相应访问器，并删除仅为临时调用结果而写的逐值 release。更详细的实现和迁移约束见[近期实施计划](post-migration-plan.md#1-callresult-的-gc-结果对象)。
 
 宿主通过底层 VM 分配自定义 `Object` 子类后，可用 `root_value` 安全地交给高层接口：
 
@@ -192,7 +209,7 @@ auto* object = runtime.vm().allocate<NativeObject>(type.as_class());
 alang::Value value = runtime.root_value(alang::Value::from_instance(object));
 ```
 
-`root_value` 用于把底层 VM API 产生的 Value 加入同一个宿主根集合。它接受基础值和当前 Runtime 的 GC 对象；传入其他 Runtime 所拥有的对象会抛出 `std::invalid_argument`，避免 GC 根挂到错误的堆上。
+`root_value` 用于把底层 VM API 或 CallResult 产生的 Value 加入同一个宿主持久根集合。它接受基础值和当前 VM 的 GC 对象；传入其他 VM 所拥有的对象会抛出 `std::invalid_argument`，避免 GC 根挂到错误的堆上。
 
 运行时持久文本统一使用 `StringValue`：短字符串仍内联在 16 字节 `Value` 中，长字符串由 GC 管理。global/field/method key、Class 名、字节码名称池和 Error Object 的消息、栈帧名称都会参与追踪。解析器 AST、文件路径、C++ 异常等宿主临时文本仍使用标准库字符串，它们不属于脚本堆，也不应依赖某个 VM 的 GC 生命周期。
 
@@ -227,11 +244,11 @@ alang::CallResult read = runtime.get_member(object, key);
 alang::CallResult written = runtime.set_member(object, key, runtime.integer(42));
 ```
 
-读取成功时 `read.values` 恰有一个值；赋值成功时 `written.values` 为空。字符串名称重载产生的临时 key 只在操作期间保活，不加入宿主持久根，用户无须释放这些内部 key。
+读取成功时 `read.values()` 恰有一个值；赋值成功时 `written.values()` 为空。字符串名称重载产生的临时 key 只在操作期间保活，不加入宿主持久根，用户无须释放这些内部 key。
 
 `call_member(receiver, name, arguments)` 与脚本 `receiver.name(arguments...)` 共用成员解析：先查 field/method，缺失时调用 `__get`；取得的值可以是 Function、CFunction 或带 `__call` 的对象。只有与已声明 method 同名的实例字段及 method 本身会注入 receiver；普通字段、Class 静态字段和 `__get` 返回值不额外接收 receiver。如果字段中的 callable 对象覆盖了 method，其 `__call` 参数依次是 callable 对象自身、被覆盖 method 的 receiver、调用处实参。`member/assign` 仍然不触发元方法。
 
-`arithmetic` 支持加、减、乘、除、整数除和模，`bitwise` 支持按位与、或、异或和左右移位，`unary` 支持正、负、按位取反和逻辑非，`compare` 支持六种比较。这些接口与 VM 指令使用同一套类型检查和元方法规则，宿主不需要取出底层 `Value` 自行计算。成功时 `values` 恰有一个结果，运行时错误则通过 `CallResult::error` 返回：
+`arithmetic` 支持加、减、乘、除、整数除和模，`bitwise` 支持按位与、或、异或和左右移位，`unary` 支持正、负、按位取反和逻辑非，`compare` 支持六种比较。这些接口与 VM 指令使用同一套类型检查和元方法规则，宿主不需要取出底层 `Value` 自行计算。成功时 `values()` 恰有一个结果，运行时错误则通过 `CallResult::error()` 返回：
 
 ```cpp
 alang::CallResult sum = runtime.arithmetic(
@@ -248,7 +265,7 @@ alang::CallResult less = runtime.compare(
 
 ## Thread 和迭代器
 
-`current_thread()` 返回当前主 Thread 的 Value。`create_thread(function)` 创建 Ready Thread，`run_thread(thread, arguments)` 第一次运行时将参数交给入口 closure；yield 或最终 return 的零个、一个或多个值都原样出现在 `CallResult::values` 中。当前语言语义不允许向 Suspended Thread 的恢复过程传参，因此第二次及后续 `run_thread` 不应传 arguments。Thread 运行失败时，Error 保存在该 Thread 中，同时作为失败的 `CallResult::error` 返回。
+`current_thread()` 返回当前主 Thread 的 Value。`create_thread(function)` 创建 Ready Thread，`run_thread(thread, arguments)` 第一次运行时将参数交给入口 closure；yield 或最终 return 的零个、一个或多个值都原样出现在 `CallResult::values()` 中。当前语言语义不允许向 Suspended Thread 的恢复过程传参，因此第二次及后续 `run_thread` 不应传 arguments。Thread 运行失败时，Error 保存在该 Thread 中，同时作为失败的 `CallResult::error()` 返回；即使随后清除 Thread 错误或回收 Thread，仍存活的结果也会保活 Error。
 
 脚本通过 `worker.error()` 读取保存的 Error；没有错误时返回 `null`，读取不会清除错误。宿主也可以调用 `runtime.call_member(worker, "error")`，底层 C++ 使用 `Thread::error.as_value()`。脚本的 `worker.run()` 在 worker 失败时仍返回零个值，不把错误传给调用方；需要检查 `worker.error()`，或显式用 `error.raise(worker.error())` 重新抛出。
 
@@ -256,16 +273,16 @@ alang::CallResult less = runtime.compare(
 
 ```cpp
 alang::CallResult prepared = runtime.prepare_iterator(iterable);
-alang::Value iterator = prepared.values[0];
-alang::Value callable = prepared.values[1];
+alang::Value iterator = prepared.values()[0];
+alang::Value callable = prepared.values()[1];
 
 for (;;) {
     alang::CallResult item = runtime.iterator_next(iterator, callable);
-    if (!item || item.values.empty()) {
+    if (!item || item.values().empty()) {
         break;
     }
-    // item.values 保留迭代器本次返回的所有值。
+    // item.values() 保留并保活迭代器本次返回的所有值。
 }
 ```
 
-`prepare_iterator` 会执行一次 `__iter` 并缓存最终 callable，避免每轮重新查找 `__call`。`iterator_next` 以“零返回值”作为结束标记；返回一个 `null` 仍然是一项有效结果。两个 Value 在整个遍历期间都不能提前 `release`。
+`prepare_iterator` 会执行一次 `__iter` 并缓存最终 callable，避免每轮重新查找 `__call`。`iterator_next` 以“零返回值”作为结束标记；返回一个 `null` 仍然是一项有效结果。整个遍历期间保留 `prepared`，由它保活 iterator/callable；每轮的 `item` 析构时自动释放本轮结果根。若要在本轮之外保存某个值，应调用 `root_value` 或将其写入其他可达对象。

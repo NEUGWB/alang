@@ -102,6 +102,46 @@ static void test_compile_and_run_program() {
     assert(output.lines() == expected);
 }
 
+static void test_decoded_literals() {
+    VM vm;
+    register_standard_library(vm);
+    StdoutCapture output(vm);
+    Compiler compiler(vm);
+    const int slot = loadfile(compiler, "compiler/literals.al");
+    assert(vm.call(slot));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{"line one", "line two", "literals ok"}));
+
+    // The stack roots the returned strings across collection, including embedded NUL.
+    vm.gc.collect();
+    const auto& stack = vm.current_thread()->stack;
+    assert(stack.at(slot).as_string_view() == std::string_view("a\0b\xff", 4));
+    constexpr char long_string[] = "a long string with\0embedded NUL";
+    assert(stack.at(slot + 1).as_string_view() == std::string_view(long_string, sizeof(long_string) - 1));
+    assert(stack.at(slot + 2).as_int() == 9007199254740993LL);
+    assert(stack.at(slot + 3).as_float() == 0.125);
+
+    const struct {
+        const char* filename;
+        std::size_t column;
+    } errors[] = {
+        {"compiler/invalid_numeric_literal.al", 15},
+        {"compiler/invalid_string_escape.al", 15},
+    };
+    for (const auto& item : errors) {
+        const auto path = std::filesystem::path(__FILE__).parent_path() / "scripts" / item.filename;
+        bool rejected = false;
+        try {
+            vm.loadfile(path.string());
+        } catch (const ParseError& error) {
+            rejected = true;
+            assert(error.line() == 2 && error.column() == item.column);
+            assert(std::string_view(error.what()).find(path.string()) != std::string_view::npos);
+        }
+        assert(rejected);
+    }
+}
+
 static void test_boolean_operations() {
     VM vm;
     StdoutCapture output(vm);
@@ -2538,6 +2578,7 @@ static void test_compile_errors() {
 }
 
 int main() {
+    test_decoded_literals();
     test_compile_and_run_program();
     test_boolean_operations();
     test_number_cannot_convert_to_bool();

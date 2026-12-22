@@ -47,7 +47,7 @@
                             "name": "punctuation.definition.string.begin.alang"
                         }
                     },
-                    "end": "(?<!\\\\)'|$",
+                    "end": "'|$",
                     "endCaptures": {
                         "0": {
                             "name": "punctuation.definition.string.end.alang"
@@ -56,11 +56,11 @@
                     "patterns": [
                         {
                             "name": "constant.character.escape.alang",
-                            "match": "\\\\'"
+                            "match": "\\\\(?:['\"\\\\0abfnrtv]|x[0-9A-Fa-f]{2})"
                         },
                         {
                             "name": "invalid.illegal.escape.alang",
-                            "match": "\\\\[^']"
+                            "match": "\\\\(?:.|$)"
                         }
                     ]
                 }
@@ -131,7 +131,7 @@
             "patterns": [
                 {
                     "name": "constant.numeric.alang",
-                    "match": "\\b[0-9](?:_?[0-9])*(?:\\.[0-9](?:_?[0-9])*)?\\b"
+                    "match": "\\b(?:0[xX][0-9A-Fa-f](?:_?[0-9A-Fa-f])*|0[oO][0-7](?:_?[0-7])*|0[bB][01](?:_?[01])*|[0-9](?:_?[0-9])*(?:\\.[0-9](?:_?[0-9])*)?(?:[eE][+-]?[0-9](?:_?[0-9])*)?)(?![A-Za-z0-9_])"
                 }
             ]
         },

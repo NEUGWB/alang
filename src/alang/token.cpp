@@ -1,6 +1,48 @@
 #include "alang/token.h"
 
+#include <charconv>
+
 namespace alang {
+namespace {
+
+struct StringEscape {
+    char code;
+    char value;
+};
+
+constexpr StringEscape STRING_ESCAPES[] = {
+    {'\'', '\''},
+    {'"', '"'},
+    {'\\', '\\'},
+    {'0', '\0'},
+    {'a', '\a'},
+    {'b', '\b'},
+    {'f', '\f'},
+    {'n', '\n'},
+    {'r', '\r'},
+    {'t', '\t'},
+    {'v', '\v'},
+};
+
+int digit_value(char ch) noexcept {
+    if (ch >= '0' && ch <= '9') {
+        return ch - '0';
+    }
+    if (ch >= 'a' && ch <= 'f') {
+        return ch - 'a' + 10;
+    }
+    if (ch >= 'A' && ch <= 'F') {
+        return ch - 'A' + 10;
+    }
+    return -1;
+}
+
+bool is_digit_in_base(char ch, int base) noexcept {
+    const int digit = digit_value(ch);
+    return digit >= 0 && digit < base;
+}
+
+} // namespace
 
 const Token& TokenStream::get() const {
     if (done()) {
@@ -119,6 +161,7 @@ bool TokenStream::read_next(Token& output) {
 
     ScanState state = ScanState::Start;
     TokenType type = TokenType::Op;
+    LiteralValue value{nullptr};
 
     while (state != ScanState::Done) {
         switch (state) {
@@ -128,13 +171,12 @@ bool TokenStream::read_next(Token& output) {
                     type = TokenType::Id;
                     state = ScanState::Identifier;
                 } else if (is_digit(peek_char())) {
-                    read_char();
-                    type = TokenType::Int;
-                    state = ScanState::Integer;
+                    value = read_number(type);
+                    state = ScanState::Done;
                 } else if (peek_char() == '\'') {
-                    read_char();
                     type = TokenType::String;
-                    state = ScanState::StringBody;
+                    value = read_string();
+                    state = ScanState::Done;
                 } else {
                     read_operator();
                     state = ScanState::Done;
@@ -146,70 +188,6 @@ bool TokenStream::read_next(Token& output) {
                     read_char();
                 } else {
                     state = ScanState::Done;
-                }
-                break;
-
-            case ScanState::Integer:
-                if (is_digit(peek_char())) {
-                    read_char();
-                } else if (peek_char() == '_' && is_digit(peek_char(1))) {
-                    read_char();
-                    state = ScanState::IntegerSeparator;
-                } else if (peek_char() == '.' && is_digit(peek_char(1))) {
-                    read_char();
-                    type = TokenType::Float;
-                    state = ScanState::FractionSeparator;
-                } else {
-                    state = ScanState::Done;
-                }
-                break;
-
-            case ScanState::IntegerSeparator:
-                // 进入此状态前已经确认下划线后面是数字。
-                read_char();
-                state = ScanState::Integer;
-                break;
-
-            case ScanState::Fraction:
-                if (is_digit(peek_char())) {
-                    read_char();
-                } else if (peek_char() == '_' && is_digit(peek_char(1))) {
-                    read_char();
-                    state = ScanState::FractionSeparator;
-                } else {
-                    state = ScanState::Done;
-                }
-                break;
-
-            case ScanState::FractionSeparator:
-                // 小数点或下划线后必须立刻读取一个数字，因此数字始终是结尾。
-                read_char();
-                state = ScanState::Fraction;
-                break;
-
-            case ScanState::StringBody: {
-                if (at_end() || peek_char() == '\n' || peek_char() == '\r') {
-                    throw ParseError(start_line, start_column, "unterminated string literal", at_end());
-                }
-                const char ch = read_char();
-                if (ch == '\'') {
-                    state = ScanState::Done;
-                } else if (ch == '\\') {
-                    state = ScanState::StringEscape;
-                }
-                break;
-            }
-
-            case ScanState::StringEscape:
-                if (at_end()) {
-                    throw ParseError(start_line, start_column, "unterminated string literal", true);
-                }
-                // 转义扩展点：以后在这里增加 \\n、\\t、\\\\ 等分支。
-                if (peek_char() == '\'') {
-                    read_char();
-                    state = ScanState::StringBody;
-                } else {
-                    throw ParseError(line_number, column_number, "unsupported string escape");
                 }
                 break;
 
@@ -226,8 +204,199 @@ bool TokenStream::read_next(Token& output) {
             type = TokenType::Key;
         }
     }
-    output = {type, std::move(text), start_line, start_column};
+    output = {type, std::move(text), start_line, start_column, std::move(value)};
     return true;
+}
+
+LiteralValue TokenStream::read_number(TokenType& type) {
+    enum class State {
+        LeadingZero,
+        Integer,
+        RadixStart,
+        RadixInteger,
+        Fraction,
+        ExponentStart,
+        ExponentSign,
+        Exponent,
+        Separator,
+        Done,
+    };
+
+    const std::size_t start_line = line_number;
+    const std::size_t start_column = column_number;
+    std::string digits(1, read_char());
+    State state = digits.front() == '0' ? State::LeadingZero : State::Integer;
+    State after_separator = State::Integer;
+    int base = 10;
+    type = TokenType::Int;
+
+    while (state != State::Done) {
+        const char ch = peek_char();
+        switch (state) {
+            case State::LeadingZero:
+                if (ch == 'x' || ch == 'X') {
+                    base = 16;
+                } else if (ch == 'o' || ch == 'O') {
+                    base = 8;
+                } else if (ch == 'b' || ch == 'B') {
+                    base = 2;
+                }
+                if (base != 10) {
+                    read_char();
+                    digits.clear();
+                    state = State::RadixStart;
+                } else {
+                    state = State::Integer;
+                }
+                break;
+
+            case State::RadixStart:
+                if (!is_digit_in_base(ch, base)) {
+                    throw ParseError(line_number, column_number, "expected digit after integer base prefix");
+                }
+                digits.push_back(read_char());
+                state = State::RadixInteger;
+                break;
+
+            case State::Integer:
+            case State::RadixInteger:
+            case State::Fraction:
+            case State::Exponent:
+                if (is_digit_in_base(ch, base)) {
+                    digits.push_back(read_char());
+                } else if (ch == '_') {
+                    read_char();
+                    after_separator = state;
+                    state = State::Separator;
+                } else if (state == State::Integer && ch == '.' && is_digit(peek_char(1))) {
+                    digits.push_back(read_char());
+                    type = TokenType::Float;
+                    state = State::Fraction;
+                } else if ((state == State::Integer || state == State::Fraction) && (ch == 'e' || ch == 'E')) {
+                    digits.push_back(read_char());
+                    type = TokenType::Float;
+                    state = State::ExponentStart;
+                } else if (is_identifier_body(ch)) {
+                    throw ParseError(line_number, column_number, "invalid digit or suffix in numeric literal");
+                } else {
+                    state = State::Done;
+                }
+                break;
+
+            case State::ExponentStart:
+            case State::ExponentSign:
+                if (state == State::ExponentStart && (ch == '+' || ch == '-')) {
+                    digits.push_back(read_char());
+                    state = State::ExponentSign;
+                } else if (is_digit(ch)) {
+                    digits.push_back(read_char());
+                    state = State::Exponent;
+                } else {
+                    throw ParseError(line_number, column_number, "expected digit in numeric exponent");
+                }
+                break;
+
+            case State::Separator:
+                if (!is_digit_in_base(ch, base)) {
+                    throw ParseError(line_number, column_number, "expected digit after numeric separator '_'");
+                }
+                digits.push_back(read_char());
+                state = after_separator;
+                break;
+
+            case State::Done:
+                break;
+        }
+    }
+
+    // Locale-independent conversion; the scanner has already validated the spelling.
+    const char* begin = digits.data();
+    const char* end = begin + digits.size();
+    if (type == TokenType::Int) {
+        std::int64_t value = 0;
+        const auto result = std::from_chars(begin, end, value, base);
+        if (result.ec != std::errc{} || result.ptr != end) {
+            throw ParseError(start_line, start_column, "integer literal is out of range");
+        }
+        return value;
+    }
+    double value = 0;
+    const auto result = std::from_chars(begin, end, value, std::chars_format::general);
+    if (result.ec != std::errc{} || result.ptr != end) {
+        throw ParseError(start_line, start_column, "float literal is out of range");
+    }
+    return value;
+}
+
+std::string TokenStream::read_string() {
+    enum class State {
+        Body,
+        Escape,
+        Hex,
+    };
+
+    const std::size_t start_line = line_number;
+    const std::size_t start_column = column_number;
+    read_char(); // Opening quote.
+    State state = State::Body;
+    std::string value;
+    unsigned hex_value = 0;
+    unsigned hex_digits = 0;
+
+    for (;;) {
+        if (at_end() || is_newline(peek_char())) {
+            throw ParseError(start_line, start_column, "unterminated string literal", at_end());
+        }
+        const char ch = peek_char();
+        switch (state) {
+            case State::Body:
+                read_char();
+                if (ch == '\'') {
+                    return value;
+                }
+                if (ch == '\\') {
+                    state = State::Escape;
+                } else {
+                    value.push_back(ch);
+                }
+                break;
+
+            case State::Escape:
+                if (ch == 'x') {
+                    read_char();
+                    hex_value = 0;
+                    hex_digits = 0;
+                    state = State::Hex;
+                    break;
+                }
+                for (const StringEscape& escape : STRING_ESCAPES) {
+                    if (ch == escape.code) {
+                        read_char();
+                        value.push_back(escape.value);
+                        state = State::Body;
+                        break;
+                    }
+                }
+                if (state == State::Escape) {
+                    throw ParseError(line_number, column_number, "unsupported string escape");
+                }
+                break;
+
+            case State::Hex: {
+                const int digit = digit_value(ch);
+                if (digit < 0) {
+                    throw ParseError(line_number, column_number, "expected two hexadecimal digits after '\\x'");
+                }
+                read_char();
+                hex_value = hex_value * 16 + static_cast<unsigned>(digit);
+                if (++hex_digits == 2) {
+                    value.push_back(static_cast<char>(hex_value));
+                    state = State::Body;
+                }
+                break;
+            }
+        }
+    }
 }
 
 void TokenStream::read_operator() {

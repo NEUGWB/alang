@@ -45,20 +45,43 @@ enum class ComparisonOperation : std::uint8_t {
     GreaterEqual,
 };
 
-struct CallResult {
-    bool succeeded{false};
-    std::vector<Value> values;
-    std::optional<Value> error;
+struct CallResultObject;
 
-    explicit operator bool() const noexcept { return succeeded; }
+// Owns a GC root for the returned objects, not the objects themselves.
+// VM must outlive this result; Runtime need not. The result is immutable.
+class CallResult {
+public:
+    CallResult() = default;
+    ~CallResult();
+    CallResult(const CallResult&) = delete;
+    CallResult& operator=(const CallResult&) = delete;
+    CallResult(CallResult&& other) noexcept;
+    CallResult& operator=(CallResult&& other) = delete;
+
+    bool succeeded() const noexcept { return success; }
+    explicit operator bool() const noexcept { return success; }
+    const std::vector<Value>& values() const noexcept { return result_values; }
+    const Value& error() const noexcept { return result_error; }
     std::string_view error_message() const noexcept;
     std::string error_trace() const;
+
+private:
+    friend class Runtime;
+
+    CallResult(VM& machine, bool success, std::vector<Value> values = {}, Value error = Value::null());
+    void release_root() noexcept;
+
+    bool success{false};
+    std::vector<Value> result_values;
+    Value result_error{Value::null()};
+    VM* owner{nullptr};
+    CallResultObject* result_root{nullptr};
 };
 
 // High-level C++ embedding API. Runtime borrows a host-owned VM and is
 // intentionally non-copyable. The VM must outlive the Runtime and every Value
-// obtained from it. GC objects returned to the host are retained in the VM
-// until release/release_all is called or the VM is destroyed.
+// obtained from it. Bare Value results use persistent host roots until
+// release/release_all; CallResult roots last only for that result's lifetime.
 class Runtime {
 public:
     explicit Runtime(VM& machine) noexcept : machine(machine) {}
@@ -155,7 +178,6 @@ public:
 
 private:
     Value export_value(const Value& value);
-    void export_values(std::vector<Value>& values);
     CallResult failure(std::string_view message);
     CallResult failure(Thread& thread, std::string_view fallback, bool clear_error = true);
     bool owns(const Value& value) const noexcept;

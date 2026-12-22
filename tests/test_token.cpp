@@ -3,6 +3,8 @@
 #include <array>
 #include <cassert>
 #include <cstdio>
+#include <limits>
+#include <string>
 #include <string_view>
 
 using namespace alang;
@@ -130,6 +132,202 @@ static void test_numbers() {
     expect_all("1.2.3", two_dots);
 }
 
+static void expect_error(std::string_view source, std::size_t line, std::size_t column, std::string_view message,
+    bool incomplete = false) {
+    bool rejected = false;
+    try {
+        TokenStream tokens(source);
+        while (!tokens.done()) {
+            tokens.next();
+        }
+    } catch (const ParseError& error) {
+        rejected = true;
+        assert(error.line() == line);
+        assert(error.column() == column);
+        assert(error.message().find(message) != std::string::npos);
+        assert(error.incomplete() == incomplete);
+    }
+    assert(rejected);
+}
+
+static void test_numeric_literals() {
+    const struct {
+        std::string_view source;
+        std::int64_t value;
+    } integers[] = {
+        {"0", 0},
+        {"00", 0},
+        {"0123", 123},
+        {"1_234_567", 1234567},
+        {"0x0", 0},
+        {"0X2A", 42},
+        {"0xDeAd_BeEf", 3735928559LL},
+        {"0x20_0000_0000_0001", 9007199254740993LL},
+        {"0b0", 0},
+        {"0B10_1010", 42},
+        {"0o0", 0},
+        {"0O52", 42},
+        {"0o7_7_7", 511},
+        {"9223372036854775807", std::numeric_limits<std::int64_t>::max()},
+        {"0x7fff_ffff_ffff_ffff", std::numeric_limits<std::int64_t>::max()},
+        {"0o777777777777777777777", std::numeric_limits<std::int64_t>::max()},
+    };
+    for (const auto& item : integers) {
+        TokenStream tokens(item.source);
+        const Token token = tokens.consume();
+        assert(token.type == TokenType::Int);
+        assert(token.text == item.source);
+        assert(std::get<std::int64_t>(token.value) == item.value);
+        assert(tokens.done());
+    }
+    TokenStream binary_max("0b" + std::string(63, '1'));
+    assert(std::get<std::int64_t>(binary_max.get().value) == std::numeric_limits<std::int64_t>::max());
+
+    const struct {
+        std::string_view source;
+        double value;
+    } floats[] = {
+        {"0.0", 0.0},
+        {"0e0", 0.0},
+        {"1e3", 1000.0},
+        {"2E+2", 200.0},
+        {"2E-2", 0.02},
+        {"1_2.5_0e+0_1", 125.0},
+        {"9_0e-0_1", 9.0},
+        {"00.25E1", 2.5},
+        {"1.7976931348623157e308", std::numeric_limits<double>::max()},
+        {"2.2250738585072014e-308", std::numeric_limits<double>::min()},
+        {"5e-324", std::numeric_limits<double>::denorm_min()},
+    };
+    for (const auto& item : floats) {
+        TokenStream tokens(item.source);
+        const Token token = tokens.consume();
+        assert(token.type == TokenType::Float);
+        assert(token.text == item.source);
+        assert(std::get<double>(token.value) == item.value);
+        assert(tokens.done());
+    }
+
+    const ExpectedToken boundaries[] = {
+        {TokenType::Op, "-", 1, 1},
+        {TokenType::Int, "0x1e", 1, 2},
+        {TokenType::Op, "+", 1, 6},
+        {TokenType::Float, "1e-2", 1, 7},
+        {TokenType::Op, ".", 1, 11},
+        {TokenType::Id, "member", 1, 12},
+        {TokenType::Op, ";", 1, 18},
+        {TokenType::Float, "1E+2", 1, 19},
+        {TokenType::Op, "...", 1, 23},
+        {TokenType::Id, "rest", 1, 26},
+    };
+    TokenStream tokens("-0x1e+1e-2.member;1E+2...rest");
+    for (const auto& expected : boundaries) {
+        expect_current(tokens, expected);
+        tokens.next();
+    }
+    assert(tokens.done());
+}
+
+static void test_invalid_numeric_literals() {
+    const struct {
+        std::string_view source;
+        std::size_t column;
+        std::string_view message;
+    } invalid[] = {
+        {"0x", 3, "base prefix"},
+        {"0B", 3, "base prefix"},
+        {"0o", 3, "base prefix"},
+        {"0x_FF", 3, "base prefix"},
+        {"0xG1", 3, "base prefix"},
+        {"0x1G", 4, "invalid digit"},
+        {"0b12", 4, "invalid digit"},
+        {"0o78", 4, "invalid digit"},
+        {"1_", 3, "separator"},
+        {"1__0", 3, "separator"},
+        {"1_.0", 3, "separator"},
+        {"1.2_", 5, "separator"},
+        {"1.2__3", 5, "separator"},
+        {"1_e2", 3, "separator"},
+        {"0x1_", 5, "separator"},
+        {"0b1_2", 5, "separator"},
+        {"1e", 3, "exponent"},
+        {"1E+", 4, "exponent"},
+        {"1e-", 4, "exponent"},
+        {"1e_2", 3, "exponent"},
+        {"1e+_2", 4, "exponent"},
+        {"1e2e3", 4, "invalid digit"},
+        {"1e2_", 5, "separator"},
+        {"1e2x", 4, "invalid digit"},
+        {"42foo", 3, "invalid digit"},
+        {"0x1p2", 4, "invalid digit"},
+        {"9223372036854775808", 1, "integer literal is out of range"},
+        {"0x8000000000000000", 1, "integer literal is out of range"},
+        {"0xffffffffffffffff", 1, "integer literal is out of range"},
+        {"0o1000000000000000000000", 1, "integer literal is out of range"},
+        {"1e309", 1, "float literal is out of range"},
+        {"1e-999", 1, "float literal is out of range"},
+    };
+    for (const auto& item : invalid) {
+        expect_error(item.source, 1, item.column, item.message);
+    }
+    expect_error("0b1" + std::string(63, '0'), 1, 1, "integer literal is out of range");
+    expect_error("# comment\r\n  0b102", 2, 7, "invalid digit");
+    expect_error("\r 1e+ ", 2, 5, "exponent");
+}
+
+static void test_string_escapes() {
+    constexpr char control_value[] = "'\"\\\0\a\b\f\n\r\t\v";
+    const struct {
+        std::string_view source;
+        std::string_view value;
+    } strings[] = {
+        {R"('')", ""},
+        {R"('it\'s')", "it's"},
+        {R"('\'\"\\\0\a\b\f\n\r\t\v')", {control_value, sizeof(control_value) - 1}},
+        {R"('\x00\x27\x5c\x7f\x80\xfF')", {"\x00\x27\x5c\x7f\x80\xff", 6}},
+        {R"('\x4142\01')", {"A42\0"
+                            "1",
+                               5}},
+        {R"('C:\\logs\\')", "C:\\logs\\"},
+        {R"('\\\'')", "\\'"},
+        {R"('not # a comment')", "not # a comment"},
+        {"'中文'", "中文"},
+    };
+    for (const auto& item : strings) {
+        TokenStream tokens(item.source);
+        const Token token = tokens.consume();
+        assert(token.type == TokenType::String);
+        assert(token.text == item.source);
+        assert(std::get<std::string>(token.value) == item.value);
+        assert(tokens.done());
+    }
+
+    TokenStream tokens("'a\\n' 'it\\'s'\r\n0x2a");
+    assert(std::get<std::string>(tokens.get().value) == "a\n");
+    tokens.next();
+    expect_current(tokens, {TokenType::String, R"('it\'s')", 1, 7});
+    tokens.next();
+    expect_current(tokens, {TokenType::Newline, "\n", 1, 14});
+    assert(std::holds_alternative<std::nullptr_t>(tokens.get().value));
+    tokens.next();
+    expect_current(tokens, {TokenType::Int, "0x2a", 2, 1});
+    assert(std::get<std::int64_t>(tokens.get().value) == 42);
+
+    expect_error(R"('\q')", 1, 3, "unsupported string escape");
+    expect_error(R"('\u0041')", 1, 3, "unsupported string escape");
+    expect_error(R"('\x')", 1, 4, "two hexadecimal digits");
+    expect_error(R"('\x1')", 1, 5, "two hexadecimal digits");
+    expect_error(R"('\xg0')", 1, 4, "two hexadecimal digits");
+    expect_error(R"('\x0g')", 1, 5, "two hexadecimal digits");
+    expect_error(R"('\x0_')", 1, 5, "two hexadecimal digits");
+    expect_error("'unfinished", 1, 1, "unterminated string", true);
+    expect_error("'unfinished\\", 1, 1, "unterminated string", true);
+    expect_error("'\\x1", 1, 1, "unterminated string", true);
+    expect_error("'line\nnext'", 1, 1, "unterminated string");
+    expect_error("'line\\\nnext'", 1, 1, "unterminated string");
+    expect_error("\r\n  '\\q'", 2, 5, "unsupported string escape");
+}
+
 static void test_strings_and_comments() {
     constexpr std::string_view source = "'hello' 'it\\'s' # comment until line end\n'next' # final comment";
     constexpr std::array<ExpectedToken, 4> expected = {{
@@ -142,7 +340,7 @@ static void test_strings_and_comments() {
 
     bool unsupported_escape = false;
     try {
-        (void)TokenStream(R"('bad\n')");
+        (void)TokenStream(R"('bad\q')");
     } catch (const ParseError& error) {
         unsupported_escape = error.line() == 1 && error.column() == 6;
     }
@@ -296,6 +494,9 @@ int main() {
     test_generator_and_identifiers();
     test_keyword_operators();
     test_numbers();
+    test_numeric_literals();
+    test_invalid_numeric_literals();
+    test_string_escapes();
     test_strings_and_comments();
     test_newlines();
     test_all_operators();

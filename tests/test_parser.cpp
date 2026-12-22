@@ -100,6 +100,29 @@ static void test_literals() {
     assert(!std::get<bool>(literal(*false_expr).value));
 }
 
+static void test_decoded_literals() {
+    const auto expr = Parser("-0x2a + 0o52 * 0B10 + 1_2.5e-1").parse_exp();
+    const auto& sum = binary(*expr, "+");
+    const auto& first = binary(*sum.left, "+");
+    const auto& negative = unary(*first.left, "-");
+    const auto& product = binary(*first.right, "*");
+    assert(std::get<std::int64_t>(literal(*negative.operand).value) == 42);
+    assert(std::get<std::int64_t>(literal(*product.left).value) == 42);
+    assert(std::get<std::int64_t>(literal(*product.right).value) == 2);
+    assert(std::get<double>(literal(*sum.right).value) == 1.25);
+
+    const auto escaped = Parser(R"('a\n\0\x42\\')").parse_exp();
+    assert(std::get<std::string>(literal(*escaped).value) == std::string("a\n\0B\\", 5));
+    assert(escaped->line == 1 && escaped->column == 1);
+
+    const auto value = Parser(R"({'\x61': 0x2A, 0b10: 1e0})").parse_exp();
+    const auto& fields = object(*value, 2).fields;
+    assert(std::get<std::string>(literal(*fields[0].key).value) == "a");
+    assert(std::get<std::int64_t>(literal(*fields[0].value).value) == 42);
+    assert(std::get<std::int64_t>(literal(*fields[1].key).value) == 2);
+    assert(std::get<double>(literal(*fields[1].value).value) == 1.0);
+}
+
 static void test_identifier_expression() {
     const auto expr = Parser("value + 1").parse_exp();
     const BinaryExpr& add = binary(*expr, "+");
@@ -776,6 +799,7 @@ int main() {
     test_precedence();
     test_parentheses_unary_and_number_conversion();
     test_literals();
+    test_decoded_literals();
     test_identifier_expression();
     test_object_expression();
     test_variable_declaration();

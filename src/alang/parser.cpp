@@ -559,14 +559,12 @@ std::unique_ptr<Expr> Parser::parse_literal() {
         expected("literal");
     }
 
-    const Token token = tokens.consume();
+    Token token = tokens.consume();
     switch (token.type) {
         case TokenType::Int:
-            return at(std::make_unique<LiteralExpr>(parse_int(token)), token);
         case TokenType::Float:
-            return at(std::make_unique<LiteralExpr>(parse_float(token)), token);
         case TokenType::String:
-            return at(std::make_unique<LiteralExpr>(parse_string(token)), token);
+            return at(std::make_unique<LiteralExpr>(std::move(token.value)), token);
         case TokenType::Key:
             if (token.text == "null") {
                 return at(std::make_unique<LiteralExpr>(nullptr), token);
@@ -585,58 +583,6 @@ std::unique_ptr<Expr> Parser::parse_literal() {
     }
 
     throw ParseError(token.line, token.column, "expected literal, got '" + token.text + "'");
-}
-
-std::string Parser::number_text(const Token& token) {
-    std::string text;
-    text.reserve(token.text.size());
-    for (const char ch : token.text) {
-        if (ch != '_') {
-            text.push_back(ch);
-        }
-    }
-    return text;
-}
-
-std::int64_t Parser::parse_int(const Token& token) {
-    try {
-        std::size_t read = 0;
-        const std::string text = number_text(token);
-        const std::int64_t value = std::stoll(text, &read);
-        if (read != text.size()) {
-            throw std::invalid_argument("trailing character");
-        }
-        return value;
-    } catch (const std::exception&) {
-        throw ParseError(token.line, token.column, "integer literal is out of range");
-    }
-}
-
-double Parser::parse_float(const Token& token) {
-    try {
-        std::size_t read = 0;
-        const std::string text = number_text(token);
-        const double value = std::stod(text, &read);
-        if (read != text.size()) {
-            throw std::invalid_argument("trailing character");
-        }
-        return value;
-    } catch (const std::exception&) {
-        throw ParseError(token.line, token.column, "float literal is out of range");
-    }
-}
-
-std::string Parser::parse_string(const Token& token) {
-    std::string value;
-    value.reserve(token.text.size() - 2);
-    for (std::size_t i = 1; i + 1 < token.text.size(); ++i) {
-        if (token.text[i] == '\\') {
-            // Token 状态机当前只允许 \'；未来转义可在这里继续解码。
-            ++i;
-        }
-        value.push_back(token.text[i]);
-    }
-    return value;
 }
 
 } // namespace alang

@@ -1,6 +1,6 @@
 # PvZ 迁移后的语言与嵌入实施计划
 
-更新：2026-12-23。本文是后续实施计划，不表示这些接口已经实现。近期工作按本文排序；[总体路线图](roadmap.md)继续记录长期方向，当前 API 以[嵌入指南](embedding.md)和源码为准。
+更新：2026-12-23。本文是后续实施计划，已完成项用 ✓ 或勾选框标记，其余尚未实现。近期工作按本文排序；[总体路线图](roadmap.md)继续记录长期方向，当前 API 以[嵌入指南](embedding.md)和源码为准。
 
 这次迁移已经证明，现有闭包、对象、元方法、迭代器、多返回值和有栈 Thread 足以表达完整的任务调度与策略。下一阶段优先消除实际绕路、改善宿主生命周期和执行控制，不重新设计对象模型，也不把游戏调度放进 VM。
 
@@ -10,101 +10,84 @@ P0 是长期运行宿主的正确性和可控性，P1 是直接改善书写及�
 
 | 顺序 | 优先级 | 工作 | 层次 | 规模 | 迁移中的依据 |
 | ---: | --- | --- | --- | --- | --- |
-| 1 | P0 | `CallResult` 使用独立的 GC 结果对象保活 | Embed / GC 根 | 中 | `AlangSession::Finish` 逐值 release，还必须避开长期持有的 `pvz` |
+| 1 | P0 | ✓ `CallResult` 使用独立 GC 指针数组保活 | Embed / GC 根 | 已完成 | 结果根与宿主持久根分离，不再逐值 release 临时结果 |
 | 2 | P0 | 执行停止请求与指令预算 | VM / Embed | 中到大 | 宿主同步等待 tick；脚本死循环会阻塞停止、重载和退出 |
 | 3 | P0 | 关闭 Ready / Suspended Thread | VM / Script / Embed | 中 | 清空任务队列只是停止调度，不代表协程已经关闭 |
 | 4 | P1 | 显式数值转换 | 核心类型库 / Script | 小 | Float 转 Int 目前需要经过 `string.from(...).to_number()` |
 | 5 | P1 | 括号内换行、参数尾逗号 | Parser / Script | 小到中 | 长选卡参数列表只能写在一行，对象字面量却已支持换行 |
-| 6 | P1 | 十六进制整数、常用字符串转义 | Token / Parser / Script | 小到中 | 偏移写成 `332 # 0x14c`，路径和日志缺少基本转义 |
+| 6 | P1 | ✓ 进制整数、科学计数法、常用字符串转义 | Token / Script | 已完成 | 十六/八/二进制、指数、控制字符及字节转义；Parser 直接读取 token 解码值 |
 | 7 | P1 | `NativeCall` 参数与异常包装辅助 | Embed / 原生扩展 | 小到中 | 每个宿主都要重复整数范围、精确 Float、字符串等校验 |
 | 8 | P1 | 普通 chunk 模块加载及宿主源码加载接口 | Loader / Script / Embed | 中到大 | 调度、内存视图和策略集中在一个脚本中 |
 | 9 | P2 | CFunction 名称、子 Thread 调试接入 | Debug / Embed | 中 | 调用栈只有 C 函数地址，主要逻辑运行在新建协程中 |
-| 10 | P2 | `range` 已完成；`enumerate` 后续按需补 | 标准库 / Script | 小 | 大量手动计数、while 和加一代码 |
+| 10 | P2 | ✓ `range`；`enumerate` 后续按需补 | 标准库 / Script | 小 | 大量手动计数、while 和加一代码 |
 | 11 | P2 | 可选日志输出回调与加载来源提示 | Embed / 宿主工具 | 小到中 | GUI 不一定有控制台，脚本副本与实际加载文件容易混淆 |
 
 强制 GC、错误展开、重复调用和 x86/x64 测试贯穿上述工作，不另排在全部功能之后。不以 Fibonacci 优化作为这些功能的前置条件；性能测试只针对新增机制的实际成本。
 
 ## 1. CallResult 的 GC 结果对象
 
-### 现状与决定
+### 已实现：只保存 GC 对象指针
 
-当前 `Runtime::call` 将 VM 栈上的返回值复制到 C++ `CallResult.values`，逐个登记到 `retained_host_values`，随后恢复 VM 栈。这个集合按对象身份去重；`release(value)` 会解除该对象的宿主保活，不区分它是临时返回值还是长期保存的值。
+原实现把调用结果逐个加入按对象身份去重的 `retained_host_values`，临时结果与宿主持久值共用根；释放其中一个结果可能解除其他持有者依赖的根。
 
-因此宿主回收不再需要的返回结果时，必须判断它是否与长期值重合。PvZ 的 `Finish` 对 `return pvz` 做特殊处理，正是这个问题。对象始终由 GC 管理，问题是根的生命周期混在一起，不是对象脱离 GC。
-
-采用以下方案：**每个有效的 `CallResult` 持有一个 GC 管理的结果对象；结果对象内部保存 values 和 error，CallResult 析构时解除这个结果对象的根。** 它替代调用结果的逐值持久保活，不再对每个返回值自动调用 `retain_host_value`。
-
-内部结构示意，类型名尚未作为公开 API 定稿：
+现在 `CallResult` 自己保存返回值和 Error Value（无错误时为 `Value::null()`），通过只读的 `values()`、`error()` 访问。构造时只筛选一次其中的 GC 对象，独立的 `CallResultObject` 仅保存 `std::vector<Object*>`：
 
 ```cpp
 struct CallResultObject final : Object {
-    std::vector<Value> values;
-    Value error{Value::null()};
+    std::vector<Object*> objects;
 
     void trace(GarbageCollector& gc) override {
-        for (const Value& value : values) {
-            gc.mark(value);
+        for (Object* object : objects) {
+            gc.mark(object);
         }
-        gc.mark(error);
     }
 };
 ```
 
-这是内部 `Object` 子类，不需要 Class、fields、methods，也不需要新增脚本可见的 ValueType。`succeeded` 等调用状态可以继续由 C++ `CallResult` 保存；成功返回的 Error 值仍属于 `values`，不能因为值的类型是 Error 就把调用判为失败。
+完整 Value 不在 GC 容器内重复保存；Int、Float、Bool、Null 和内联短字符串不占指针数组的空间。后续每次 trace 直接 mark 指针，不再判断 ValueType。相同结果中的重复引用允许保留，GC 的标记位保证不会重复追踪对象。
 
-根与引用关系：
+这仍是内部 Object 子类，没有 Class、fields、methods 或新 ValueType。成功返回一个 Error 是普通返回值，不等同于执行失败；失败状态仍由 `succeeded()` / bool 转换表示。
+
+根关系如下：
 
 ```text
-VM 的活动调用结果根集合
+VM 的活动结果根集合
     └── CallResultObject
-            ├── values → 返回的 Object / Closure / String / ...
-            └── error  → 失败时的 Error Object，成功时为 null
+            └── Object* 数组 → Object / Closure / String / Error / ...
 
 VM 的宿主持久根集合
-    └── pvz 等长期持有的值（与上面的结果根独立）
+    └── 显式保存的宿主值
 ```
 
-### 生命周期规则
+### 生命周期与异常安全
 
-1. 结果对象通过 GC 分配，活动结果根集合保存其稳定的 `Object*`。GC 扫描此集合，再通过 `trace` 扫描 values 和 error。
-2. `CallResult` 只负责一条根登记，不直接拥有或 `delete` 结果对象。析构为 `noexcept`，只注销根，不主动触发 GC；失去可达引用的对象在后续 GC 中回收。
-3. 结果根必须独立于宿主持久值集合。`release(value)`、`release_all()` 不得清除仍存活的 `CallResult` 的根。
-4. 第一版让 `CallResult` **可移动、不可复制**。移动转移根的责任，移出对象为空；移动赋值先注销原结果的根，自移动安全。若以后需要复制，必须另建结果容器并登记独立根，不能直接复制根责任。
-5. 根集合允许任意顺序移除。现有临时 `RootGuard` 按 LIFO 管理，不能直接充当任意生命周期的结果根。
-6. `CallResult` 借用 VM，不延长其生命周期。VM 必须晚于全部结果析构；结果析构不依赖 `Runtime` 仍存在，也不得在另一个 OS 线程与 VM/GC 并发操作。
-7. values 和 error 只在结果对象中保存一份。公开访问优先提供只读访问器或视图，避免可写 C++ 容器与被 GC 追踪的内容不一致；访问器、引用和字符串视图不能超出结果对象的保活期。
+- `CallResult` 可移动构造、不可复制或赋值；移动构造转移同一条根，不复制根，移出对象变为空结果。
+- 析构只解除自己的结果根，不立即 delete 或触发 GC。结果之间可以任意顺序销毁，不依赖临时根的 LIFO 顺序。
+- `release(value)` / `release_all()` 只影响宿主持久根，不影响活动结果；结果析构也不会移除持久根。
+- VM 必须晚于所有 CallResult 析构；Runtime 包装器可以提前析构。与其他 VM 操作一样，不允许并发从多个 OS 线程修改。
+- 零返回值或完全由基本值组成的结果不分配 CallResultObject，也不登记根；返回一个 null 与零返回值仍有区别。
+- `values()` 和 `error()` 只读，防止修改返回槽后与构造时的指针快照脱节。修改所引用对象的 fields 不受影响，其引用仍由该对象的 trace 跟踪。
+- 先筛选指针并用批量临时根保护，再分配 GC 结果对象；这覆盖元方法 helper 返回的仅在 C++ 局部保存、已不在 VM 栈上的 Value。
+- 新 GC 结果对象登记到活动根集合之后，才清除 Thread 错误或恢复原来的栈顶。筛选、分配或登记失败时，临时根通过 RAII 退出；未登记的 GC 容器由后续 GC 回收，不留下活动根。
+- 普通调用、成员调用、成员 get/set、算术/位运算/一元/比较、Thread run、迭代器 prepare/next 和错误分支已统一使用此机制；脚本内部调用帧与返回值搬运不变。
 
-例如两次调用都返回同一个 `pvz`，会得到两个不同的结果容器，各自 trace 同一个 `pvz`。销毁其中一个只删除它自己的根；另一个结果容器和原有宿主持久根均不受影响，不需要引用计数或特殊比较 `pvz`。
+### 长期保存与迁移
 
-### 结果构建与异常安全
+裸 Value 的复制不会创建新根。需要让结果中的值在 CallResult 析构后继续存活，应在结果仍活着时提升为宿主持久值：
 
-- 必须在返回值还位于 VM 栈上、或已经有其他临时根保护时分配结果对象。不能先清栈再分配，否则分配触发 GC 时可能回收源返回值。
-- 将新结果对象登记为根，再完成填充；在登记完成之前若还会发生 GC 分配，使用临时根保护它。底层 helper 只返回 C++ 局部 `Value` 的路径也必须逐项检查，不能假设所有结果都还在栈上。
-- 错误路径要在 Error 转入结果对象并获得根之后，才清除当前 Thread 的 error；worker 自身保留的 error 与宿主结果根彼此独立。
-- 分配、容器填充或根登记失败时，回滚本次登记并恢复调用边界，不泄漏活动结果根，也不影响已有结果。维持现有 C++ 异常传播策略。
-- 不改变 VM 内部函数调用、参数传递和返回值搬运；此容器只存在于 C++ 高层结果边界。嵌入层为每次非空结果增加一个 GC 容器的成本应单独测量，不把它带进脚本内部递归调用。
+```cpp
+alang::CallResult result = runtime.call(chunk);
+alang::Value saved = runtime.root_value(result.values().at(0));
+// result 可以析构；saved 用完后 runtime.release(saved)。
+```
 
-零返回值且无错误时没有需要 trace 的内容；第一版可以统一建容器，后续再根据测量决定是否保留无容器的空结果表示。不能把“返回一个 null”与“零返回值”混淆。
+也可以写入其他可达对象的字段或 global。不要先销毁临时 CallResult，再尝试保存其中已经失去根的对象。
 
-### 从结果中长期保存 Value
+直接返回 Value 的 `compile`、`loadfile`、`create_object`、`member` 等接口仍保留原来的持久根契约；此实现不引入 per-Value Handle、shared_ptr 或引用计数。持久根仍按对象身份去重，不代表多个组件各自独立的所有权。
 
-复制一个裸 `Value` 不会延长结果对象或所指对象的寿命。需要超出 `CallResult` 生命周期保存时，在结果仍存活期间：
+宿主源码需要把 `.values`、`.error`、`.succeeded` 改为相应只读访问器，并删除对每个临时调用结果的逐值 release。PvZ 的 Finish 后续可以据此简化；本次只修改 alang，未修改 pvztoolkit。
 
-- 调用现有 `Runtime::root_value(value)` 登记为宿主持久根；或者
-- 写入已可达的脚本对象字段、global 等 GC 可追踪的位置。
-
-这是转入另一条可达路径，不是把对象从 GC 中取出。长期值用完后仍按现有规则解除保活。短字符串、整数等内联值复制后不涉及对象寿命。
-
-此项只解决“调用结果保活”与“长期值保活”混用，不声称解决所有独立宿主组件的长期持有权问题：现有持久根仍按对象身份去重，不是每次 `root_value` 都新建一份独立所有权。需要跨组件独立根时另行设计，不在本项引入 per-Value Handle、`shared_ptr` 或引用计数。
-
-### 修改范围与验收
-
-- 所有返回 `CallResult` 的路径统一迁移，包括 call/member call、成员 get/set、算术/位运算/比较、一元操作、Thread run、迭代器准备和 next，以及各种失败路径。
-- 直接返回 `Value` 的 `compile`、`loadfile`、`create_object`、`member` 等接口不在这一阶段偷偷改变所有权；对应的持久根契约仍保留。
-- PvZ 的 `Finish` 只需保存失败信息和返回成功状态，删去逐值 release 及 `pvz` 身份例外。`LoadChunk` 对 chunk 的持久根释放仍需保留。
-- 更新嵌入文档、例子和测试：不能再把 `runtime.call(...).values` 中的对象复制出来后假设永久保活；长期保存的调用点必须显式提升为持久根。
-- 测试两个结果返回同一对象、结果与已有持久根重合、任意顺序析构、移动构造/赋值、C++ 异常展开、长字符串、闭包、循环引用、多返回值和 Error 的保活。
-- 强制 GC 验证：结果活着时内容可用；结果析构后无其他根的内容可以回收；释放结果不影响其他结果、Thread 错误或长期对象；高频 tick 不使结果根集合持续增长。
+回归覆盖：同一对象的多个结果、持久根重叠、任意销毁顺序、移动构造和容器扩容、Runtime 先析构、异常展开、GC 分配前保护、标量/多返回值、闭包与循环引用、Error、Thread 和迭代器。
 
 ## 2–3. 执行控制与 Thread 关闭
 
@@ -143,8 +126,8 @@ PvZ 的 game/global 队列、generation 和同 tick 防重继续由脚本库管�
 
 - 函数实参、形参、分组表达式和下标表达式内部允许换行，实参/形参列表允许尾逗号；括号外仍以换行或分号分隔语句。
 - 正确处理括号中嵌套 `fun(){ statements }` 的情况：函数体内部的换行仍然是语句分隔符，不能由 lexer 全局忽略所有括号内换行。
-- 支持 `0x` / `0X` 十六进制整数，保留十进制下划线分隔规则；明确非法数字、分隔符位置和 int64 范围诊断。二进制、科学计数法不作为首批前置项。
-- 字符串先补 `\\`、`\n`、`\r`、`\t` 并保留 `\'`；同步实际解码、行列诊断与高亮。多行/raw 字符串另行按需增加。
+- [x] `0x` / `0X` 十六进制、`0o` / `0O` 八进制、`0b` / `0B` 二进制整数和十进制科学计数法；各数字部分支持下划线分隔。token 层校验非法数字、分隔符位置和 int64/double 转换范围，并生成解码值。
+- [x] 字符串 `\'`、`\"`、`\\`、`\0`、`\a`、`\b`、`\f`、`\n`、`\r`、`\t`、`\v` 与两位 `\xHH` 字节转义；同步行列诊断、VS Code 高亮和 Token/Parser/VM 测试。具体规则和完成表见[语法记录](grammar.md#6-字符串字面量)。Unicode 转义、多行/raw 字符串仍按需另做。
 - 测试多行调用、尾逗号、注释、嵌套闭包、REPL 未完成输入及原有语句分隔，避免只让简单示例通过。
 
 ### NativeCall 辅助

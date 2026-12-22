@@ -5,11 +5,27 @@
 #include "alang/parser.h"
 #include "alang/vm.h"
 
+#include <algorithm>
+#include <cassert>
 #include <limits>
 #include <stdexcept>
 #include <utility>
 
 namespace alang {
+
+// Only pointers are retained here. Scalar values and the full result payload
+// belong to CallResult and are never scanned by GC.
+struct CallResultObject final : Object {
+    explicit CallResultObject(std::vector<Object*> objects) : objects(std::move(objects)) {}
+
+    void trace(GarbageCollector& gc) override {
+        for (Object* object : objects) {
+            gc.mark(object);
+        }
+    }
+
+    std::vector<Object*> objects;
+};
 
 namespace {
 
@@ -81,19 +97,70 @@ Op comparison_op(ComparisonOperation operation) {
 
 } // namespace
 
+CallResult::CallResult(VM& machine, bool success, std::vector<Value> values, Value error)
+    : success(success), result_values(std::move(values)), result_error(error) {
+    std::vector<Object*> objects;
+    const auto retain = [&](const Value& value) {
+        if (value.is_gc_object()) {
+            Object* object = value.as_object();
+            if (!machine.gc.owns(object)) {
+                throw std::invalid_argument("Value object is not owned by this runtime");
+            }
+            objects.push_back(object);
+        }
+    };
+    for (const Value& value : result_values) {
+        retain(value);
+    }
+    retain(result_error);
+    if (objects.empty()) {
+        return;
+    }
+
+    // Helpers may return an otherwise unrooted Value. Protect the filtered
+    // pointers BEFORE allocating the result object, since allocation can GC.
+    // RootGuard copies the pointers, so moving the vector below is safe.
+    auto roots = machine.gc.root(objects.data(), objects.size());
+    CallResultObject* object = machine.allocate<CallResultObject>(std::move(objects));
+    machine.call_result_roots.push_back(object);
+    owner = &machine;
+    result_root = object;
+}
+
+CallResult::~CallResult() { release_root(); }
+
+CallResult::CallResult(CallResult&& other) noexcept
+    : success(std::exchange(other.success, false)), result_values(std::move(other.result_values)),
+      result_error(std::exchange(other.result_error, Value::null())), owner(std::exchange(other.owner, nullptr)),
+      result_root(std::exchange(other.result_root, nullptr)) {
+    other.result_values.clear();
+}
+
+void CallResult::release_root() noexcept {
+    if (result_root != nullptr) {
+        auto& roots = owner->call_result_roots;
+        const auto found = std::find(roots.begin(), roots.end(), result_root);
+        assert(found != roots.end());
+        *found = roots.back();
+        roots.pop_back();
+        result_root = nullptr;
+        owner = nullptr;
+    }
+}
+
 std::string_view CallResult::error_message() const noexcept {
-    if (!error.has_value() || !error->is_instance()) {
+    if (!result_error.is_instance()) {
         return {};
     }
-    const ErrorObject* object = dynamic_cast<const ErrorObject*>(error->as_instance());
+    const ErrorObject* object = dynamic_cast<const ErrorObject*>(result_error.as_instance());
     return object == nullptr ? std::string_view{} : object->message();
 }
 
 std::string CallResult::error_trace() const {
-    if (!error.has_value() || !error->is_instance()) {
+    if (!result_error.is_instance()) {
         return {};
     }
-    const ErrorObject* object = dynamic_cast<const ErrorObject*>(error->as_instance());
+    const ErrorObject* object = dynamic_cast<const ErrorObject*>(result_error.as_instance());
     return object == nullptr ? std::string{} : object->trace_text();
 }
 
@@ -103,12 +170,6 @@ Value Runtime::export_value(const Value& value) {
     }
     machine.retain_host_value(value);
     return value;
-}
-
-void Runtime::export_values(std::vector<Value>& values) {
-    for (const Value& value : values) {
-        export_value(value);
-    }
 }
 
 bool Runtime::owns(const Value& value) const noexcept {
@@ -190,17 +251,14 @@ Value Runtime::loadfile(std::string_view filename) {
 }
 
 CallResult Runtime::failure(std::string_view message) {
-    CallResult result;
-    result.error = export_value(Value::from_instance(machine.make_error(message)));
-    return result;
+    return CallResult(machine, false, {}, Value::from_instance(machine.make_error(message)));
 }
 
 CallResult Runtime::failure(Thread& thread, std::string_view fallback, bool clear_error) {
     if (thread.error.empty()) {
         return failure(fallback);
     }
-    CallResult result;
-    result.error = export_value(thread.error.as_value());
+    CallResult result(machine, false, {}, thread.error.as_value());
     if (clear_error) {
         thread.clear_error();
     }
@@ -227,24 +285,22 @@ CallResult Runtime::call(const Value& function, const std::vector<Value>& argume
     thread.clear_error();
     const int stack_size = thread.stack.size();
 
-    CallResult result;
     try {
         thread.stack.push(function);
         for (const Value& argument : arguments) {
             thread.stack.push(argument);
         }
         if (!machine.call(stack_size, static_cast<int>(arguments.size()))) {
-            result.error = export_value(thread.error.as_value());
-            thread.clear_error();
+            CallResult result = failure(thread, "call failed");
             thread.stack.truncate(stack_size);
             return result;
         }
-        result.succeeded = true;
-        result.values.reserve(static_cast<std::size_t>(thread.stack.size() - stack_size));
+        std::vector<Value> values;
+        values.reserve(static_cast<std::size_t>(thread.stack.size() - stack_size));
         for (int i = stack_size; i < thread.stack.size(); ++i) {
-            result.values.push_back(thread.stack.at(i));
+            values.push_back(thread.stack.at(i));
         }
-        export_values(result.values);
+        CallResult result(machine, true, std::move(values));
         thread.stack.truncate(stack_size);
         return result;
     } catch (...) {
@@ -271,9 +327,7 @@ CallResult Runtime::arithmetic(ArithmeticOperation operation, const Value& left,
             thread.stack.truncate(stack_size);
             return result;
         }
-        CallResult result;
-        result.succeeded = true;
-        result.values.push_back(export_value(value));
+        CallResult result(machine, true, {value});
         thread.stack.truncate(stack_size);
         return result;
     } catch (...) {
@@ -300,9 +354,7 @@ CallResult Runtime::bitwise(BitwiseOperation operation, const Value& left, const
             thread.stack.truncate(stack_size);
             return result;
         }
-        CallResult result;
-        result.succeeded = true;
-        result.values.push_back(export_value(value));
+        CallResult result(machine, true, {value});
         thread.stack.truncate(stack_size);
         return result;
     } catch (...) {
@@ -329,9 +381,7 @@ CallResult Runtime::unary(UnaryOperation operation, const Value& operand) {
             thread.stack.truncate(stack_size);
             return result;
         }
-        CallResult result;
-        result.succeeded = true;
-        result.values.push_back(export_value(value));
+        CallResult result(machine, true, {value});
         thread.stack.truncate(stack_size);
         return result;
     } catch (...) {
@@ -358,9 +408,7 @@ CallResult Runtime::compare(ComparisonOperation operation, const Value& left, co
             thread.stack.truncate(stack_size);
             return result;
         }
-        CallResult result;
-        result.succeeded = true;
-        result.values.push_back(export_value(value));
+        CallResult result(machine, true, {value});
         thread.stack.truncate(stack_size);
         return result;
     } catch (...) {
@@ -603,9 +651,7 @@ CallResult Runtime::get_member(const Value& receiver, const Value& key) {
             thread.stack.truncate(stack_size);
             return result;
         }
-        CallResult result;
-        result.succeeded = true;
-        result.values.push_back(export_value(value));
+        CallResult result(machine, true, {value});
         thread.stack.truncate(stack_size);
         return result;
     } catch (...) {
@@ -637,8 +683,7 @@ CallResult Runtime::set_member(const Value& receiver, const Value& key, const Va
             thread.stack.truncate(stack_size);
             return result;
         }
-        CallResult result;
-        result.succeeded = true;
+        CallResult result(machine, true);
         thread.stack.truncate(stack_size);
         return result;
     } catch (...) {
@@ -741,13 +786,12 @@ CallResult Runtime::run_thread(const Value& thread_value, const std::vector<Valu
             caller.stack.truncate(caller_stack_size);
             return failure(*target, "thread execution failed", false);
         }
-        CallResult result;
-        result.succeeded = true;
-        result.values.reserve(static_cast<std::size_t>(result_count));
+        std::vector<Value> values;
+        values.reserve(static_cast<std::size_t>(result_count));
         for (int i = 0; i < result_count; ++i) {
-            result.values.push_back(caller.stack.at(caller_stack_size + i));
+            values.push_back(caller.stack.at(caller_stack_size + i));
         }
-        export_values(result.values);
+        CallResult result(machine, true, std::move(values));
         caller.stack.truncate(caller_stack_size);
         return result;
     } catch (...) {
@@ -775,10 +819,7 @@ CallResult Runtime::prepare_iterator(const Value& iterable) {
             thread.stack.truncate(stack_size);
             return result;
         }
-        CallResult result;
-        result.succeeded = true;
-        result.values.push_back(export_value(iterator));
-        result.values.push_back(export_value(callable));
+        CallResult result(machine, true, {iterator, callable});
         thread.stack.truncate(stack_size);
         return result;
     } catch (...) {
