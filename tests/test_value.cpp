@@ -8,6 +8,49 @@ using namespace alang;
 
 static int noop_c_function(VM&) { return 0; }
 
+static void test_value_type_flags() {
+    VM vm;
+    vm.gc.collect();
+    const std::size_t permanent_objects = vm.gc.object_count();
+    Stack& stack = vm.current_thread()->stack;
+    const auto check = [&stack](Value value, ValueType type, bool gc_object) {
+        assert(value.type == type);
+        assert(value.is_gc_object() == gc_object);
+        stack.push(value);
+    };
+
+    check(Value::null(), ValueType::Null, false);
+    check(Value(true), ValueType::Bool, false);
+    check(Value(std::numeric_limits<std::int64_t>::max()), ValueType::Int, false);
+    check(Value(1.5), ValueType::Float, false);
+    check(vm.make_string("12345678901234"), ValueType::ShortString, false);
+    check(vm.make_string("123456789012345"), ValueType::String, true);
+    check(vm.make_string(std::string_view("a\0b", 3)), ValueType::String, true);
+    check(vm.make_function(0), ValueType::Function, true);
+    check(vm.make_c_function(noop_c_function), ValueType::CFunction, true);
+    ClassObject* class_value = vm.allocate<ClassObject>("Flags");
+    check(Value::from_class(class_value), ValueType::Class, true);
+    check(Value::from_instance(vm.allocate<ObjectInstance>(class_value)), ValueType::Object, true);
+    check(Value::from_plain_object(vm.allocate<PlainObject>()), ValueType::PlainObject, true);
+
+    vm.gc.collect();
+    for (const Value& left : stack) {
+        const bool left_number = left.is_int() || left.is_float();
+        assert(is_number_type(left.type) == left_number);
+        if (left.is_gc_object()) {
+            assert(vm.gc.owns(left.as_object()));
+        }
+        for (const Value& right : stack) {
+            const bool right_number = right.is_int() || right.is_float();
+            assert(both_number_types(left.type, right.type) == (left_number && right_number));
+        }
+    }
+    assert(vm.gc.object_count() == permanent_objects + 7);
+    stack.truncate(0);
+    vm.gc.collect();
+    assert(vm.gc.object_count() == permanent_objects);
+}
+
 static void test_pointer_width_storage() {
     VM vm;
     PlainObject* object = vm.allocate<PlainObject>();
@@ -103,6 +146,7 @@ int main() {
     static_assert(std::is_base_of<FieldObject, PlainObject>::value);
     static_assert(!std::is_final<ClassObject>::value);
 
+    test_value_type_flags();
     test_pointer_width_storage();
 
     VM vm;

@@ -31,22 +31,25 @@ using CFunction = int (*)(VM& vm);
 // ============================================================================
 // 类型枚举：脚本语言的所有基本类型
 // ============================================================================
-enum class ValueType : uint8_t {
-    Null = 0,          // null
-    Bool = 1,          // 布尔
-    Function = 2,      // 字节码函数闭包（堆对象指针）
-    CFunction = 3,     // C/C++ 宿主函数（共用 ClosureObject）
-    ShortString = 4,   // 最多 14 字节的内联字符串
-    String = 5,        // 字符串（堆对象指针）
-    Class = 6,         // 类实例（可赋值的类值，堆对象指针）
-    Object = 7,        // new Class 生成的对象实例（堆对象指针）
-    PlainObject = 8,   // 不属于任何 Class 的纯字段对象（堆对象指针）
-    Int = 0b01 << 6,   // 整数（64 位有符号）
-    Float = 0b11 << 6, // 浮点（64 位 double）
-};
+// Bits 6/7 classify numbers, bit 5 marks GC pointers, and bits 0..4 identify
+// the remaining types. Null stays zero for stack initialization via memset.
+inline constexpr uint8_t VALUE_TYPE_GC_BIT = 1u << 5;
+inline constexpr uint8_t VALUE_TYPE_NUMBER_BIT = 1u << 6;
+inline constexpr uint8_t VALUE_TYPE_FLOAT_BIT = 1u << 7;
 
-inline constexpr uint8_t VALUE_TYPE_NUMBER_BIT = 0b01000000;
-inline constexpr uint8_t VALUE_TYPE_FLOAT_BIT = 0b10000000;
+enum class ValueType : uint8_t {
+    Null = 0,                                             // null
+    Bool = 1,                                             // 布尔
+    Function = VALUE_TYPE_GC_BIT | 2,                     // 字节码函数闭包（堆对象指针）
+    CFunction = VALUE_TYPE_GC_BIT | 3,                    // C/C++ 宿主函数（共用 ClosureObject）
+    ShortString = 4,                                      // 最多 14 字节的内联字符串
+    String = VALUE_TYPE_GC_BIT | 5,                       // 字符串（堆对象指针）
+    Class = VALUE_TYPE_GC_BIT | 6,                        // 类实例（可赋值的类值，堆对象指针）
+    Object = VALUE_TYPE_GC_BIT | 7,                       // new Class 生成的对象实例（堆对象指针）
+    PlainObject = VALUE_TYPE_GC_BIT | 8,                  // 不属于任何 Class 的纯字段对象（堆对象指针）
+    Int = VALUE_TYPE_NUMBER_BIT,                          // 整数（64 位有符号）
+    Float = VALUE_TYPE_NUMBER_BIT | VALUE_TYPE_FLOAT_BIT, // 浮点（64 位 double）
+};
 
 constexpr uint8_t value_type_bits(ValueType type) noexcept { return static_cast<uint8_t>(type); }
 
@@ -66,6 +69,15 @@ static_assert(((value_type_bits(ValueType::Null) | value_type_bits(ValueType::Bo
                    value_type_bits(ValueType::Class) | value_type_bits(ValueType::Object) |
                    value_type_bits(ValueType::PlainObject)) &
                   (VALUE_TYPE_NUMBER_BIT | VALUE_TYPE_FLOAT_BIT)) == 0);
+static_assert(((value_type_bits(ValueType::Function) & value_type_bits(ValueType::CFunction) &
+                   value_type_bits(ValueType::String) & value_type_bits(ValueType::Class) &
+                   value_type_bits(ValueType::Object) & value_type_bits(ValueType::PlainObject)) &
+                  VALUE_TYPE_GC_BIT) != 0);
+static_assert(((value_type_bits(ValueType::Null) | value_type_bits(ValueType::Bool) |
+                   value_type_bits(ValueType::ShortString) | value_type_bits(ValueType::Int) |
+                   value_type_bits(ValueType::Float)) &
+                  VALUE_TYPE_GC_BIT) == 0);
+static_assert(value_type_bits(ValueType::Null) == 0);
 
 // ============================================================================
 // 堆对象基类：由每个 VM 自己的追踪式 GC 管理
@@ -198,10 +210,7 @@ public:
     bool is_field_object() const noexcept { return is_class() || is_dynamic_object(); }
 
     // 是否是 GC 堆对象类型
-    bool is_gc_object() const noexcept {
-        return type == ValueType::Function || type == ValueType::CFunction || type == ValueType::String ||
-               type == ValueType::Class || type == ValueType::Object || type == ValueType::PlainObject;
-    }
+    bool is_gc_object() const noexcept { return (value_type_bits(type) & VALUE_TYPE_GC_BIT) != 0; }
 
     // ---- 值访问 ----
     int64_t as_int() const noexcept {

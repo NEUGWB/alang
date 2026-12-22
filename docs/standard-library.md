@@ -16,9 +16,28 @@ alang::register_standard_library(vm);
 
 `register_standard_library(VM&)` 应在编译引用标准库 global 的代码之前调用，并且每个 VM 只调用一次。`alang.exe` 默认调用该入口。裸 `VM` 仍只注册核心内建能力，嵌入程序可以不加载标准库，也可以直接包含具体库的头文件并调用 `register_xxx(VM&)`，只开放所需能力。
 
-当前 `register_standard_library` 加载已经实现的 `array`、`bytes`、`io`、`math`、`os` 和 `time`。String 是核心 `Value` 类型，其 Class 和成员分派仍由 VM 初始化；以后若拆分字符串的高级工具函数，也不能让基础 String 值依赖可选标准库。新增库时应把实现放在 `src/stdlib/<name>.h/.cpp`，提供独立的 `register_<name>(VM&)`，并在 `src/stdlib/stdlib.cpp` 的全量入口中注册。
+当前 `register_standard_library` 加载已经实现的 `array`、`bytes`、`io`、`math`、`os`、`range` 和 `time`。String 是核心 `Value` 类型，其 Class 和成员分派仍由 VM 初始化；以后若拆分字符串的高级工具函数，也不能让基础 String 值依赖可选标准库。新增库时应把实现放在 `src/stdlib/<name>.h/.cpp`，提供独立的 `register_<name>(VM&)`，并在 `src/stdlib/stdlib.cpp` 的全量入口中注册。
 
 `register_standard_library` 是便利入口，不是安全沙箱。宿主若不希望脚本访问文件、环境变量或其他系统资源，应使用单项注册入口建立能力白名单，而不是先全量加载再删除 globals。
+
+## 整数迭代器 range
+
+`range(stop)`、`range(start, stop)`、`range(start, stop, step)` 返回单次遍历的惰性 CFunction 迭代器，可以直接交给 `for` 或 `array.from`。包含 start，不包含 stop；默认 start 为 0，step 为 1：
+
+```alang
+for value in range(4) { print(value) }          # 0, 1, 2, 3
+for value in range(2, 7, 2) { print(value) }    # 2, 4, 6
+for value in range(5, 0, -2) { print(value) }   # 5, 3, 1
+var values = array.from(range(3))              # [0, 1, 2]
+```
+
+所有参数必须是 Int，step 不能为 0（即使区间为空也报错），不接受 Float、Bool 或显式 null 代替默认值。正步长要求当前值小于 stop，负步长要求当前值大于 stop；不满足时立即结束，因此反方向的区间不会自动更改步长。计算始终使用 int64，不经过 double；下一步超出 int64 可表示范围时结束，不回绕、不继续循环。
+
+迭代器只保存当前位置、终点和步长，不预先分配元素。每次调用产出一个整数，耗尽后每次都返回零个值；单值调用上下文仍会按普通规则把零返回值补为 null。同一个迭代器再次传给 `for` 会从剩余位置继续，需要重新遍历时重新调用 `range(...)`。多个 `range(...)` 结果的状态互不影响。
+
+C++ 可通过 `#include "stdlib/range.h"` 和 `register_range(vm)` 只注册此功能；也可直接调用 `make_range(vm, stop)` 或 `make_range(vm, start, stop, step)`，不要求先注册 global。工厂返回普通 GC Value，调用方必须在下一次 VM 分配前将它放入根或 VM 栈；C++ 传入零步长时抛出 `std::invalid_argument`。`range` 不依赖 Array，也没有新增 ValueType、Class 或字节码。
+
+`for` 的循环变量每轮是独立绑定：同一轮创建的闭包共享这个绑定并能看到本轮的修改，不同轮的闭包互不影响。正常轮尾、continue、break、return 都会在需要时关闭 upvalue；没有捕获则不生成关闭指令。外部变量仍按原有词法规则共享，yield 暂停也不会提前关闭当前绑定。
 
 ## 高优先级库
 
@@ -44,6 +63,7 @@ src/
     ├── io.h/.cpp       # 标准 C FILE 文件与标准流封装
     ├── math.h/.cpp     # C 数学函数、常量与 VM 本地随机数
     ├── os.h/.cpp       # 进程、环境、文件系统与路径操作
+    ├── range.h/.cpp    # 左闭右开的惰性整数迭代器
     ├── time.h/.cpp     # Unix 时间戳、日历结构与格式化
     └── stdlib.h/.cpp   # 全量标准库加载入口
 ```

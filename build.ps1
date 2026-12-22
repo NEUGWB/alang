@@ -78,6 +78,7 @@ $librarySources = @(
     "stdlib\io.cpp",
     "stdlib\math.cpp",
     "stdlib\os.cpp",
+    "stdlib\range.cpp",
     "stdlib\time.cpp",
     "stdlib\stdlib.cpp"
 )

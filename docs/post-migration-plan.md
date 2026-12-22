@@ -19,7 +19,7 @@ P0 是长期运行宿主的正确性和可控性，P1 是直接改善书写及�
 | 7 | P1 | `NativeCall` 参数与异常包装辅助 | Embed / 原生扩展 | 小到中 | 每个宿主都要重复整数范围、精确 Float、字符串等校验 |
 | 8 | P1 | 普通 chunk 模块加载及宿主源码加载接口 | Loader / Script / Embed | 中到大 | 调度、内存视图和策略集中在一个脚本中 |
 | 9 | P2 | CFunction 名称、子 Thread 调试接入 | Debug / Embed | 中 | 调用栈只有 C 函数地址，主要逻辑运行在新建协程中 |
-| 10 | P2 | `range`，随后按需补 `enumerate` | 标准库 / Script | 小 | 大量手动计数、while 和加一代码 |
+| 10 | P2 | `range` 已完成；`enumerate` 后续按需补 | 标准库 / Script | 小 | 大量手动计数、while 和加一代码 |
 | 11 | P2 | 可选日志输出回调与加载来源提示 | Embed / 宿主工具 | 小到中 | GUI 不一定有控制台，脚本副本与实际加载文件容易混淆 |
 
 强制 GC、错误展开、重复调用和 x86/x64 测试贯穿上述工作，不另排在全部功能之后。不以 Fibonacci 优化作为这些功能的前置条件；性能测试只针对新增机制的实际成本。
@@ -171,7 +171,7 @@ PvZ 的 game/global 队列、generation 和同 tick 防重继续由脚本库管�
 
 - CFunction 注册时保存可诊断名称，trace 优先显示 `pvz.ReadProcessMemory` 等名称，未命名时才回退到地址。明确函数别名只改变查找名还是诊断名。
 - 增加新 Thread 的调试接入策略以及切换/选帧能力，不简单复制旧 Thread 中指向 Debugger 的裸上下文指针；保证调试器解绑和 VM 销毁后没有悬空 hook。
-- `range(start, stop, step)` 使用现有 iterator 协议，建议 stop 不包含；规定负步长和零步长错误，测试循环变量捕获。后续 `enumerate` 也作为库函数，不新增循环字节码或特殊语法。
+- `range` 已实现：支持 `range(stop)`、`range(start, stop[, step])`，包含 start、不包含 stop，支持负步长、拒绝零步长，使用现有 iterator 协议；同时修复并测试 `for` 循环变量逐轮关闭 upvalue，覆盖 continue/break、嵌套闭包、yield 和 GC。实现和测试均在 alang 内，不修改 pvztoolkit。具体见[标准库说明](standard-library.md#整数迭代器-range)。后续 `enumerate` 也作为库函数，不新增循环字节码或特殊语法。
 - 日志可提供可选输出回调，默认仍用标准 C `FILE*`，不恢复 iostream。回调在脚本执行线程触发，GUI 更新由宿主排队；规定重入、异常和回调上下文寿命。
 - 宿主加载日志记录实际文件路径，必要时记录会话或加载序号。脚本副本不同步不是语法问题，不为此增加自动热更新；修改后重新加载的行为保持显式。
 

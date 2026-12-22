@@ -7,6 +7,7 @@
 #include "stdlib/io.h"
 #include "stdlib/math.h"
 #include "stdlib/os.h"
+#include "stdlib/range.h"
 #include "stdlib/stdlib.h"
 #include "stdlib/time.h"
 #include "stdout_capture.h"
@@ -18,6 +19,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <initializer_list>
+#include <limits>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -577,6 +581,149 @@ static void test_for_iterators() {
         "4",
         "null",
         "2",
+    };
+    assert(output.lines() == expected);
+}
+
+static void test_range() {
+    VM vm;
+    assert(vm.find_global(RANGE_GLOBAL_NAME) == nullptr);
+    register_standard_library(vm);
+    const Value* range = vm.find_global(RANGE_GLOBAL_NAME);
+    assert(range != nullptr && range->is_c_function());
+    StdoutCapture output(vm);
+    assert(dofile(vm, "compiler/range.al"));
+    assert(dofile(vm, "compiler/range_errors.al"));
+    assert(vm.current_thread()->error.empty());
+    const std::vector<std::string> expected = {
+        "[0, 1, 2, 3, 4]",
+        "[2, 3, 4]",
+        "[-3, -1, 1, 3]",
+        "[5, 3, 1]",
+        "[]",
+        "[]",
+        "[]",
+        "[]",
+        "[]",
+        "[0]",
+        "[4]",
+        "[9007199254740992, 9007199254740993, 9007199254740994]",
+        "true",
+        "0",
+        "[1, 2]",
+        "[]",
+        "1",
+        "true",
+        "0",
+        "0",
+        "1",
+        "1",
+        "4",
+        "6",
+        "1",
+        "3",
+        "1",
+        "2",
+        "[9, 0, 1, 2]",
+        "range errors ok",
+    };
+    assert(output.lines() == expected);
+
+    VM no_capture_vm;
+    register_range(no_capture_vm);
+    Compiler compiler(no_capture_vm);
+    const int chunk = loadfile(compiler, "compiler/range_no_capture.al");
+    for (const FunctionPrototype& prototype : compiled_unit(no_capture_vm, chunk).function_prototypes) {
+        for (const Instruction instruction : prototype.code) {
+            assert(GET_OP(instruction) != Op::CloseUpvalues);
+        }
+    }
+    assert(no_capture_vm.call(chunk));
+    assert(no_capture_vm.current_thread()->stack.at(chunk).as_int() == 5);
+}
+
+static void test_native_range_and_gc() {
+    VM vm;
+    vm.gc.collect();
+    const std::size_t permanent_objects = vm.gc.object_count();
+    const auto check = [&vm, permanent_objects](Value iterator, std::initializer_list<std::int64_t> expected) {
+        {
+            auto root = vm.gc.root(iterator);
+            Stack& stack = vm.current_thread()->stack;
+            const int slot = stack.size();
+            for (const std::int64_t value : expected) {
+                vm.gc.collect();
+                stack.push(iterator);
+                assert(vm.call(slot));
+                assert(stack.size() == slot + 1);
+                assert(stack.at(slot).is_int() && stack.at(slot).as_int() == value);
+                stack.truncate(slot);
+            }
+            for (int repeat = 0; repeat < 2; ++repeat) {
+                vm.gc.collect();
+                stack.push(iterator);
+                assert(vm.call(slot));
+                assert(stack.size() == slot);
+            }
+        }
+        vm.gc.collect();
+        assert(vm.gc.object_count() == permanent_objects);
+    };
+
+    constexpr std::int64_t minimum = std::numeric_limits<std::int64_t>::min();
+    constexpr std::int64_t maximum = std::numeric_limits<std::int64_t>::max();
+    vm.gc.set_next_collection(0);
+    check(make_range(vm, 3), {0, 1, 2});
+    check(make_range(vm, 0), {});
+    check(make_range(vm, 3, 3, -1), {});
+    check(make_range(vm, 3, 0, 1), {});
+    check(make_range(vm, 0, 3, -1), {});
+    check(make_range(vm, maximum - 2, maximum), {maximum - 2, maximum - 1});
+    check(make_range(vm, maximum - 1, maximum, 2), {maximum - 1});
+    check(make_range(vm, minimum + 2, minimum, -1), {minimum + 2, minimum + 1});
+    check(make_range(vm, minimum + 1, minimum, -2), {minimum + 1});
+    check(make_range(vm, minimum, maximum, maximum), {minimum, -1, maximum - 1});
+    check(make_range(vm, maximum, minimum, minimum), {maximum, -1});
+    check(make_range(vm, 0, minimum, minimum), {0});
+    check(make_range(vm, 0, maximum, maximum), {0});
+
+    bool rejected = false;
+    try {
+        (void)make_range(vm, 0, 0, 0);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    assert(rejected);
+    assert(vm.current_thread()->error.empty());
+}
+
+static void test_for_closures() {
+    VM vm;
+    register_range(vm);
+    register_array(vm);
+    vm.define_global("test_gc", vm.make_c_function([](VM& target) {
+        target.gc.collect();
+        target.gc.set_next_collection(0);
+        return 0;
+    }));
+    StdoutCapture output(vm);
+    assert(dofile(vm, "compiler/for_closures.al"));
+    assert(vm.current_thread()->error.empty());
+    const std::vector<std::string> expected = {
+        "[0, 1, 2, 3]",
+        "[10, 1, 2]",
+        "[10, 1, 12, 13]",
+        "[0, 1, 2]",
+        "[0, 1, 10, 11]",
+        "[0, 1, 2]",
+        "9",
+        "[3, 3, 3]",
+        "[first captured heap string, null, last captured heap string]",
+        "[1:null:1:null, null:captured second value:null:captured second value, 3:null:3:null]",
+        "[0]",
+        "[10, 1]",
+        "[10, 11]",
+        "true",
     };
     assert(output.lines() == expected);
 }
@@ -2404,6 +2551,9 @@ int main() {
     test_while_break_and_continue();
     test_nested_while();
     test_for_iterators();
+    test_range();
+    test_native_range_and_gc();
+    test_for_closures();
     test_function_definition_and_call();
     test_flexible_function_arguments();
     test_variadic_functions_and_forwarding();

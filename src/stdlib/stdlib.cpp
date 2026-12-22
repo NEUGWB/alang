@@ -5,6 +5,7 @@
 #include "stdlib/io.h"
 #include "stdlib/math.h"
 #include "stdlib/os.h"
+#include "stdlib/range.h"
 #include "stdlib/time.h"
 
 namespace alang {
@@ -15,6 +16,7 @@ void register_standard_library(VM& vm) {
     register_io(vm);
     register_math(vm);
     register_os(vm);
+    register_range(vm);
     register_time(vm);
 }
 

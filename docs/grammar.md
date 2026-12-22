@@ -447,6 +447,10 @@ StatementList program = Parser(source).parse_program();
 
 Function 和 CFunction 可直接作为 iterator。Object 若按“实例 field → 当前 Class field → base Class field”找到 `__iter`，VM 会在进入循环时调用一次 `__iter(object)`；它必须返回 Function、CFunction 或具有 `__call` 的 Object，返回值才是本次循环实际使用的 iterator。该结果不会再次递归查找 `__iter`。Object 没有 `__iter` 时仍可直接充当 iterator，此时自身必须具有 `__call`。`__iter` 和 `__call` 都沿继承链查找，且必须是 Function 或 CFunction；进入循环后会缓存最终 callable，后续每轮不再做字符串哈希查找。循环体中改写 `__iter` / `__call` 只影响以后新进入的 `for`，不改变当前循环。字节码函数使用裸 `return`、CFunction 返回结果数量 `0` 来结束迭代。
 
+标准库 `range(stop)` / `range(start, stop[, step])` 返回符合上述协议的惰性 CFunction。整数区间包含 start、不包含 stop，默认 start 为 0、step 为 1；支持负步长，拒绝零步长及非 Int 参数。步长方向与区间不匹配时为空，int64 边界不会回绕。它是可独立注册的普通 global，不是关键字，也不生成特殊循环字节码；具体接口见[标准库说明](standard-library.md#整数迭代器-range)。
+
+每轮循环变量的绑定独立；同一轮中的闭包共享该绑定并观察本轮修改，结束本轮时关闭捕获的 upvalue，再复用寄存器接收下一次迭代结果。continue、break、return 也执行必要的关闭；未捕获的循环不生成 CloseUpvalues。循环外声明的变量不会因此变成逐轮副本，yield 时当前绑定保持 open。
+
 变量声明和普通变量赋值都支持逗号分隔的名字和值，例如 `var a, b = 1, 2` 和 `a, b = b, a`。右侧表达式严格从左到右完整求值并保存，然后才从左到右写入目标，因此目标和右值变量重合不会提前覆盖。非最后一个右侧表达式各提供一个值；最后一个表达式若是函数或方法调用，则展开以填充尚未赋值的目标。左侧较少时仍会执行所有右侧表达式及其副作用，只丢弃多余结果；左侧较多时用 `null` 补齐。多变量声明在编译时等价于先把所有名字声明并初始化为 `null`，再执行一次多重赋值，因此同一条声明的名字在右侧均已可见。当前多重赋值目标只支持普通变量，成员赋值仍是单独的 `object.name = Exp`。
 
 匿名函数表达式使用 `fun(parameters) { statements }`，求值时创建普通 `Function` Value，可以作为变量初始值、赋值右侧、参数、返回值或调用目标，例如 `var add = fun(a, b) { return a + b }`。`fun name(parameters) { statements }` 只是 `var name = fun(parameters) { statements }` 的语法糖；解析器对两者都生成只含一个名字和一个值的 `VarDeclStatement`，不存在单独的命名函数 AST 节点。声明名字会在初始值编译前进入当前作用域，因此两种写法都支持通过变量名自递归。
@@ -485,7 +489,7 @@ Object 的 `+`、`-`、`*`、`/`、`//`、`%` 运算分别支持 `__add`、`__su
 
 变量声明必须提供初始值。解析器只建立 AST；重复声明和未声明变量由编译阶段检查，赋值类型检查尚未实现。
 
-chunk 和每个函数各自具有根词法作用域；函数参数与函数体最外层声明处于同一作用域。独立的 `{ statements }` 块、每个 `if`、`elseif`、`else` 分支和 `while` 循环体都建立块级作用域。`for` 还为 iterator 快照和循环变量建立一层循环作用域，循环体再建立内层块作用域；循环变量在 iterator 表达式中不可见，也不会泄漏到循环之后。所有作用域只禁止同一块内重复声明，内层声明可以遮蔽外层同名变量，离开块后恢复外层绑定。名字始终按最内层 local、逐层外部 local/upvalue、VM global 的顺序解析，块内声明在块外不可见。
+chunk 和每个函数各自具有根词法作用域；函数参数与函数体最外层声明处于同一作用域。独立的 `{ statements }` 块、每个 `if`、`elseif`、`else` 分支和 `while` 循环体都建立块级作用域。`for` 为 iterator 快照建立跨整个循环的作用域，为循环变量建立每轮结束时关闭的迭代作用域，循环体再建立内层块作用域；循环变量在 iterator 表达式中不可见，也不会泄漏到循环之后。所有作用域只禁止同一块内重复声明，内层声明可以遮蔽外层同名变量，离开块后恢复外层绑定。名字始终按最内层 local、逐层外部 local/upvalue、VM global 的顺序解析，块内声明在块外不可见。
 
 ## 11. AST
 
@@ -701,7 +705,9 @@ fun outer(start) {
 
 `Value` 固定为 16 字节：前 15 字节是 `char payload[15]`，最后 1 字节是 `ValueType`。整数、浮点和对象指针通过固定大小的 `memcpy` 在 payload 开头读写，短字符串则直接使用整个 payload。这个布局只使用标准 C++，不依赖 `#pragma pack` 或显式对齐，也不会执行未对齐的整数、浮点和指针访问。编译器通常会把这些固定 8 字节的 `memcpy` 优化成适合目标平台的读写指令。
 
-`ValueType` 的低两位同时编码数字类别：`Int` 为 `01`，`Float` 为 `11`，其余类型均为 `00`。因此 `(left_type & right_type & 01) != 0` 当且仅当两个值都是数字；额外的 `01` 掩码不能省略，因为非数字类型的高位也可能相同。在已经确认两个值都是数字后，只有 `Int | Int` 不等于 `11`，可以直接进入 64 位整数运算；其余组合统一转换到浮点路径。
+`ValueType` 的最高两位编码数字类别：`Int` 为 `01 << 6`，`Float` 为 `11 << 6`，其余类型的这两位均为 0。因此 `(left_type & right_type & VALUE_TYPE_NUMBER_BIT) != 0` 当且仅当两个值都是数字；数字掩码不能省略，因为非数字类型的其他位也可能相同。在已经确认两个值都是数字后，只有 `Int | Int` 不等于 `ValueType::Float` 的编码，可以直接进入 64 位整数运算；其余组合统一转换到浮点路径。
+
+第 5 位（`VALUE_TYPE_GC_BIT = 1 << 5`）表示 payload 保存 GC 对象指针。`Function`、`CFunction`、堆 `String`、`Class`、`Object` 和 `PlainObject` 均带此标志，`is_gc_object()` 只需一次按位与判断；`Null`、Bool、Int、Float 和内联 ShortString 不带该标志。它与数字标志互不重叠，新增 GC 类型时也必须设置此位。`Null` 编码仍为 0，值栈的全零初始化保持有效，Value 的 16 字节布局不变。
 
 不能在保持纯标准布局的同时直接使用 `union { char bytes[15]; uint64_t data; }`：union 必须满足 `uint64_t` 的对齐要求，其 15 字节大小会向上补齐为 16 字节，再加独立的类型字段后，整个 `Value` 通常会成为 24 字节。
 
@@ -884,7 +890,7 @@ GC 根包括 VM 的 main/current thread、内置 thread Class、宿主 compiled 
 - `vm.h/.cpp`：运行时接口和 VM 执行；
 - `stack.h/.cpp`：自管连续内存的运行时值栈、逻辑 top、容量预留与 GC 后按需收缩。
 
-`src/stdlib/` 当前包含 `array.h/.cpp` 原生数组扩展、`bytes.h/.cpp` 可变二进制缓冲区、`io.h/.cpp` 标准 C 文件接口、`math.h/.cpp` 数学与随机数接口、`os.h/.cpp` 进程与文件系统接口、`time.h/.cpp` 时间接口，以及 `stdlib.h/.cpp` 的 `register_standard_library(VM&)` 全量注册入口。未来标准库继续沿用独立 `register_xxx(VM&)` 和统一注册入口，核心 VM 不直接依赖具体扩展。
+`src/stdlib/` 当前包含 `array.h/.cpp` 原生数组扩展、`bytes.h/.cpp` 可变二进制缓冲区、`io.h/.cpp` 标准 C 文件接口、`math.h/.cpp` 数学与随机数接口、`os.h/.cpp` 进程与文件系统接口、`range.h/.cpp` 惰性整数迭代器、`time.h/.cpp` 时间接口，以及 `stdlib.h/.cpp` 的 `register_standard_library(VM&)` 全量注册入口。未来标准库继续沿用独立 `register_xxx(VM&)` 和统一注册入口，核心 VM 不直接依赖具体扩展。
 
 VS Code 的 `C/C++: 构建 alang 库` 任务会先把核心 `.cpp`（包括 `gc.cpp`）编译成 `build/alang.lib`；各测试编译自身及必要的测试辅助源文件，再链接该库。`C/C++: 构建 benchmark_fibonacci` 使用单独的优化版 `build/alang_release.lib`。手工构建其他宿主程序时也需要链接全部核心 `.cpp`，或链接由它们生成的静态库。
 

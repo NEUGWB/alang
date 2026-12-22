@@ -1219,15 +1219,15 @@ void Compiler::compile_while(const WhileStatement& statement) {
 }
 
 void Compiler::compile_for(const ForStatement& statement) {
+    const std::size_t enclosing_scope_count = active_context->scopes.size();
+    const int register_base = active_context->local_register_top;
     begin_scope();
     bool loop_active = false;
     try {
-        LocalScope& scope = active_context->scopes.back();
         for (std::size_t i = 0; i < statement.names.size(); ++i) {
             const std::string& name = statement.names[i];
-            if (scope.locals.find(name) != scope.locals.end() ||
-                std::find(statement.names.begin(), statement.names.begin() + static_cast<std::ptrdiff_t>(i), name) !=
-                    statement.names.begin() + static_cast<std::ptrdiff_t>(i)) {
+            if (std::find(statement.names.begin(), statement.names.begin() + static_cast<std::ptrdiff_t>(i), name) !=
+                statement.names.begin() + static_cast<std::ptrdiff_t>(i)) {
                 throw CompileError("variable '" + name + "' is already declared");
             }
         }
@@ -1238,6 +1238,12 @@ void Compiler::compile_for(const ForStatement& statement) {
         const int callable = allocate_local_register();
         emit(iPrepareIterator(iterator, callable));
 
+        // Iterator state spans the loop, but captured loop variables belong to
+        // one iteration. Close them before CallIterator overwrites their slots,
+        // including on continue/break; the next iteration gets fresh upvalues.
+        const std::size_t retained_scope_count = active_context->scopes.size();
+        begin_scope();
+        LocalScope& scope = active_context->scopes.back();
         const int variable_base = active_context->local_register_top;
         for (const std::string& name : statement.names) {
             const int variable = allocate_local_register();
@@ -1253,9 +1259,10 @@ void Compiler::compile_for(const ForStatement& statement) {
         }
         release_temporaries();
 
-        active_context->loops.push_back({call_start, active_context->scopes.size(), {}});
+        active_context->loops.push_back({call_start, retained_scope_count, {}});
         loop_active = true;
         compile_scoped_statements(statement.body);
+        end_scope();
         const std::size_t continue_jump = emit(iJump(0));
         patch_jump(continue_jump, call_start);
 
@@ -1271,8 +1278,7 @@ void Compiler::compile_for(const ForStatement& statement) {
         if (loop_active) {
             active_context->loops.pop_back();
         }
-        const int register_base = active_context->scopes.back().register_base;
-        active_context->scopes.pop_back();
+        active_context->scopes.resize(enclosing_scope_count);
         active_context->local_register_top = register_base;
         active_context->next_register = register_base;
         throw;
