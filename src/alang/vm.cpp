@@ -1019,7 +1019,7 @@ void VM::finish_code_vararg_return(Thread& thread, int source, int fixed_count) 
 }
 
 void VM::unwind_calls(std::size_t call_depth) {
-    while (active_thread->call_stack.size() > call_depth) {
+    while (static_cast<std::size_t>(active_thread->call_stack.size()) > call_depth) {
         const int frame_base = active_thread->stack.fp;
         const FrameInfo frame = active_thread->call_stack.back();
         // 唯一不由 CloseUpvalues 字节码触发的关闭路径：运行时错误会直接丢弃调用帧，
@@ -1142,14 +1142,14 @@ bool VM::call_from_c_function(int function_slot, int nargs, int& result_count) {
         if (!begin_value_call(thread, relative_function + 1, relative_function, callee, nargs)) {
             return false;
         }
-        if (call_stack.size() > call_depth) {
+        if (static_cast<std::size_t>(call_stack.size()) > call_depth) {
             run_until(call_depth);
         }
         if (!error.empty()) {
             unwind_calls(call_depth);
             return false;
         }
-        if (call_stack.size() != call_depth) {
+        if (static_cast<std::size_t>(call_stack.size()) != call_depth) {
             error = "nested function ended without returning";
             unwind_calls(call_depth);
             return false;
@@ -1373,7 +1373,7 @@ bool VM::invoke_metamethod(const Value& callable, MetaMethod metamethod, std::st
             thread.ip = caller_ip;
             return false;
         }
-        if (thread.call_stack.size() > call_depth) {
+        if (static_cast<std::size_t>(thread.call_stack.size()) > call_depth) {
             run_until(call_depth);
         }
         if (error.empty() && thread.state == ThreadState::Suspended) {
@@ -1386,7 +1386,7 @@ bool VM::invoke_metamethod(const Value& callable, MetaMethod metamethod, std::st
             thread.ip = caller_ip;
             return false;
         }
-        if (thread.call_stack.size() != call_depth) {
+        if (static_cast<std::size_t>(thread.call_stack.size()) != call_depth) {
             error = "ip=" + std::to_string(caller_ip) + ": " + std::string(operation_kind) +
                     " metamethod ended without returning";
             unwind_calls(call_depth);
@@ -1945,7 +1945,8 @@ void VM::run_until(std::size_t call_depth) {
     Stack& stack = active_thread->stack;
     int& vararg_base = active_thread->vararg_base;
     int& vararg_count = active_thread->vararg_count;
-    if (call_depth != std::numeric_limits<std::size_t>::max() && call_stack.size() <= call_depth) {
+    if (call_depth != std::numeric_limits<std::size_t>::max() &&
+        static_cast<std::size_t>(call_stack.size()) <= call_depth) {
         return;
     }
     ClosureObject* current = active_thread->current_closure();
@@ -1970,7 +1971,8 @@ void VM::run_until(std::size_t call_depth) {
         active_prototype = &active_unit->function_prototypes[active_function_index];
     };
     while (true) {
-        if (call_depth != std::numeric_limits<std::size_t>::max() && call_stack.size() <= call_depth) {
+        if (call_depth != std::numeric_limits<std::size_t>::max() &&
+            static_cast<std::size_t>(call_stack.size()) <= call_depth) {
             return;
         }
         if (thread.debug_hook != nullptr) {

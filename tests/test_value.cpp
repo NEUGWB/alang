@@ -1,10 +1,63 @@
 #include "alang/vm.h"
 #include <cstdio>
+#include <cstring>
+#include <limits>
 #include <type_traits>
 
 using namespace alang;
 
 static int noop_c_function(VM&) { return 0; }
+
+static void test_pointer_width_storage() {
+    VM vm;
+    PlainObject* object = vm.allocate<PlainObject>();
+    const Value original = Value::from_plain_object(object);
+    auto object_root = vm.gc.root(original);
+    Value copy = original;
+    // Pointer reads, equality, hashing and GC must ignore the remaining payload.
+    std::memset(copy.payload + sizeof(Object*), 0xa5, Value::PAYLOAD_SIZE - sizeof(Object*));
+    assert(copy.as_object() == object);
+    assert(ValueEqual{}(original, copy));
+    assert(ValueHash{}(original) == ValueHash{}(copy));
+    object->set_field(original, copy);
+    assert(object->find_field(copy)->as_object() == object);
+
+    constexpr std::int64_t wide = (std::int64_t{1} << 32) + 1;
+    const Value large(wide);
+    const Value maximum(std::numeric_limits<std::int64_t>::max());
+    const Value minimum(std::numeric_limits<std::int64_t>::min());
+    assert(large.as_int() == wide);
+    assert(maximum.as_int() == std::numeric_limits<std::int64_t>::max());
+    assert(minimum.as_int() == std::numeric_limits<std::int64_t>::min());
+    object->set_field(Value(1), Value(false));
+    object->set_field(large, Value(true));
+    assert(!object->find_field(Value(1))->as_bool());
+    assert(object->find_field(large)->as_bool());
+
+    const Value captures[] = {copy, large, vm.make_string("pointer width captured string")};
+    const Value function = vm.make_c_function(noop_c_function, 0, captures, 3);
+    auto function_root = vm.gc.root(function);
+    ClosureObject* closure = function.as_closure();
+    assert(function.as_c_function() == noop_c_function);
+    assert(closure->gc_size == sizeof(ClosureObject) + 2 * sizeof(UpvalueObject*));
+    vm.gc.collect();
+    assert(vm.read_upvalue(*closure->upvalues[0]).as_object() == object);
+    assert(vm.read_upvalue(*closure->upvalues[1]).as_int() == wide);
+    assert(vm.read_upvalue(*closure->upvalues[2]).as_string_view() == "pointer width captured string");
+}
+
+static void print_layout() {
+    printf("sizeof(void*) = %zu, sizeof(size_t) = %zu, sizeof(CFunction) = %zu\n", sizeof(void*), sizeof(std::size_t),
+        sizeof(CFunction));
+    printf("sizeof(Value) = %zu, alignof(Value) = %zu, type offset = %zu\n", sizeof(Value), alignof(Value),
+        offsetof(Value, type));
+    printf("sizeof(Object) = %zu, sizeof(StringObject) = %zu\n", sizeof(Object), sizeof(StringObject));
+    printf("sizeof(ClosureObject) = %zu, sizeof(UpvalueObject) = %zu\n", sizeof(ClosureObject), sizeof(UpvalueObject));
+    printf("sizeof(FrameInfo) = %zu, sizeof(Stack) = %zu\n", sizeof(FrameInfo), sizeof(Stack));
+    printf("sizeof(FieldObject) = %zu, sizeof(ClassObject) = %zu, sizeof(ObjectInstance) = %zu\n", sizeof(FieldObject),
+        sizeof(ClassObject), sizeof(ObjectInstance));
+    printf("sizeof(Thread) = %zu, sizeof(CompiledUnit) = %zu\n", sizeof(Thread), sizeof(CompiledUnit));
+}
 
 static void print_value(const Value& v) {
     printf("type=%-6s ", type_name(v.type));
@@ -49,6 +102,8 @@ int main() {
     static_assert(std::is_base_of<FieldObject, ObjectInstance>::value);
     static_assert(std::is_base_of<FieldObject, PlainObject>::value);
     static_assert(!std::is_final<ClassObject>::value);
+
+    test_pointer_width_storage();
 
     VM vm;
     // ---- 基本值；Function 指向 GC 管理的闭包对象 ----
@@ -279,6 +334,6 @@ int main() {
     assert(key_gc_vm.gc.object_count() == key_permanent_roots);
 
     printf("\ntrace GC cycle collection OK\n");
-    printf("sizeof(Value) = %zu bytes\n", sizeof(Value));
+    print_layout();
     return 0;
 }

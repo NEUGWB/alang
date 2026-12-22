@@ -35,8 +35,8 @@ std::uint32_t frame_line(const DebugFrameView& frame) noexcept {
 
 std::size_t bytecode_frame_depth(const Thread& thread) noexcept {
     std::size_t result = 0;
-    for (std::size_t i = 0; i < thread.call_stack.size(); ++i) {
-        const ClosureObject* closure = thread.call_stack[i].closure;
+    for (const FrameInfo& frame : thread.call_stack) {
+        const ClosureObject* closure = frame.closure;
         if (closure != nullptr && closure->is_bytecode()) {
             ++result;
         }
@@ -78,6 +78,12 @@ int builtin_debug_getlocal(VM& vm) {
         debug_runtime_error(vm, "getlocal", "index must be a non-negative int");
         return 0;
     }
+    // Script integers remain 64-bit even when native indices are 32-bit.
+    // An unrepresentable index is absent, not a wrapped index into this frame.
+    if (static_cast<std::uint64_t>(level_value.as_int()) > std::numeric_limits<std::size_t>::max() ||
+        static_cast<std::uint64_t>(index_value.as_int()) > std::numeric_limits<std::size_t>::max()) {
+        return 0;
+    }
 
     DebugFrameView frame;
     if (!get_debug_frame(thread, static_cast<std::size_t>(level_value.as_int()), frame)) {
@@ -109,6 +115,10 @@ int builtin_debug_getupvalue(VM& vm) {
     }
     if (!index_value.is_int() || index_value.as_int() < 0) {
         debug_runtime_error(vm, "getupvalue", "index must be a non-negative int");
+        return 0;
+    }
+    if (static_cast<std::uint64_t>(level_value.as_int()) > std::numeric_limits<std::size_t>::max() ||
+        static_cast<std::uint64_t>(index_value.as_int()) > std::numeric_limits<std::size_t>::max()) {
         return 0;
     }
 
@@ -230,8 +240,8 @@ bool DebugFrameView::get_upvalue(std::size_t index, StringValue& name, Value& va
 
 bool get_debug_frame(const Thread& thread, std::size_t level, DebugFrameView& result) noexcept {
     const SlotBuffer<FrameInfo, 16>& frames = thread.call_stack;
-    for (std::size_t i = frames.size(); i > 0; --i) {
-        const std::size_t frame_index = i - 1;
+    for (int i = frames.size(); i > 0; --i) {
+        const int frame_index = i - 1;
         ClosureObject* closure = frames[frame_index].closure;
         if (closure == nullptr || !closure->is_bytecode() || closure->unit == nullptr) {
             continue;

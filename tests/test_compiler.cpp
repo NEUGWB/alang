@@ -1877,6 +1877,15 @@ static void test_debug_locals() {
     assert(std::all_of(lines.begin(), lines.end(), [](const std::string& line) { return line == "true"; }));
 }
 
+static void test_pointer_width_boundaries() {
+    VM vm;
+    StdoutCapture output(vm);
+    register_standard_library(vm);
+    assert(dofile(vm, "compiler/pointer_width.al"));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{"pointer width boundaries OK"}));
+}
+
 static void test_protected_call() {
     VM vm;
     StdoutCapture output(vm);
@@ -2438,6 +2447,7 @@ int main() {
     test_builtin_time();
     test_builtin_os();
     test_debug_locals();
+    test_pointer_width_boundaries();
     test_protected_call();
     test_io_protected_close();
     test_builtin_thread();

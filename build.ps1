@@ -1,9 +1,12 @@
 <#
 .SYNOPSIS
-Build alang with the x64 MSVC tools from Visual Studio 2022.
+Build alang with the x64 or x86 MSVC tools from Visual Studio 2022.
 
 .EXAMPLE
 .\build.ps1 -Target test-compiler
+
+.EXAMPLE
+.\build.ps1 -Target all-tests -Architecture x86
 
 .EXAMPLE
 .\build.ps1 -Target current -SourceFile .\src\alang\thread.cpp
@@ -30,7 +33,10 @@ param(
     )]
     [string]$Target,
 
-    [string]$SourceFile
+    [string]$SourceFile,
+
+    [ValidateSet("x64", "x86")]
+    [string]$Architecture = "x64"
 )
 
 $ErrorActionPreference = "Stop"
@@ -39,6 +45,9 @@ Set-StrictMode -Version Latest
 $projectRoot = $PSScriptRoot
 $sourceRoot = Join-Path $projectRoot "src"
 $buildRoot = Join-Path $projectRoot "build"
+if ($Architecture -eq "x86") {
+    $buildRoot = Join-Path $buildRoot "x86"
+}
 $librarySources = @(
     "alang\token.cpp",
     "alang\parser.cpp",
@@ -72,7 +81,7 @@ $libraryObjects = $librarySources | ForEach-Object {
 $builtTargets = @{}
 
 function Enter-Vs2022Environment {
-    if ((Get-Command "cl.exe" -ErrorAction SilentlyContinue) -and $env:VSCMD_ARG_TGT_ARCH -eq "x64") {
+    if ((Get-Command "cl.exe" -ErrorAction SilentlyContinue) -and $env:VSCMD_ARG_TGT_ARCH -eq $Architecture) {
         return
     }
 
@@ -88,7 +97,7 @@ function Enter-Vs2022Environment {
         -requires "Microsoft.VisualStudio.Component.VC.Tools.x86.x64" `
         -property installationPath
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($installationPath)) {
-        throw "Visual Studio 2022 with the MSVC x64 tools was not found."
+        throw "Visual Studio 2022 with the MSVC x64/x86 tools was not found."
     }
 
     $devShell = Join-Path $installationPath.Trim() "Common7\Tools\Launch-VsDevShell.ps1"
@@ -96,13 +105,17 @@ function Enter-Vs2022Environment {
         throw "Visual Studio Developer PowerShell was not found at '$devShell'."
     }
 
+    $targetArch = if ($Architecture -eq "x64") { "amd64" } else { "x86" }
     . $devShell `
         -VsInstallationPath $installationPath.Trim() `
-        -Arch amd64 `
+        -Arch $targetArch `
         -HostArch amd64 `
         -SkipAutomaticLocation
     if (-not (Get-Command "cl.exe" -ErrorAction SilentlyContinue)) {
         throw "Visual Studio Developer PowerShell did not add cl.exe to PATH."
+    }
+    if ($env:VSCMD_ARG_TGT_ARCH -ne $Architecture) {
+        throw "Visual Studio Developer PowerShell did not select the requested '$Architecture' target."
     }
 }
 

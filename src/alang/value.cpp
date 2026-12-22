@@ -12,7 +12,7 @@ namespace {
 
 std::size_t combine_hash(std::size_t type, std::size_t payload) noexcept {
     constexpr std::size_t golden_ratio =
-        sizeof(std::size_t) == 8 ? std::size_t{0x9e3779b97f4a7c15ULL} : std::size_t{0x9e3779b9UL};
+        static_cast<std::size_t>(sizeof(std::size_t) == 8 ? 0x9e3779b97f4a7c15ULL : 0x9e3779b9ULL);
     return type ^ (payload + golden_ratio + (type << 6) + (type >> 2));
 }
 
