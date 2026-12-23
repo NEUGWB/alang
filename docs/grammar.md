@@ -50,7 +50,7 @@ tokens.done();     // 是否到达源码末尾
 
 ## 3. 空白和注释
 
-空格和制表符只用于分隔 Token，本身不生成 Token。换行会生成一个规范化为 `"\n"` 的 `Newline` Token，供解析器分隔语句；Windows 的 `\r\n` 只生成一个换行 Token，单独的 `\r` 也按换行处理。
+空格和制表符只用于分隔 Token，本身不生成 Token。通常换行会生成一个规范化为 `"\n"` 的 `Newline` Token，供解析器分隔语句；Windows 的 `\r\n` 只生成一个换行 Token，单独的 `\r` 也按换行处理。未闭合的 `()` 或 `[]` 内，换行只是空白，因此实参、形参、分组表达式、条件和下标表达式可以跨行；嵌套的 `{}` 会恢复换行分隔，保证匿名函数体等块内的语句仍可用换行分隔。关闭对应括号后恢复外层规则，源码行列号照常推进。
 
 注释以 `#` 开始，持续到当前行末尾：
 
@@ -58,7 +58,7 @@ tokens.done();     // 是否到达源码末尾
 1 + 2 # 这一部分是注释
 ```
 
-换行不属于注释内容，行尾注释之后仍会生成 `Newline` Token，因此注释不会吞掉两条语句之间的分隔。当前不支持 `//` 或 `/* ... */` 注释。
+换行不属于注释内容；行尾注释之后仍按当前位置的括号规则处理换行：语句区域生成 `Newline`，未闭合的 `()` 或 `[]` 内作为空白。当前不支持 `//` 或 `/* ... */` 注释。
 
 ## 4. 标识符和关键字
 
@@ -482,7 +482,7 @@ std::unique_ptr<Statement> statement = Parser(source).parse_statement();
 StatementList program = Parser(source).parse_program();
 ```
 
-`parse_statement()` 解析一条完整语句；`parse_program()` 接受换行或 `;` 分隔的多条语句。多个分隔符可以连续出现，因此允许空行、前后换行以及混合使用换行和分号。裸换行会结束当前语句，表达式不能直接跨越语句换行。解析器先根据 `{`、`var`、`class`、`if`、`while`、`for`、`break`、`continue`、`fun`、`return`、`yield` 或 `Id` 分派规则，再在需要表达式的位置调用优先级解析器。`=` 不属于表达式二元运算符，因此当前不能写链式赋值或把赋值放入普通表达式。`print` 只是预定义 global CFunction，语法上是普通标识符；`print(value)` 由 `ExpressionStatement` 和 `CallExpr` 表示。
+`parse_statement()` 解析一条完整语句；`parse_program()` 接受换行或 `;` 分隔的多条语句。多个分隔符可以连续出现，因此允许空行、前后换行以及混合使用换行和分号。未闭合的 `()` / `[]` 内，换行不分隔语句；括号外在语法仍需后续内容的位置（如 `=`、二元运算符或逗号之后）也可跨行。表达式已经完整时，换行仍结束当前语句，例如 `var x = 1` 后的换行不会把下一行的 `+2` 接上；`;` 也始终是独立 Token。参数列表目前不允许尾逗号，例如 `f(1,)` 和 `fun f(a,) {}` 均会报错。解析器先根据 `{`、`var`、`class`、`if`、`while`、`for`、`break`、`continue`、`fun`、`return`、`yield` 或 `Id` 分派规则，再在需要表达式的位置调用优先级解析器。`=` 不属于表达式二元运算符，因此当前不能写链式赋值或把赋值放入普通表达式。`print` 只是预定义 global CFunction，语法上是普通标识符；`print(value)` 由 `ExpressionStatement` 和 `CallExpr` 表示。
 
 `if`、每个 `elseif` 的条件都必须使用小括号，分支体必须使用大括号，二者都不能省略。`elseif` 是一个完整关键字，不写成 `else if`，可以连续出现零次或多次；`else` 最多出现一次且必须位于最后。块内语句同样使用换行或 `;` 分隔，允许空块、空行和末尾分隔符。`elseif` / `else` 可以紧跟前一个 `}`，也可以另起一行。最长合法前缀词法规则会自动拆分相邻的独立标点，因此 `fun f(){}`、`value.sub(0)` 等写法不需要额外空格。
 
@@ -597,11 +597,11 @@ vm.call(chunk, argument_count);              // 参数紧跟 closure，通过 ..
 
 VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任意 `Value`。标识符由编译器按 `local -> upvalue -> global` 的顺序解析；解析器只负责生成标识符 AST。静态名字读取生成 `GetGlobalConst`，由常量池中的字符串查找 VM 表中的当前值，而不是把编译时的 global 值复制为常量；通用 `GetGlobal` 则从寄存器读取动态名字。显式 `var name = value` 总是在当前词法作用域声明并遮蔽同名 global；普通赋值若解析到 global 则产生编译错误，语言目前不提供隐式或显式的 global 写入语法。找不到这三类名字也会产生编译错误。
 
-加载与执行分为两层。`VM::loadstring(source, source_name)` 和 `VM::loadfile(filename)` 都只编译并把 chunk closure 压到当前 Thread 的栈中，不自动调用；`loadfile` 按宿主进程当前工作目录读取相对路径，并把传入文件名直接作为 source name。`loadstring` 省略 `source_name` 时，VM 按加载顺序生成 `<dostring:1>`、`<dostring:2>` 等唯一临时名。裸 `VM` 向脚本提供 global CFunction `loadfile(filename)`，其结果同样只是普通 chunk closure；脚本可以保存它、传递它，或随后用 `chunk(arguments...)` 把实参交给顶层 `...`。脚本 global 不提供 `dofile` 或 `dostring`。
+加载与执行分为两层。`VM::loadstring(source, source_name)` 和 `VM::loadfile(filename)` 都只编译并把 chunk closure 压到当前 Thread 的栈中，不自动调用；`loadfile` 按宿主进程当前工作目录读取相对路径，并把规范化的绝对文件路径记录为 source name。`loadstring` 省略 `source_name` 时，VM 按加载顺序生成 `<dostring:1>`、`<dostring:2>` 等唯一临时名。裸 `VM` 向脚本提供 global CFunction `loadfile(filename)`，其结果同样只是普通 chunk closure；脚本可以保存它、传递它，或随后用 `chunk(arguments...)` 把实参交给顶层 `...`。另一个 global CFunction `import(path)` 则按普通 chunk 加载并执行文件，要求恰好返回一个 Object，并以规范化绝对路径在当前 VM 中缓存该 exports；普通相对名称按调用脚本目录、宿主配置目录、可执行文件旁的标准 `modules` 目录依次查找，不隐式搜索 cwd。`import` 不是关键字，不改变编译逻辑；循环导入报错，失败不缓存，详见[模块设计](module-design.md)。脚本 global 不提供 `dofile` 或 `dostring`。
 
 需要“加载并立即执行”的 C++ 便利操作由 AUX 层的 `alang::aux::dostring(vm, source)` 和 `alang::aux::dofile(vm, filename)` 提供；二者分别调用对应的 VM load API，再通过普通 `VM::call` 执行 chunk，实际返回值留在当前 Thread 栈上。每次加载拥有独立的 `CompiledUnit` 和 chunk local，只与当前 VM 共享 globals；执行完毕后若没有返回的 closure、Class method 或其他可达值间接引用该单元，下一次 GC 会自动回收整份代码和元数据。
 
-源码位置沿 `Token -> AST -> Compiler -> VM` 传递。AST 的表达式、语句和 Class method 保存起始行列；`CompiledUnit::source_name` 保存一次文件名或虚拟来源名，每个 `FunctionPrototype` 保存诊断名称，`FunctionPrototype::lines` 则与其 `code` 一一对应，`lines[pc]` 是该字节码的源码行。单变量声明右侧直接出现的函数使用变量名作为诊断名称，因此 `fun leaf() {}` 与等价的 `var leaf = fun() {}` 都显示为 `leaf`；Class method 使用 `ClassName.methodName`，其他匿名函数显示其匿名原型编号。真实文件 chunk 使用传给加载器的文件名，CLI `-c` 和未显式命名的 `VM::loadstring` 使用上述递增临时名。字节码反汇编会同时输出 source name、函数诊断名称和每条指令的行号。
+源码位置沿 `Token -> AST -> Compiler -> VM` 传递。AST 的表达式、语句和 Class method 保存起始行列；`CompiledUnit::source_name` 保存一次文件名或虚拟来源名，每个 `FunctionPrototype` 保存诊断名称，`FunctionPrototype::lines` 则与其 `code` 一一对应，`lines[pc]` 是该字节码的源码行。单变量声明右侧直接出现的函数使用变量名作为诊断名称，因此 `fun leaf() {}` 与等价的 `var leaf = fun() {}` 都显示为 `leaf`；Class method 使用 `ClassName.methodName`，其他匿名函数显示其匿名原型编号。真实文件 chunk 使用规范化的绝对文件路径，CLI `-c` 和未显式命名的 `VM::loadstring` 使用上述递增临时名。字节码反汇编会同时输出 source name、函数诊断名称和每条指令的行号。
 
 每个 `FunctionPrototype` 还保存具名 local 的调试元数据：名称、物理 slot、半开 PC 存活区间 `[start_pc, end_pc)` 和词法 scope 深度。参数从函数入口生效；普通 `var`、`for` 变量和 Class 名称从声明完成后生效；离开 scope 时结束。编译器隐藏的 iterator、调用结果区和表达式临时槽不进入该表，因此兄弟 scope 即使复用同一物理 slot，也能按当前 PC 恢复正确的变量身份。`CompiledUnit::trace()` 会标记长 local 名称对应的 GC String。
 
@@ -678,7 +678,7 @@ if (failure is error) {
 
 每个 VM 默认注册字符串 global `__version__`，内容采用 `alang 0.1.0 (build date, build time) [compiler architecture] on platform` 格式；例如在 VS 2022 的 64 位 Windows 构建中，`print(__version__)` 会输出类似 `alang 0.1.0 (Dec  9 2026, 18:00:00) [MSC v.1944 64 bit (AMD64)] on win32`。完整启动展示文本可以称为 interpreter banner，这个可查询的值本身称为 version string。VM 还注册单参数 `print` CFunction；string 直接输出内容，其他 Value 输出其普通文本表示，例如 `null`、`true`、`42`、`1.5`、`function@12`、`cfunction@0x7ff...`、`class Counter`、`object of Counter` 或纯字段对象的 `object`，最后写入换行。CFunction 后的十六进制数是实际宿主函数入口地址；`object of Counter` 明确表示该值是 `Counter` Class 的 Object 实例。`print` 返回零个值，因而在单值上下文中，`var result = print('text')` 由调用后的 `AdjustResults(1)` 补成 `null`。globals 可保存字符串、基本值、字节码 closure、CFunction、Class 或 Object，后续内置函数和加载入口沿用同一张表。
 
-一次编译若失败，尚未发布的 `CompiledUnit` 会失去临时 GC 根，后续收集即可整体回收，因此同一个 Compiler 与 VM 可以继续编译下一段代码。不同 chunk 当前不直接共享词法变量或编译存储，只共享 VM globals。模块名、模块缓存、导入解析与导出约定仍留给后续多文件层实现。
+一次编译若失败，尚未发布的 `CompiledUnit` 会失去临时 GC 根，后续收集即可整体回收，因此同一个 Compiler 与 VM 可以继续编译下一段代码。不同 chunk 当前不直接共享词法变量或编译存储，只共享 VM globals；通过 `import` 加载的 chunk 另由 VM 的模块缓存保留其返回的 Object。模块名搜索、资源包来源与热重载仍未实现。
 
 `if` 和 `elseif` 的条件由 `TestFalse` 按统一真值规则检查源 `Value`，不修改源寄存器；条件为假时执行紧随其后的长 `Jump`，为真时跳过该 `Jump`。某个分支执行完成后以无条件 `Jump` 跳到整个条件语句末尾。因此最多执行一个分支，未选中的分支不会求值。条件使用与逻辑运算相同的严格布尔转换规则。
 

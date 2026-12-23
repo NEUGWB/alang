@@ -30,6 +30,16 @@ alang::Value named = runtime.compile(source, "<generated-config>");
 alang::Value file = runtime.loadfile("scripts/main.al");
 ```
 
+脚本的 `import('name.al')` 先查调用脚本所在目录，再按添加顺序查宿主目录，最后查可执行文件旁的 `modules`。不隐式查进程 cwd。宿主可以在运行脚本前配置同一个 VM：
+
+```cpp
+machine.add_import_directory("scripts/shared");
+machine.add_import_directory("plugins");
+machine.set_standard_module_directory("path/to/standard/modules"); // 可选；空路径可关闭
+```
+
+这些目录在配置时转为绝对路径；`machine.clear_import_directories()` 清空宿主添加的目录，不影响标准目录。绝对 import 路径和 `./`、`../` 相对路径只查指定位置。完整规则见[模块设计](module-design.md)。
+
 `call` 保留脚本实际返回的全部值，通过只读的 `values()` 访问；失败时 `succeeded()` 为 `false`，`error()` 返回持有 GC 管理 Error Object 的 `const Value&`，没有错误时为 `Value::null()`。也可以用 `if (!result)` 判断调用失败。`error_message()` 只返回原始消息，`error_trace()` 返回包含源码位置和调用栈的格式化文本，`Runtime::is_error(value)` 可判断值是否为 Error。成功返回一个 Error Value 不等于调用失败。宿主也可用 `make_error(message)` 创建尚未抛出的 Error Value。Error 内部还保存结构化 frames，使用底层 API 的宿主可以把 Value 转成 `ErrorObject` 后逐帧读取。
 
 CFunction 抛出的 C++ 异常会继续传播给宿主，不自动转换成脚本 Error。调用边界会先展开此次调用创建的帧、关闭仍指向这些帧的 upvalue，并恢复栈与变参状态；宿主捕获异常后可以继续使用同一 VM。这个规则也覆盖 `get_member`、`set_member`、运算及迭代器准备过程中执行的脚本元方法。

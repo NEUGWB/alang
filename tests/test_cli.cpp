@@ -33,6 +33,12 @@ void test_file(const std::filesystem::path& executable) {
     assert(result.output == expected);
 }
 
+void test_import(const std::filesystem::path& executable) {
+    const ProcessResult result = run_process(executable, {script_path("import.al").string()}, true);
+    assert(result.exit_code == 0);
+    assert(result.output == "shared module\n1\n");
+}
+
 void test_command(const std::filesystem::path& executable) {
     const std::string source = "var executable, option, code, first, second = ...; "
                                "print(executable); print(option); print(code.size()); print(first); print(second)";
@@ -110,6 +116,11 @@ box.get()
     assert(result.exit_code == 0);
     assert(result.output == "side effect\nnull\n7\n3\n42\n41\n55\n43\n41\n");
 
+    const ProcessResult multiline_call =
+        run_process_with_input(executable, {}, "var amount = 40\nprint(\n  amount + 2\n)\n", true);
+    assert(multiline_call.exit_code == 0);
+    assert(multiline_call.output == "42\n");
+
     const ProcessResult recovery = run_process_with_input(executable, {}, "var kept = 999\n1 / 0\nkept\n", true);
     assert(recovery.exit_code == 0);
     assert(recovery.output.find("runtime error") != std::string::npos);
@@ -120,6 +131,10 @@ box.get()
     assert(incomplete.exit_code != 0);
     assert(incomplete.output.find("parse error") != std::string::npos);
     assert(incomplete.output.find("reached end of input") != std::string::npos);
+
+    const ProcessResult incomplete_call = run_process_with_input(executable, {}, "print(\n  42\n", true);
+    assert(incomplete_call.exit_code != 0);
+    assert(incomplete_call.output.find("reached end of input") != std::string::npos);
 }
 
 void test_debugger(const std::filesystem::path& executable) {
@@ -237,6 +252,7 @@ int main(int argc, char* argv[]) {
     assert(std::filesystem::is_regular_file(executable));
 
     test_file(executable);
+    test_import(executable);
     test_command(executable);
     test_disassembly(executable);
     test_usage_errors(executable);

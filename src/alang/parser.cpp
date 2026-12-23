@@ -158,6 +158,7 @@ bool Parser::is_unary_op() const noexcept {
 }
 
 Token Parser::expect_type(TokenType type, std::string_view description) {
+    consume_newlines();
     if (!is_type(type)) {
         expected(description);
     }
@@ -165,6 +166,7 @@ Token Parser::expect_type(TokenType type, std::string_view description) {
 }
 
 void Parser::expect_op(std::string_view op) {
+    consume_newlines();
     if (!take_op(op)) {
         expected("'" + std::string(op) + "'");
     }
@@ -426,6 +428,7 @@ const BinaryPriority* Parser::current_binary_priority() const noexcept {
 }
 
 std::unique_ptr<Expr> Parser::parse_subexpr(std::uint8_t limit) {
+    consume_newlines();
     std::unique_ptr<Expr> left;
 
     // 对应 Lua 的 getunopr + subexpr(UNARY_PRIORITY)。

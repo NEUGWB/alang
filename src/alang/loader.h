@@ -7,6 +7,7 @@ namespace alang {
 struct VM;
 
 inline constexpr const char* LOADFILE_GLOBAL_NAME = "loadfile";
+inline constexpr const char* IMPORT_GLOBAL_NAME = "import";
 
 void register_loaders(VM& vm);
 

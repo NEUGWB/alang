@@ -3,8 +3,20 @@
 
 #include "alang/compiler.h"
 
+#include <algorithm>
+#include <cstdint>
+#include <filesystem>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <utility>
+
+#if defined(_WIN32)
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 
 namespace alang {
 namespace {
@@ -22,6 +34,58 @@ bool source_argument(VM& vm, std::string_view function, std::string& result) {
     }
     result = thread.stack.local(0).as_string_view();
     return true;
+}
+
+std::string normalized_directory(std::string_view directory) {
+    if (directory.empty() || directory.find('\0') != std::string_view::npos) {
+        throw std::invalid_argument("import directory must be a nonempty path without null bytes");
+    }
+    return std::filesystem::weakly_canonical(std::filesystem::absolute(std::filesystem::path(directory))).string();
+}
+
+std::filesystem::path executable_directory() {
+#if defined(_WIN32)
+    std::wstring buffer(260, L'\0');
+    for (;;) {
+        const DWORD length = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+        if (length == 0) {
+            return {};
+        }
+        if (length < buffer.size()) {
+            buffer.resize(length);
+            return std::filesystem::path(buffer).parent_path();
+        }
+        if (buffer.size() >= 32768) {
+            return {};
+        }
+        buffer.resize(buffer.size() * 2);
+    }
+#elif defined(__linux__)
+    std::error_code error;
+    const std::filesystem::path executable = std::filesystem::read_symlink("/proc/self/exe", error);
+    return error ? std::filesystem::path{} : executable.parent_path();
+#elif defined(__APPLE__)
+    std::uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    std::string buffer(size, '\0');
+    if (_NSGetExecutablePath(buffer.data(), &size) != 0) {
+        return {};
+    }
+    return std::filesystem::weakly_canonical(std::filesystem::path(buffer.c_str())).parent_path();
+#else
+    return {};
+#endif
+}
+
+bool explicit_relative_path(const std::filesystem::path& path) {
+    if (path.empty()) {
+        return false;
+    }
+    const std::filesystem::path first = *path.begin();
+    if (first == "." || first == "..") {
+        return true;
+    }
+    return std::find(path.begin(), path.end(), std::filesystem::path("..")) != path.end();
 }
 
 int builtin_loadfile(VM& vm) {
@@ -45,9 +109,170 @@ int builtin_loadfile(VM& vm) {
     return 0;
 }
 
+int builtin_import(VM& vm) {
+    std::string request;
+    if (!source_argument(vm, IMPORT_GLOBAL_NAME, request)) {
+        return 0;
+    }
+
+    Value exports = Value::null();
+    if (!vm.import_module(request, exports)) {
+        return 0;
+    }
+    vm.current_thread()->stack.set_local(0, exports);
+    return 1;
+}
+
 } // namespace
 
-void register_loaders(VM& vm) { vm.define_global(LOADFILE_GLOBAL_NAME, vm.make_c_function(builtin_loadfile, 1)); }
+void register_loaders(VM& vm) {
+    const std::filesystem::path directory = executable_directory();
+    if (!directory.empty()) {
+        vm.set_standard_module_directory((directory / "modules").string());
+    }
+    vm.define_global(LOADFILE_GLOBAL_NAME, vm.make_c_function(builtin_loadfile, 1));
+    vm.define_global(IMPORT_GLOBAL_NAME, vm.make_c_function(builtin_import, 1));
+}
+
+void VM::add_import_directory(std::string_view directory) {
+    std::string normalized = normalized_directory(directory);
+    if (std::find(import_directories.begin(), import_directories.end(), normalized) == import_directories.end()) {
+        import_directories.push_back(std::move(normalized));
+    }
+}
+
+void VM::set_standard_module_directory(std::string_view directory) {
+    standard_module_directory = directory.empty() ? std::string{} : normalized_directory(directory);
+}
+
+bool VM::import_module(std::string_view request, Value& exports) {
+    Thread& thread = *current_thread();
+    Stack& stack = thread.stack;
+    const int saved_top = stack.size();
+    if (request.find('\0') != std::string_view::npos) {
+        loader_error(*this, IMPORT_GLOBAL_NAME, "file name contains a null byte");
+        return false;
+    }
+
+    std::string path;
+    try {
+        const std::filesystem::path requested(request);
+        if (requested.empty()) {
+            loader_error(*this, IMPORT_GLOBAL_NAME, "module path must not be empty");
+            return false;
+        }
+        if (!requested.is_absolute() && requested.has_root_path()) {
+            loader_error(*this, IMPORT_GLOBAL_NAME, "module path must not be drive-relative");
+            return false;
+        }
+
+        std::filesystem::path caller_directory;
+        for (std::size_t i = thread.call_stack.size(); i > 1; --i) {
+            const ClosureObject* caller = thread.call_stack[i - 2].closure;
+            if (caller == nullptr || !caller->is_bytecode()) {
+                continue;
+            }
+            const std::string_view source = caller->unit->source_name.view();
+            const std::filesystem::path source_path(source);
+            if (source_path.is_absolute()) {
+                caller_directory = source_path.parent_path();
+            }
+            break;
+        }
+
+        if (requested.is_absolute()) {
+            path = std::filesystem::weakly_canonical(requested).string();
+        } else if (explicit_relative_path(requested)) {
+            if (caller_directory.empty()) {
+                loader_error(*this, IMPORT_GLOBAL_NAME, "explicit relative path requires a file-backed caller");
+                return false;
+            }
+            path = std::filesystem::weakly_canonical(caller_directory / requested).string();
+        } else {
+            const auto try_directory = [&](const std::filesystem::path& directory) {
+                if (directory.empty()) {
+                    return false;
+                }
+                const std::string candidate = std::filesystem::weakly_canonical(directory / requested).string();
+                if (imported_modules.find(candidate) == imported_modules.end() &&
+                    std::find(loading_modules.begin(), loading_modules.end(), candidate) == loading_modules.end() &&
+                    !std::filesystem::is_regular_file(candidate)) {
+                    return false;
+                }
+                path = candidate;
+                return true;
+            };
+            bool found = try_directory(caller_directory);
+            for (const std::string& directory : import_directories) {
+                if (found) {
+                    break;
+                }
+                found = try_directory(directory);
+            }
+            if (!found) {
+                found = try_directory(standard_module_directory);
+            }
+            if (!found) {
+                loader_error(*this, IMPORT_GLOBAL_NAME, "module '" + std::string(request) + "' not found in import paths");
+                return false;
+            }
+        }
+    } catch (const std::filesystem::filesystem_error& error) {
+        loader_error(*this, IMPORT_GLOBAL_NAME, error.what());
+        return false;
+    }
+
+    const auto cached = imported_modules.find(path);
+    if (cached != imported_modules.end()) {
+        exports = cached->second;
+        return true;
+    }
+    const auto cycle = std::find(loading_modules.begin(), loading_modules.end(), path);
+    if (cycle != loading_modules.end()) {
+        std::string chain;
+        for (auto current = cycle; current != loading_modules.end(); ++current) {
+            if (!chain.empty()) {
+                chain += " -> ";
+            }
+            chain += *current;
+        }
+        chain += " -> " + path;
+        loader_error(*this, IMPORT_GLOBAL_NAME, "circular import: " + chain);
+        return false;
+    }
+
+    loading_modules.push_back(path);
+    struct LoadingGuard {
+        std::vector<std::string>& paths;
+        ~LoadingGuard() { paths.pop_back(); }
+    } guard{loading_modules};
+
+    try {
+        const int chunk = loadfile(path);
+        int result_count = 0;
+        if (!call_from_c_function(chunk, 0, result_count)) {
+            stack.truncate(saved_top);
+            return false;
+        }
+        if (result_count != 1 || !stack.at(chunk).is_dynamic_object()) {
+            loader_error(*this, IMPORT_GLOBAL_NAME, "module '" + path + "' must return exactly one object");
+            stack.truncate(saved_top);
+            return false;
+        }
+        exports = stack.at(chunk);
+        imported_modules.emplace(path, exports);
+        stack.truncate(saved_top);
+        return true;
+    } catch (const ParseError& error) {
+        loader_error(*this, IMPORT_GLOBAL_NAME, std::string("parse error: ") + error.what());
+    } catch (const CompileError& error) {
+        loader_error(*this, IMPORT_GLOBAL_NAME, std::string("compile error: ") + error.what());
+    } catch (const std::runtime_error& error) {
+        loader_error(*this, IMPORT_GLOBAL_NAME, error.what());
+    }
+    stack.truncate(saved_top);
+    return false;
+}
 
 namespace aux {
 

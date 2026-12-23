@@ -248,6 +248,8 @@ private:
     void read_operator();
 
     std::string source;
+    // Newlines separate statements inside braces, even when a call surrounds a function body.
+    std::string open_delimiters;
     std::size_t offset = 0;
     std::size_t line_number = 1;
     std::size_t column_number = 1;

@@ -97,6 +97,9 @@ void GarbageCollector::mark(const ValueFields& fields) {
 void GarbageCollector::trace_roots() {
     mark(vm.host_unit);
     mark(vm.globals);
+    for (const auto& module : vm.imported_modules) {
+        mark(module.second);
+    }
     mark(vm.null_class);
     mark(vm.bool_class);
     mark(vm.int_class);

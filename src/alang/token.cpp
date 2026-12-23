@@ -134,16 +134,19 @@ void TokenStream::skip_layout() {
 }
 
 bool TokenStream::read_next(Token& output) {
-    skip_layout();
-    if (at_end()) {
-        return false;
-    }
+    // A newline inside parentheses or brackets is ordinary whitespace. The
+    // innermost brace restores statement separators for function/block bodies.
+    for (;;) {
+        skip_layout();
+        if (at_end()) {
+            return false;
+        }
+        if (!is_newline(peek_char())) {
+            break;
+        }
 
-    const std::size_t start_offset = offset;
-    const std::size_t start_line = line_number;
-    const std::size_t start_column = column_number;
-
-    if (is_newline(peek_char())) {
+        const std::size_t start_line = line_number;
+        const std::size_t start_column = column_number;
         if (peek_char() == '\r') {
             read_char();
             if (peek_char() == '\n') {
@@ -155,9 +158,15 @@ bool TokenStream::read_next(Token& output) {
         } else {
             read_char();
         }
-        output = {TokenType::Newline, "\n", start_line, start_column};
-        return true;
+        if (open_delimiters.empty() || open_delimiters.back() == '{') {
+            output = {TokenType::Newline, "\n", start_line, start_column};
+            return true;
+        }
     }
+
+    const std::size_t start_offset = offset;
+    const std::size_t start_line = line_number;
+    const std::size_t start_column = column_number;
 
     ScanState state = ScanState::Start;
     TokenType type = TokenType::Op;
@@ -202,6 +211,17 @@ bool TokenStream::read_next(Token& output) {
             type = TokenType::Op;
         } else if (is_keyword(text)) {
             type = TokenType::Key;
+        }
+    }
+    if (type == TokenType::Op && text.size() == 1) {
+        const char delimiter = text.front();
+        if (delimiter == '(' || delimiter == '[' || delimiter == '{') {
+            open_delimiters.push_back(delimiter);
+        } else if (!open_delimiters.empty() &&
+                   ((delimiter == ')' && open_delimiters.back() == '(') ||
+                       (delimiter == ']' && open_delimiters.back() == '[') ||
+                       (delimiter == '}' && open_delimiters.back() == '{'))) {
+            open_delimiters.pop_back();
         }
     }
     output = {type, std::move(text), start_line, start_column, std::move(value)};

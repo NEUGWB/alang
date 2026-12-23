@@ -367,6 +367,44 @@ static void test_newlines() {
     expect_all("a\r\nb\n\nc", expected);
 }
 
+static void test_newlines_inside_delimiters() {
+    constexpr std::array<ExpectedToken, 11> continued = {{
+        {TokenType::Id, "call", 1, 1},
+        {TokenType::Op, "(", 1, 5},
+        {TokenType::Id, "a", 2, 3},
+        {TokenType::Op, ",", 2, 4},
+        {TokenType::Id, "b", 3, 3},
+        {TokenType::Op, "[", 3, 4},
+        {TokenType::Int, "0", 4, 3},
+        {TokenType::Op, "]", 5, 2},
+        {TokenType::Op, ")", 6, 1},
+        {TokenType::Newline, "\n", 6, 2},
+        {TokenType::Id, "next", 7, 1},
+    }};
+    expect_all("call(\r\n  a, # comment\r\n  b[\n  0\n ]\n)\r\nnext", continued);
+
+    constexpr std::array<ExpectedToken, 17> nested_body = {{
+        {TokenType::Id, "f", 1, 1},
+        {TokenType::Op, "(", 1, 2},
+        {TokenType::Key, "fun", 1, 3},
+        {TokenType::Op, "(", 1, 6},
+        {TokenType::Op, ")", 1, 7},
+        {TokenType::Op, "{", 1, 9},
+        {TokenType::Newline, "\n", 1, 10},
+        {TokenType::Key, "return", 2, 3},
+        {TokenType::Int, "1", 2, 10},
+        {TokenType::Newline, "\n", 2, 11},
+        {TokenType::Key, "return", 3, 3},
+        {TokenType::Int, "2", 3, 10},
+        {TokenType::Newline, "\n", 3, 11},
+        {TokenType::Op, "}", 4, 1},
+        {TokenType::Op, ")", 4, 2},
+        {TokenType::Newline, "\n", 4, 3},
+        {TokenType::Id, "next", 5, 1},
+    }};
+    expect_all("f(fun() {\n  return 1\n  return 2\n})\nnext", nested_body);
+}
+
 static void test_all_operators() {
     constexpr std::array<std::string_view, 56> expected = {{
         "...",
@@ -499,6 +537,7 @@ int main() {
     test_string_escapes();
     test_strings_and_comments();
     test_newlines();
+    test_newlines_inside_delimiters();
     test_all_operators();
     test_ambiguity_and_errors();
     return 0;

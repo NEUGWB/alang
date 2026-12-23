@@ -102,6 +102,18 @@ static void test_compile_and_run_program() {
     assert(output.lines() == expected);
 }
 
+static void test_multiline_delimiters() {
+    VM vm;
+    StdoutCapture output(vm);
+    Compiler compiler(vm);
+    const int slot = loadfile(compiler, "compiler/multiline_delimiters.al");
+    assert(vm.call(slot));
+    assert(vm.current_thread()->error.empty());
+    assert(vm.current_thread()->stack.local(slot).is_int());
+    assert(vm.current_thread()->stack.local(slot).as_int() == 42);
+    assert((output.lines() == std::vector<std::string>{"42"}));
+}
+
 static void test_decoded_literals() {
     VM vm;
     register_standard_library(vm);
@@ -136,7 +148,8 @@ static void test_decoded_literals() {
         } catch (const ParseError& error) {
             rejected = true;
             assert(error.line() == 2 && error.column() == item.column);
-            assert(std::string_view(error.what()).find(path.string()) != std::string_view::npos);
+            assert(std::string_view(error.what()).find(std::filesystem::weakly_canonical(path).string()) !=
+                   std::string_view::npos);
         }
         assert(rejected);
     }
@@ -2285,6 +2298,193 @@ static void test_builtin_loaders() {
     assert(vm.current_thread()->stack.at(2).is_null());
 }
 
+static void test_import_modules() {
+    VM vm;
+    assert(vm.find_global(IMPORT_GLOBAL_NAME) != nullptr);
+    assert(dofile(vm, "compiler/import_main.al"));
+    Stack& stack = vm.current_thread()->stack;
+    assert(stack.size() == 4);
+    assert(stack.at(0).is_bool() && stack.at(0).as_bool());
+    assert(stack.at(1).is_bool() && stack.at(1).as_bool());
+    assert(stack.at(2).as_int() == 1);
+    assert(stack.at(3).as_int() == 2);
+    stack.truncate(0);
+
+    VM stressed_vm;
+    stressed_vm.gc.set_next_collection(0);
+    assert(dofile(stressed_vm, "compiler/import_main.al"));
+    assert(stressed_vm.current_thread()->stack.at(0).as_bool());
+    assert(stressed_vm.current_thread()->stack.at(3).as_int() == 2);
+
+    // The VM cache, not the caller's stack, must keep the exports alive.
+    vm.gc.collect();
+    const std::filesystem::path exports_file =
+        std::filesystem::path(__FILE__).parent_path() / "scripts" / "compiler" / "import_exports.al";
+    stack.push(*vm.find_global(IMPORT_GLOBAL_NAME));
+    stack.push(vm.make_string(exports_file.string()));
+    assert(vm.call(0, 1));
+    assert(stack.size() == 1 && stack.at(0).is_plain_object());
+    const Object* cached_exports = stack.at(0).as_object();
+    stack.truncate(0);
+    vm.gc.collect();
+
+    stack.push(*vm.find_global(IMPORT_GLOBAL_NAME));
+    stack.push(vm.make_string((exports_file.parent_path() / "./import_exports.al").string()));
+    assert(vm.call(0, 1));
+    assert(stack.at(0).as_object() == cached_exports);
+    stack.truncate(0);
+
+    vm.add_import_directory(exports_file.parent_path().string());
+    vm.define_global("relative_import_path", vm.make_string("import_exports.al"));
+    const int virtual_chunk = vm.loadstring("return import(relative_import_path)");
+    assert(vm.call(virtual_chunk));
+    assert(stack.at(0).as_object() == cached_exports);
+    stack.truncate(0);
+
+    const auto expect_import_error = [&vm, &stack](std::string_view filename, std::string_view message) {
+        const std::filesystem::path file =
+            std::filesystem::path(__FILE__).parent_path() / "scripts" / "compiler" / filename;
+        stack.push(*vm.find_global(IMPORT_GLOBAL_NAME));
+        stack.push(vm.make_string(file.string()));
+        assert(!vm.call(0, 1));
+        assert(vm.current_thread()->error.trace_text().find(message) != std::string::npos);
+        stack.truncate(0);
+        vm.current_thread()->clear_error();
+    };
+    expect_import_error("import_bad_zero.al", "must return exactly one object");
+    expect_import_error("import_bad_zero.al", "must return exactly one object");
+    expect_import_error("import_bad_many.al", "must return exactly one object");
+    expect_import_error("import_bad_type.al", "must return exactly one object");
+    expect_import_error("import_missing.al", "cannot open file");
+    expect_import_error("import_bad_parse.al", "parse error");
+    expect_import_error("import_bad_compile.al", "compile error");
+    expect_import_error("import_bad_runtime.al", "division by zero");
+    expect_import_error("import_bad_runtime.al", "division by zero");
+    expect_import_error("import_cycle_a.al", "circular import");
+
+    // A failed import must not leave a stale Loading entry.
+    expect_import_error("import_cycle_a.al", "circular import");
+
+    assert(!dofile(vm, "compiler/import_error_caller.al"));
+    const std::string trace = vm.current_thread()->error.trace_text();
+    assert(trace.find("import_bad_runtime.al") != std::string::npos);
+    assert(trace.find("import_error_caller.al") != std::string::npos);
+    vm.current_thread()->clear_error();
+
+    Value retry_state = Value::from_plain_object(vm.allocate<PlainObject>());
+    auto retry_root = vm.gc.root(retry_state);
+    retry_state.as_plain_object()->set_field(vm.make_string("calls"), Value(std::int64_t{0}));
+    vm.define_global("import_test_state", retry_state);
+    expect_import_error("import_retry.al", "division by zero");
+    const std::filesystem::path retry_file =
+        std::filesystem::path(__FILE__).parent_path() / "scripts" / "compiler" / "import_retry.al";
+    stack.push(*vm.find_global(IMPORT_GLOBAL_NAME));
+    stack.push(vm.make_string(retry_file.string()));
+    assert(vm.call(0, 1));
+    assert(stack.at(0).is_plain_object());
+    const Value* calls = find_value_field(stack.at(0).as_plain_object()->fields, std::string_view("calls"));
+    assert(calls != nullptr && calls->as_int() == 2);
+    stack.truncate(0);
+
+    const std::filesystem::path class_file =
+        std::filesystem::path(__FILE__).parent_path() / "scripts" / "compiler" / "import_class_exports.al";
+    stack.push(*vm.find_global(IMPORT_GLOBAL_NAME));
+    stack.push(vm.make_string(class_file.string()));
+    assert(vm.call(0, 1));
+    assert(stack.at(0).is_instance());
+    stack.truncate(0);
+
+    const int invalid_argument = vm.loadstring("import(42)");
+    assert(!vm.call(invalid_argument));
+    assert(vm.current_thread()->error.message().find("first argument must be string") != std::string_view::npos);
+    vm.current_thread()->clear_error();
+    stack.truncate(0);
+}
+
+static void test_import_directories() {
+    const std::filesystem::path root =
+        std::filesystem::path(__FILE__).parent_path() / "scripts" / "compiler" / "import_dirs";
+    const std::filesystem::path caller = root / "caller";
+    const std::filesystem::path user_one = root / "user_one";
+    const std::filesystem::path user_two = root / "user_two";
+    const std::filesystem::path standard = root / "standard";
+
+    const auto import_origin = [](VM& vm, std::string_view name) {
+        Stack& stack = vm.current_thread()->stack;
+        stack.push(*vm.find_global(IMPORT_GLOBAL_NAME));
+        stack.push(vm.make_string(name));
+        assert(vm.call(0, 1));
+        const Value* origin = find_value_field(stack.at(0).as_plain_object()->fields, std::string_view("origin"));
+        assert(origin != nullptr);
+        const std::string result(origin->as_string_view());
+        stack.truncate(0);
+        return result;
+    };
+
+    VM vm;
+    vm.add_import_directory(user_one.string());
+    vm.add_import_directory(user_two.string());
+    vm.set_standard_module_directory(standard.string());
+    assert(dofile(vm, "compiler/import_dirs/caller/main.al"));
+    const Value* origin =
+        find_value_field(vm.current_thread()->stack.at(0).as_plain_object()->fields, std::string_view("origin"));
+    assert(origin != nullptr && origin->as_string_view() == "caller");
+    vm.current_thread()->stack.truncate(0);
+
+    // A virtual source has no caller directory; host paths retain insertion order.
+    assert(import_origin(vm, "target.al") == "user_one");
+    assert(import_origin(vm, "only_user.al") == "user_one");
+    vm.clear_import_directories();
+    assert(import_origin(vm, "target.al") == "standard");
+
+    VM reversed;
+    reversed.add_import_directory(user_two.string());
+    reversed.add_import_directory(user_one.string());
+    reversed.set_standard_module_directory(standard.string());
+    assert(import_origin(reversed, "target.al") == "user_two");
+
+    VM standard_only;
+    standard_only.set_standard_module_directory(standard.string());
+    assert(import_origin(standard_only, "target.al") == "standard");
+
+    VM explicit_path;
+    explicit_path.add_import_directory(user_one.string());
+    explicit_path.set_standard_module_directory(standard.string());
+    assert(!dofile(explicit_path, "compiler/import_dirs/caller/explicit_missing.al"));
+    assert(explicit_path.current_thread()->error.trace_text().find("cannot open file") != std::string::npos);
+
+    // loadfile must capture an absolute source path before the host changes cwd.
+    VM moved_cwd;
+    moved_cwd.set_standard_module_directory({});
+    const int chunk = moved_cwd.loadfile(std::filesystem::relative(caller / "main.al").string());
+    VM captured_directory;
+    captured_directory.set_standard_module_directory({});
+    captured_directory.add_import_directory(std::filesystem::relative(user_two).string());
+    struct RestoreDirectory {
+        std::filesystem::path original = std::filesystem::current_path();
+        ~RestoreDirectory() { std::filesystem::current_path(original); }
+    } restore_directory;
+    std::filesystem::current_path(user_one);
+    assert(moved_cwd.call(chunk));
+    origin =
+        find_value_field(moved_cwd.current_thread()->stack.at(0).as_plain_object()->fields, std::string_view("origin"));
+    assert(origin != nullptr && origin->as_string_view() == "caller");
+    assert(import_origin(captured_directory, "target.al") == "user_two");
+
+    // Even though target.al exists in the current directory, import from a
+    // virtual source must not silently search cwd.
+    VM no_cwd;
+    no_cwd.set_standard_module_directory({});
+    const int virtual_chunk = no_cwd.loadstring("return import('target.al')");
+    assert(!no_cwd.call(virtual_chunk));
+    assert(no_cwd.current_thread()->error.trace_text().find("not found in import paths") != std::string::npos);
+    no_cwd.current_thread()->clear_error();
+    no_cwd.current_thread()->stack.truncate(0);
+    const int explicit_chunk = no_cwd.loadstring("return import('./target.al')");
+    assert(!no_cwd.call(explicit_chunk));
+    assert(no_cwd.current_thread()->error.trace_text().find("requires a file-backed caller") != std::string::npos);
+}
+
 static void test_compiled_unit_lifetime_and_function_local_code() {
     VM vm;
     assert(vm.find_global("dostring") == nullptr);
@@ -2389,7 +2589,7 @@ static void test_source_locations_and_loadstring_names() {
     const std::filesystem::path file =
         std::filesystem::path(__FILE__).parent_path() / "scripts" / "compiler" / "loader_target.al";
     const int loaded_file = vm.loadfile(file.string());
-    assert(compiled_unit(vm, loaded_file).source_name == file.string());
+    assert(compiled_unit(vm, loaded_file).source_name == std::filesystem::weakly_canonical(file).string());
 
     const std::filesystem::path trace_file =
         std::filesystem::path(__FILE__).parent_path() / "scripts" / "compiler" / "runtime_trace.al";
@@ -2401,7 +2601,8 @@ static void test_source_locations_and_loadstring_names() {
     assert(trace_unit.function_prototypes[2].name == "middle");
     assert(trace_unit.function_prototypes[3].name == "outer");
     assert(!trace_vm.call(trace_chunk));
-    assert_nested_runtime_trace(trace_vm.current_thread()->error.get()->trace_text(), trace_file.string());
+    assert_nested_runtime_trace(trace_vm.current_thread()->error.get()->trace_text(),
+        std::filesystem::weakly_canonical(trace_file).string());
 
     VM native_vm;
     const int native_chunk = native_vm.loadstring("loadfile(1)", "native_trace.al");
@@ -2417,7 +2618,8 @@ static void test_source_locations_and_loadstring_names() {
     int result_count = 0;
     assert(!worker_vm.run(worker, result_count));
     assert(worker->state == ThreadState::Dead);
-    assert_nested_runtime_trace(worker->error.get()->trace_text(), trace_file.string());
+    assert_nested_runtime_trace(worker->error.get()->trace_text(),
+        std::filesystem::weakly_canonical(trace_file).string());
 }
 
 static void test_type_system_and_error_objects() {
@@ -2580,6 +2782,7 @@ static void test_compile_errors() {
 int main() {
     test_decoded_literals();
     test_compile_and_run_program();
+    test_multiline_delimiters();
     test_boolean_operations();
     test_number_cannot_convert_to_bool();
     test_object_boolean_conversion();
@@ -2623,6 +2826,8 @@ int main() {
     test_multiple_compile_chunks();
     test_chunk_varargs();
     test_builtin_loaders();
+    test_import_modules();
+    test_import_directories();
     test_compiled_unit_lifetime_and_function_local_code();
     test_source_locations_and_loadstring_names();
     test_type_system_and_error_objects();

@@ -69,6 +69,11 @@ private:
     std::vector<const Value*> host_roots;
     std::vector<Value> retained_host_values;
     std::vector<Object*> call_result_roots;
+    // Successful imports retain their exports; loading paths detect cycles.
+    std::unordered_map<std::string, Value> imported_modules;
+    std::vector<std::string> loading_modules;
+    std::vector<std::string> import_directories;
+    std::string standard_module_directory;
     std::size_t next_string_source{1};
     std::FILE* input_file{stdin};
     std::FILE* output_file{stdout};
@@ -169,6 +174,20 @@ public:
     int loadstring(std::string_view source, std::string_view source_name = {});
 
     int loadfile(std::string_view filename);
+
+    // Relative import names search the caller's file directory, these host
+    // directories in insertion order, then the standard module directory.
+    // Paths are captured as absolute paths when configured.
+    void add_import_directory(std::string_view directory);
+
+    void clear_import_directories() noexcept { import_directories.clear(); }
+
+    // Empty disables the final search directory. The default is the
+    // executable's adjacent "modules" directory where supported.
+    void set_standard_module_directory(std::string_view directory);
+
+    // Called by the global import CFunction while its frame is active.
+    bool import_module(std::string_view request, Value& exports);
 
     ErrorObject* make_error(std::string_view message);
 

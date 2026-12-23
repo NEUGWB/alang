@@ -11,6 +11,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <limits>
 #include <stdexcept>
 
@@ -593,7 +594,10 @@ int VM::loadfile(std::string_view filename) {
     if (filename.find('\0') != std::string_view::npos) {
         throw std::runtime_error("file name contains a null byte");
     }
-    const std::string path(filename);
+    // Keep a stable, file-backed source name for relative imports even if the
+    // embedding host changes its working directory after loading this chunk.
+    const std::string path =
+        std::filesystem::weakly_canonical(std::filesystem::absolute(std::filesystem::path(filename))).string();
     std::FILE* input = std::fopen(path.c_str(), "rb");
     if (input == nullptr) {
         throw std::runtime_error("cannot open file '" + std::string(filename) + "'");
@@ -619,7 +623,7 @@ int VM::loadfile(std::string_view filename) {
     if (std::fclose(input) != 0) {
         throw std::runtime_error("cannot close file '" + path + "'");
     }
-    return loadstring(source, filename);
+    return loadstring(source, path);
 }
 
 ErrorObject* VM::make_error(std::string_view message) {

@@ -641,6 +641,62 @@ static void test_associativity_and_unary() {
     (void)identifier(*is.right, "Type");
 }
 
+static void test_multiline_delimiters() {
+    const auto grouped = Parser("(\n  1 +\n  2\n)").parse_exp();
+    (void)binary(*grouped, "+");
+
+    const auto indexed = Parser("values[\n  (1 +\n   2)\n]").parse_exp();
+    (void)binary(*index(*indexed).key, "+");
+
+    const auto call_expression = Parser("sum(\n  1, # first argument\r\n  2\n)").parse_exp();
+    (void)call(*call_expression, 2);
+
+    const auto function = Parser("fun sum(\n  first,\n  second\n) {\n  return first + second\n}")
+                              .parse_statement();
+    assert(function->type == StatementType::VarDecl);
+
+    const auto conditional = Parser("if (\n  true\n) {\n  print(1)\n  print(2)\n}").parse_statement();
+    const auto& if_statement = static_cast<const IfStatement&>(*conditional);
+    assert(if_statement.branches[0].body.size() == 2);
+
+    const auto loop = Parser("while (\n  false\n) {\n  break\n}").parse_statement();
+    assert(loop->type == StatementType::While);
+
+    const auto continued = Parser("var result =\n  1 +\n  2").parse_statement();
+    const auto& declaration = static_cast<const VarDeclStatement&>(*continued);
+    (void)binary(*declaration.values[0], "+");
+
+    const auto assigned = Parser("var left,\n right\n = 1,\n 2").parse_statement();
+    const auto& variables = static_cast<const VarDeclStatement&>(*assigned);
+    assert(variables.names.size() == 2);
+    assert(variables.values.size() == 2);
+
+    const auto member_access = Parser("value.\n name").parse_exp();
+    (void)member(*member_access, "name");
+
+    bool expression_end_preserved = false;
+    try {
+        (void)Parser("var value = 1\n +2").parse_program();
+    } catch (const ParseError&) {
+        expression_end_preserved = true;
+    }
+    assert(expression_end_preserved);
+
+    const char* trailing_comma[] = {
+        "sum(1,\n)",
+        "fun sum(first,\n) { return first }",
+    };
+    for (const char* source : trailing_comma) {
+        bool rejected = false;
+        try {
+            (void)Parser(source).parse_program();
+        } catch (const ParseError&) {
+            rejected = true;
+        }
+        assert(rejected);
+    }
+}
+
 static void test_errors() {
     bool missing_declaration_name = false;
     try {
@@ -816,6 +872,7 @@ int main() {
     test_class_new_and_member_assignment();
     test_lua_operator_precedence();
     test_associativity_and_unary();
+    test_multiline_delimiters();
     test_errors();
     return 0;
 }

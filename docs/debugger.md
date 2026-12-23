@@ -84,7 +84,7 @@ Breakpoint set at path\to\program.al:12
 Breakpoint removed at path\to\program.al:12
 ```
 
-`b source:line` 可以提前为其他源码单元设置断点。在 Windows 路径中可以保留盘符，例如 `b D:\code\module.al:20`；调试器使用最后一个冒号分隔行号。source 必须与编译单元保存的 source name 一致：文件通常使用加载时传入的文件名，未显式命名的 `loadstring` 使用 `<dostring:N>`。
+`b source:line` 可以提前为其他源码单元设置断点。在 Windows 路径中可以保留盘符，例如 `b D:\code\module.al:20`；调试器使用最后一个冒号分隔行号。source 必须与编译单元保存的 source name 一致：`loadfile` 加载的文件使用规范化的绝对路径，未显式命名的 `loadstring` 使用 `<dostring:N>`。
 
 设置断点时不会验证该行是否包含可执行字节码。空行、注释行或没有对应指令的行可以被记录，但运行时不会命中。
 
