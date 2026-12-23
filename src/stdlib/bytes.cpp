@@ -44,7 +44,6 @@ enum class IntegerFormat : std::size_t {
     U8,
     U16,
     U32,
-    U64,
 };
 
 struct IntegerFormatInfo {
@@ -62,7 +61,6 @@ constexpr IntegerFormatInfo INTEGER_FORMATS[] = {
     {"read_u8", "write_u8", 1, false},
     {"read_u16", "write_u16", 2, false},
     {"read_u32", "write_u32", 4, false},
-    {"read_u64", "write_u64", 8, false},
 };
 
 enum class FloatFormat : std::size_t {
@@ -246,10 +244,6 @@ template <IntegerFormat Format> int builtin_bytes_read_integer(VM& vm) {
         return 0;
     }
     const std::uint64_t raw = read_unsigned(*bytes, offset, info.width);
-    if (!info.is_signed && raw > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
-        bytes_runtime_error(vm, std::string("bytes.") + info.read_name + " value does not fit in int");
-        return 0;
-    }
     const std::int64_t result = info.is_signed ? signed_value(raw, info.width) : static_cast<std::int64_t>(raw);
     thread.stack.set_local(0, Value(result));
     return 1;
@@ -470,10 +464,6 @@ int builtin_bytes_size(VM& vm) {
         bytes_runtime_error(vm, "bytes.size expects no arguments");
         return 0;
     }
-    if (bytes->data.size() > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) {
-        bytes_runtime_error(vm, "bytes.size result is too large");
-        return 0;
-    }
     thread.stack.set_local(0, Value(static_cast<std::int64_t>(bytes->data.size())));
     return 1;
 }
@@ -577,7 +567,6 @@ void register_bytes(VM& vm) {
     add_integer_methods<IntegerFormat::U8>(vm, class_value);
     add_integer_methods<IntegerFormat::U16>(vm, class_value);
     add_integer_methods<IntegerFormat::U32>(vm, class_value);
-    add_integer_methods<IntegerFormat::U64>(vm, class_value);
     add_float_methods<FloatFormat::F32>(vm, class_value);
     add_float_methods<FloatFormat::F64>(vm, class_value);
 

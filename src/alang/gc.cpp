@@ -65,10 +65,22 @@ void GarbageCollector::collect() {
         throw;
     }
 
-    const std::size_t doubled = allocated_byte_count > std::numeric_limits<std::size_t>::max() / 2
-                                    ? std::numeric_limits<std::size_t>::max()
-                                    : allocated_byte_count * 2;
-    collection_threshold = std::max(INITIAL_THRESHOLD, doubled);
+    const std::size_t doubled_live = allocated_byte_count > std::numeric_limits<std::size_t>::max() / 2
+                                         ? std::numeric_limits<std::size_t>::max()
+                                         : allocated_byte_count * 2;
+    if (collection_threshold < INITIAL_THRESHOLD) {
+        // Tests and hosts may force an immediate collection with threshold 0.
+        collection_threshold = INITIAL_THRESHOLD;
+    }
+    if (doubled_live >= collection_threshold) {
+        collection_threshold = collection_threshold > std::numeric_limits<std::size_t>::max() / 2
+                                   ? std::numeric_limits<std::size_t>::max()
+                                   : collection_threshold * 2;
+    } else if (collection_threshold > INITIAL_THRESHOLD && doubled_live < collection_threshold / 2) {
+        // Reduce only one step per collection. A small live set should not
+        // collapse a previously useful threshold in a single sweep.
+        collection_threshold = std::max(INITIAL_THRESHOLD, collection_threshold / 2);
+    }
 }
 
 void GarbageCollector::mark(const Value& value) {

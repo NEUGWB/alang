@@ -1,9 +1,11 @@
 #include "alang/type.h"
 
+#include "alang/native.h"
 #include "alang/object.h"
 #include "alang/thread.h"
 #include "alang/vm.h"
 
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 
@@ -24,6 +26,40 @@ int builtin_type(VM& vm) {
 
     thread.stack.set_local(0, Value::from_class(vm.type_of(thread.stack.local(0))));
     return 1;
+}
+
+template <bool ToInt> int builtin_number_from(VM& vm) {
+    NativeCall call(vm, ToInt ? "int.from" : "float.from");
+    if (!call.expect_arguments(1)) {
+        return 0;
+    }
+
+    const Value value = call.argument(0);
+    if (value.is_int()) {
+        return call.return_value(ToInt ? value : Value(static_cast<double>(value.as_int())));
+    }
+    if (value.is_string()) {
+        const std::string text(value.as_string_view());
+        try {
+            if constexpr (ToInt) {
+                return call.return_value(Value(static_cast<std::int64_t>(std::stoll(text))));
+            } else {
+                return call.return_value(Value(std::stod(text)));
+            }
+        } catch (const std::invalid_argument&) {
+            return call.error("cannot parse string");
+        } catch (const std::out_of_range&) {
+            return call.error("string is outside numeric range");
+        }
+    }
+    if (!value.is_float()) {
+        return call.error("argument must be int, float or string");
+    }
+    if constexpr (ToInt) {
+        return call.return_value(Value(static_cast<std::int64_t>(value.as_float())));
+    } else {
+        return call.return_value(value);
+    }
 }
 
 int set_frozen(VM& vm, bool frozen, std::string_view function_name) {
@@ -131,6 +167,8 @@ void register_types(VM& vm) {
     vm.object_class = create_type_class(vm, OBJECT_TYPE_GLOBAL_NAME);
 
     register_object(vm);
+    set_native_function(vm, *vm.int_class, "from", builtin_number_from<true>, 1);
+    set_native_function(vm, *vm.float_class, "from", builtin_number_from<false>, 1);
 
     ClassObject* type_classes[] = {
         vm.null_class,

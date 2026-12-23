@@ -42,8 +42,7 @@ bool string_argument(const Value* arguments, std::size_t index, const char* erro
 }
 
 Value string_position(std::size_t position) {
-    if (position == std::string_view::npos ||
-        position > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) {
+    if (position == std::string_view::npos) {
         return Value::null();
     }
     return Value(static_cast<std::int64_t>(position));
@@ -60,10 +59,6 @@ bool read_optional_start(const Value* arguments, std::size_t argument_count, std
     }
     result = arguments[1].as_int();
     if (result < 0) {
-        if (length > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) {
-            out_error = "string size does not fit in int";
-            return false;
-        }
         result += static_cast<std::int64_t>(length);
     }
     return true;
@@ -307,10 +302,6 @@ Value string_sub_member(VM& vm, const Value& receiver, const Value* arguments, s
 
     const Value receiver_copy = receiver;
     const std::string_view string = receiver_copy.as_string_view();
-    if (string.size() > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) {
-        out_error = "string size does not fit in int";
-        return Value::null();
-    }
     const std::int64_t length = static_cast<std::int64_t>(string.size());
     const auto relative_index = [length](std::int64_t index) noexcept { return index < 0 ? length + index : index; };
 
@@ -363,8 +354,7 @@ Value string_rfind_member(VM&, const Value& receiver, const Value* arguments, st
         return Value::null();
     }
     const std::string_view string = receiver.as_string_view();
-    std::int64_t start = static_cast<std::int64_t>(std::min(string.size(),
-        static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())));
+    std::int64_t start = static_cast<std::int64_t>(string.size());
     if (!read_optional_start(arguments, argument_count, string.size(), start, out_error)) {
         return Value::null();
     }
@@ -468,10 +458,6 @@ Value string_split_member(VM& vm, const Value& receiver, const Value* arguments,
         return Value::null();
     }
 
-    if (string.size() > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) {
-        out_error = "string size does not fit in int";
-        return Value::null();
-    }
     const Value captures[] = {
         receiver_copy,
         separator_copy,
@@ -676,10 +662,6 @@ int builtin_string_size(VM& vm) {
     }
 
     const std::size_t size = thread.stack.local(0).as_string_view().size();
-    if (size > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) {
-        string_runtime_error(vm, "string size does not fit in int");
-        return 0;
-    }
     thread.stack.set_local(0, Value(static_cast<std::int64_t>(size)));
     return 1;
 }

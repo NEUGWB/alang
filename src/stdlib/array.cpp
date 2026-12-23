@@ -366,15 +366,6 @@ int builtin_array_less_equal(VM& vm) {
     return 1;
 }
 
-bool array_index_result(VM& vm, const char* method_name, std::size_t index, Value& result) {
-    if (index > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) {
-        array_runtime_error(vm, std::string("array.") + method_name + " index is too large");
-        return false;
-    }
-    result = Value(static_cast<std::int64_t>(index));
-    return true;
-}
-
 ArrayObject* create_array(VM& vm, Value& result) {
     const Value* array_class = vm.find_global(ARRAY_GLOBAL_NAME);
     if (array_class == nullptr || !array_class->is_class()) {
@@ -573,11 +564,7 @@ int builtin_array_find(VM& vm) {
             return 0;
         }
         if (equal.as_bool()) {
-            Value result = Value::null();
-            if (!array_index_result(vm, "find", index, result)) {
-                return 0;
-            }
-            thread.stack.set_local(0, result);
+            thread.stack.set_local(0, Value(static_cast<std::int64_t>(index)));
             return 1;
         }
     }
@@ -608,11 +595,7 @@ int builtin_array_find_if(VM& vm) {
             return 0;
         }
         if (matches) {
-            Value result = Value::null();
-            if (!array_index_result(vm, "find_if", index, result)) {
-                return 0;
-            }
-            thread.stack.set_local(0, result);
+            thread.stack.set_local(0, Value(static_cast<std::int64_t>(index)));
             return 1;
         }
     }
@@ -692,11 +675,6 @@ int builtin_array_remove_if(VM& vm) {
             removed_indices.push_back(index);
         }
     }
-    if (removed_indices.size() > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) {
-        array_runtime_error(vm, "array.remove_if result is too large");
-        return 0;
-    }
-
     std::size_t removed_cursor = 0;
     std::size_t write_index = 0;
     for (std::size_t read_index = 0; read_index < array->elements.size(); ++read_index) {
@@ -718,10 +696,6 @@ int builtin_array_size(VM& vm) {
     ArrayObject* array = array_receiver(vm, "size");
     if (array == nullptr)
         return 0;
-    if (array->elements.size() > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) {
-        array_runtime_error(vm, "array.size result is too large");
-        return 0;
-    }
     vm.current_thread()->stack.set_local(0, Value(static_cast<std::int64_t>(array->elements.size())));
     return 1;
 }

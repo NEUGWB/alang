@@ -2,25 +2,23 @@
 
 更新：2026-12-23。本文是后续实施计划，已完成项用 ✓ 或勾选框标记，其余尚未实现。近期工作按本文排序；[总体路线图](roadmap.md)继续记录长期方向，当前 API 以[嵌入指南](embedding.md)和源码为准。
 
-这次迁移已经证明，现有闭包、对象、元方法、迭代器、多返回值和有栈 Thread 足以表达完整的任务调度与策略。下一阶段优先消除实际绕路、改善宿主生命周期和执行控制，不重新设计对象模型，也不把游戏调度放进 VM。
+这次迁移已经证明，现有闭包、对象、元方法、迭代器、多返回值和有栈 Thread 足以表达完整的任务调度与策略。下一阶段优先消除实际绕路、改善宿主生命周期，不重新设计对象模型，也不把游戏调度放进 VM。
 
 ## 优先级与实施顺序
 
-P0 是长期运行宿主的正确性和可控性，P1 是直接改善书写及接入体验的能力，P2 是调试和库的补充，P3 暂缓。表中序号为建议实施顺序；每项先做最小闭环及回归测试，不等待同组所有功能一起完成。
+P0 是长期运行宿主的正确性，P1 是直接改善书写及接入体验的能力，P2 是调试和库的补充，P3 暂缓。表中序号为建议实施顺序；每项先做最小闭环及回归测试，不等待同组所有功能一起完成。
 
 | 顺序 | 优先级 | 工作 | 层次 | 规模 | 迁移中的依据 |
 | ---: | --- | --- | --- | --- | --- |
 | 1 | P0 | ✓ `CallResult` 使用独立 GC 指针数组保活 | Embed / GC 根 | 已完成 | 结果根与宿主持久根分离，不再逐值 release 临时结果 |
-| 2 | P0 | 执行停止请求与指令预算 | VM / Embed | 中到大 | 宿主同步等待 tick；脚本死循环会阻塞停止、重载和退出 |
-| 3 | P0 | 关闭 Ready / Suspended Thread | VM / Script / Embed | 中 | 清空任务队列只是停止调度，不代表协程已经关闭 |
-| 4 | P1 | 显式数值转换 | 核心类型库 / Script | 小 | Float 转 Int 目前需要经过 `string.from(...).to_number()` |
-| 5 | P1 | 参数尾逗号（括号内换行已完成） | Parser / Script | 小 | 长参数列表已可跨行，尾逗号暂缓 |
-| 6 | P1 | ✓ 进制整数、科学计数法、常用字符串转义 | Token / Script | 已完成 | 十六/八/二进制、指数、控制字符及字节转义；Parser 直接读取 token 解码值 |
-| 7 | P1 | `NativeCall` 参数与异常包装辅助 | Embed / 原生扩展 | 小到中 | 每个宿主都要重复整数范围、精确 Float、字符串等校验 |
-| 8 | P1 | ✓ 普通 chunk 文件 import；宿主源码加载接口待做 | Loader / Script / Embed | 部分完成 | 已有相对路径、缓存、循环检测；资源包或内存来源尚未接入 |
-| 9 | P2 | CFunction 名称、子 Thread 调试接入 | Debug / Embed | 中 | 调用栈只有 C 函数地址，主要逻辑运行在新建协程中 |
-| 10 | P2 | ✓ `range`；`enumerate` 后续按需补 | 标准库 / Script | 小 | 大量手动计数、while 和加一代码 |
-| 11 | P2 | 可选日志输出回调与加载来源提示 | Embed / 宿主工具 | 小到中 | GUI 不一定有控制台，脚本副本与实际加载文件容易混淆 |
+| 2 | P1 | ✓ `int.from` / `float.from` 显式数值转换 | 核心类型库 / Script | 已完成 | Int/Float 互转及 String 解析 |
+| 3 | P1 | 参数尾逗号（括号内换行已完成） | Parser / Script | 小 | 长参数列表已可跨行，尾逗号暂缓 |
+| 4 | P1 | ✓ 进制整数、科学计数法、常用字符串转义 | Token / Script | 已完成 | 十六/八/二进制、指数、控制字符及字节转义；Parser 直接读取 token 解码值 |
+| 5 | P1 | `NativeCall` 参数与异常包装辅助 | Embed / 原生扩展 | 小到中 | 每个宿主都要重复整数范围、精确 Float、字符串等校验 |
+| 6 | P1 | ✓ 普通 chunk 文件 import；宿主源码加载接口待做 | Loader / Script / Embed | 部分完成 | 已有相对路径、缓存、循环检测；资源包或内存来源尚未接入 |
+| 7 | P2 | CFunction 名称、子 Thread 调试接入 | Debug / Embed | 中 | 调用栈只有 C 函数地址，主要逻辑运行在新建协程中 |
+| 8 | P2 | ✓ `range`；`enumerate` 后续按需补 | 标准库 / Script | 小 | 大量手动计数、while 和加一代码 |
+| 9 | P2 | 可选日志输出回调与加载来源提示 | Embed / 宿主工具 | 小到中 | GUI 不一定有控制台，脚本副本与实际加载文件容易混淆 |
 
 强制 GC、错误展开、重复调用和 x86/x64 测试贯穿上述工作，不另排在全部功能之后。不以 Fibonacci 优化作为这些功能的前置条件；性能测试只针对新增机制的实际成本。
 
@@ -89,38 +87,13 @@ alang::Value saved = runtime.root_value(result.values().at(0));
 
 回归覆盖：同一对象的多个结果、持久根重叠、任意销毁顺序、移动构造和容器扩容、Runtime 先析构、异常展开、GC 分配前保护、标量/多返回值、闭包与循环引用、Error、Thread 和迭代器。
 
-## 2–3. 执行控制与 Thread 关闭
-
-### 停止请求和指令预算
-
-由宿主配置一次外层执行的预算或请求停止，VM 在安全检查点响应。嵌套脚本调用、CFunction 回调和 Thread 切换共享这次执行约束，不能因为创建协程或切换调用入口重置预算。
-
-执行控制独立于交互式 Debugger，不能为启用预算而覆盖已有调试 hook。第一版以终止本次执行并报告原因、保留调用栈为目标，不承诺任意指令暂停后恢复；错误展开、upvalue 关闭和再次调用 VM 必须保持一致。
-
-宿主强制停止不能被脚本反复 `call` 捕获后清除请求、继续无限运行；应区分宿主强制中止和普通可恢复脚本错误。若需要从 GUI 线程请求停止，仅允许设置同步安全的请求标志，实际 VM 修改仍由执行线程完成。
-
-限制：不能强制中断正在阻塞的 C++ 原生函数，也不等于内存限额或不可信代码沙箱。Native 函数需要自行支持超时或合作式停止。
-
-验收包括漏写 yield 的死循环、深层递归、嵌套 Thread、脚本捕获错误的循环、停止后再执行正常脚本，以及未启用时的开销检查。
-
-### Thread close
-
-增加脚本与 C++ 对等的关闭入口，接口名拟为 `threadobj.close()` / `Runtime::close_thread`：
-
-- 关闭 Ready / Suspended Thread，先关闭 open upvalue，再释放栈和调用帧中的对象引用，最终进入不可恢复的状态；外部捕获的 closure 仍能读取已关闭的 upvalue。
-- 重复关闭采用幂等规则；关闭 Running 或 main Thread 拒绝，运行中的中止走停止请求。
-- 明确保留的错误诊断与 Thread fields 的生命周期，不能无意清空用户存放的业务数据。
-- 第一版不执行任意脚本清理回调，不声称替代 finally。未来增加 finally 时，再明确取消展开期间是否执行、是否允许 yield 及清理失败规则。
-
-PvZ 的 game/global 队列、generation 和同 tick 防重继续由脚本库管理；关闭协程是可用的底层能力，不替代这些调度规则，也不修改游戏时钟不变时的离战判断。
-
-## 4–7. 高频书写与原生绑定
+## 2–5. 高频书写与原生绑定
 
 ### 显式数值转换
 
-沿用 `string.from` 风格，接口暂拟为 `int.from(value)` 和 `float.from(value)`。第一版优先完成 Int/Float 互转，不引入数字到 Bool 的隐式转换；文本解析继续使用现有字符串接口，是否合并到 `from` 以后再定。
+沿用 `string.from` 风格，已实现 `int.from(value)` 和 `float.from(value)` 的 Int/Float 互转及 String 解析，不引入数字到 Bool 的隐式转换。String 转换直接调用 `std::stoll` / `std::stod`，既有 `string.to_number()` 仍保留。
 
-实施时明确 Float 转 Int 的截断规则（建议向零截断）以及 NaN、无穷和超出 int64 范围的行为；转换边界检查不改变“普通整数运算溢出不作为语言异常”的既定取舍。大 Int 直接转换为 Int 必须保留原值，不经过 double；转 Float 时说明可能损失精度。
+Float 转 Int 直接使用 C++ `static_cast<int64_t>`，有效范围内向零截断；NaN、无穷和超出 int64 范围的值属于 C++ 未定义行为。大 Int 直接转换为 Int 保留原值，不经过 double；转 Float 可能损失精度。
 
 ### 换行、尾逗号、字面量
 
@@ -139,7 +112,7 @@ PvZ 的 game/global 队列、generation 和同 tick 防重继续由脚本库管�
 
 可提供显式选择的 C++ 异常转脚本 Error 包装器，但不全局改变 CFunction 异常传播规则。`HostContext` 类型安全捕获可以随后增加模板辅助；宿主引用不得比 VM 中相关 closure 更早失效，包装对象只 trace 自身含有的脚本值，不延长外部 C++ 对象寿命。
 
-## 8. 模块加载
+## 6. 模块加载
 
 遵循[模块设计](module-design.md)：文件按普通 chunk 编译，显式返回一个普通 exports Object；`import(path)` 是加载函数，不增加 ModuleObject、第二套编译模式或模块变量指令。
 
@@ -151,7 +124,7 @@ PvZ 的 game/global 队列、generation 和同 tick 防重继续由脚本库管�
 
 脚本侧 `import` 已复用可重入的 CFunction 内调用入口；宿主直接导入仍需完善独立 API，当前可用现有 `VM::loadfile` / `VM::call` 或调用 global `import`。
 
-## 9–11. 调试、迭代工具与 GUI 接入
+## 7–9. 调试、迭代工具与 GUI 接入
 
 - CFunction 注册时保存可诊断名称，trace 优先显示 `pvz.ReadProcessMemory` 等名称，未命名时才回退到地址。明确函数别名只改变查找名还是诊断名。
 - 增加新 Thread 的调试接入策略以及切换/选帧能力，不简单复制旧 Thread 中指向 Debugger 的裸上下文指针；保证调试器解绑和 VM 销毁后没有悬空 hook。
@@ -161,7 +134,9 @@ PvZ 的 game/global 队列、generation 和同 tick 防重继续由脚本库管�
 
 ## 暂缓项与边界
 
-- P3：`yield` 接收恢复参数、CFunction continuation、`try/finally`、通用字符串表示元方法、`+=`、默认参数、`repeat/until` 等。在完成执行控制后，再依实际需求提升优先级。
+- P3：`yield` 接收恢复参数、CFunction continuation、`try/finally`、通用字符串表示元方法、`+=`、默认参数、`repeat/until` 等，依实际需求提升优先级。
+- VM 不提供跨线程停止请求或指令预算；脚本死循环由脚本作者自行处理，宿主也不应从另一线程并发操作 VM。
+- 不提供显式 `thread.close()`：协程不持有文件等外部资源。Ready/Suspended Thread 失去全部外部引用后由追踪式 GC 回收；可达的 open upvalue 会保留所属 Thread，整个不可达的引用环会一并回收。
 - 本次不引入数字到 Bool 的隐式转换、数组字面量、独立构造函数语法、Python 式 Module、引用计数或 `shared_ptr`。
 - Object 已有任意 Value key、对象字面量、下标、字段遍历；不因旧 TODO 仍写着 Map 就再做一个功能重复的容器。
 - 元方法和手写 hash map 的性能优化、GC 容器容量记账仍以测量为依据，不挤占本次的正确性和嵌入可用性工作。

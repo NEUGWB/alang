@@ -619,6 +619,8 @@ global `call(function, arguments...)` 提供脚本侧保护调用。成功时原
 
 global `type(value)` 返回描述该值运行时类型的 Class，而不是字符串。VM 默认暴露基本类型 Class `bool`、`int`、`float`、`function`、`cfunction`、`string`、`object` 和 `class_t`；短字符串与堆字符串都返回同一个由 `register_string` 注册的 `string` Class，CFunction 的 `cfunction` Class 继承 `function`，Class 值自身的类型是 `class_t`。ObjectInstance 返回它实际持有的 Class，因此 `type(new Child) == Child`；`error`、`thread` 和可选的 `array` 等原生 Object 也自然返回各自注册的 Class。纯字段对象没有负责 method 分派的 Class，但 `type(value)` 返回内建的类型描述 `object`，所以 `value is object` 成立。Null 对应一个内部 `null_t` Class，但该名字不放入 globals；`type(null)` 仍可取得这个 Class，用 `== null` 通常更直接。
 
+`int.from(value)` 和 `float.from(value)` 是基本类型 Class 的静态转换函数，各接收一个 Int、Float 或 String。传入目标数值类型时原样返回；Int 转 Float 使用宿主 `double`，大整数可能损失精度；Float 转 Int 直接使用 C++ `static_cast<int64_t>`，有效范围内向零截断，NaN、无穷和范围外输入属于 C++ 未定义行为。String 转换分别调用 C++ `std::stoll` / `std::stod`，沿用宿主解析规则；解析失败或超范围时报运行时错误。这里不额外验证整个字符串是否被消费，因此合法数字后的尾随字符会被忽略。Bool 等其他类型不做隐式转换。这两个 Class 仍被冻结且不可 `new`。
+
 标准库 `src/stdlib/math.h` 提供独立的 `register_math(vm)`，并由 `register_standard_library(vm)` 一并加载冻结且不可 `new` 的 `math` 静态入口。常量包括 `math.pi`、`math.e`、`math.tau`、`math.inf` 和 `math.nan`。一元浮点函数包括 `acos/asin/atan`、`acosh/asinh/atanh`、`cos/sin/tan`、`cosh/sinh/tanh`、`exp/exp2/expm1`、`log/log10/log2/log1p`、`sqrt/cbrt`、`ceil/floor/trunc/round/nearbyint/rint`、`erf/erfc`、`tgamma/lgamma`、`logb` 和 `fabs`；二元浮点函数包括 `atan2`、`pow`、`hypot`、`fmod`、`remainder`、`copysign`、`nextafter`、`fdim`、`fmin/fmax`，并提供较短的 `min/max` 别名。`fma(a, b, c)` 和 `clamp(value, lower, upper)` 接收三个数值。
 
 上述浮点函数接受 Int 或 Float，先转换成宿主 `double` 并返回 Float。`math.abs` 是例外：Int 输入通常保留 Int，Float 输入返回 Float。`isfinite/isinf/isnan/isnormal/signbit` 返回 Bool；`ilogb` 返回 Int。`frexp(value)` 返回 `fraction, exponent`，`modf(value)` 返回 `fractional, integral`；`ldexp(value, exponent)` 和 `scalbn(value, exponent)` 要求 exponent 是宿主 `int` 范围内的 alang Int。参数数量、参数类型和非法的 `clamp` 边界会产生 VM 运行时错误；数学定义域和浮点范围则沿用 C `<cmath>`，例如 `sqrt(-1)` 返回 NaN、溢出的 `exp` 返回 Infinity，不检查 `errno`，也不把它们转换成 Error。
@@ -643,9 +645,9 @@ global `type(value)` 返回描述该值运行时类型的 Class，而不是字�
 
 标准库 `src/stdlib/bytes.h` 实现原生 Class `bytes`，由 `register_bytes(vm)` 单独注册，也包含在 `register_standard_library(vm)` 中。`bytes.create([size [, endian]])` 创建指定长度的零填充可变缓冲区；省略 size 时创建空缓冲区，省略 endian 时采用当前宿主机端序。`bytes.from_string(value [, endian])` 按 String 的原始字节复制，并为结果指定端序；`bytes.from_hex(value [, endian])` 把可选 `0x`／`0X` 前缀之后的十六进制字符每两位转换成一个原始字节，前缀也可以完全省略，正文长度必须为偶数且不接受分隔符。这两个转换接口省略 endian 时也采用宿主机端序。实例的 `to_string()` 再按原始字节生成 String。`size()` 查询长度，`endian()` 返回该实例创建时固定的端序常量，`resize(size)` 用零填充扩大或截断缓冲区，`clear()` 清空缓冲区。Bytes 是普通 GC Object，不是新的 `ValueType`，所以 `value is bytes` 使用现有 Class 类型判断，变量复制仍共享同一个可变实例；`new bytes` 被禁止。
 
-定长数值接口是 `read_i8/u8/i16/u16/i32/u32/i64/u64/f32/f64(offset)` 与对应的 `write_xxx(offset, value)`。offset 从 0 开始，读写必须完整落在现有缓冲区内，不自动扩容；越界、类型错误和整数超出目标宽度都会产生运行时错误。端序是 Bytes 实例的固定成员，在 `create`、`from_string` 或 `from_hex` 时用 `bytes.little_endian` 或 `bytes.big_endian` 选择，此后该实例的所有多字节读写都采用同一端序，不逐次传参。`bytes.native_endian` 表示当前宿主机端序，也是省略 endian 时的默认值；运行库比较实例端序与宿主端序并自动转换，因此显式指定格式端序时，脚本行为不依赖 CPU 端序。`f32` 和 `f64` 使用 IEEE-754 binary32/binary64 位表示。
+定长数值接口是 `read_i8/u8/i16/u16/i32/u32/i64/f32/f64(offset)` 与对应的 `write_xxx(offset, value)`。offset 从 0 开始，读写必须完整落在现有缓冲区内，不自动扩容；越界、类型错误和整数超出目标宽度都会产生运行时错误。端序是 Bytes 实例的固定成员，在 `create`、`from_string` 或 `from_hex` 时用 `bytes.little_endian` 或 `bytes.big_endian` 选择，此后该实例的所有多字节读写都采用同一端序，不逐次传参。`bytes.native_endian` 表示当前宿主机端序，也是省略 endian 时的默认值；运行库比较实例端序与宿主端序并自动转换，因此显式指定格式端序时，脚本行为不依赖 CPU 端序。`f32` 和 `f64` 使用 IEEE-754 binary32/binary64 位表示。
 
-alang 的 Int 是有符号 64 位，因此 `u8/u16/u32` 都能完整表示，`u64` 只能通过普通 Int 读写 `0..INT64_MAX`。如果 `read_u64` 读到更大的无符号值会明确报错，不转为负数，也不转成会丢失整数精度的 Float。要构造或处理高半区的原始位模式，可以用较窄的读写接口分段操作；若以后加入无符号整数或大整数，再扩展 `u64` 的返回约定。
+alang 的 Int 是有符号 64 位，因此 `bytes` 提供 `i64` 而不提供 `u64` 读写接口；`u8/u16/u32` 都能完整表示。需要处理 64 位无符号原始位模式时，可用较窄的读写接口分段操作；若以后加入无符号整数或大整数，再考虑提供 `u64`。
 
 标准库 `src/stdlib/io.h` 实现静态入口 `io` 和不可直接 `new` 的原生 Class `io.file`。`register_io(vm)` 会确保先注册其依赖的 `bytes`；`register_standard_library(vm)` 也按 `bytes`、`io` 的顺序加载。底层只使用标准 C `FILE*` API，不使用 C++ iostream，也不在 I/O 层解释端序。
 
@@ -896,7 +898,11 @@ open upvalue 除栈绝对下标外还保存所属 thread。这样一个 closure 
 
 `allocate<T>` 在申请对象内存之前检查阈值并按需执行 mark-sweep，然后构造对象并将完整对象指针加入 GC 的 `vector`。对象地址不随 `vector` 扩容而改变；若登记指针时分配失败，刚构造的对象会立即释放。GC 对象的构造函数不得再分配其他 GC 对象，从而避免扫描半构造对象。`from_instance`、`from_class`、`from_function` 等函数只把已经分配完成的指针包装成 `Value`，不会分配或触发 GC。sweep 使用 `remove_if` 删除未标记对象并压紧指针表，存活对象的标记同时清零以供下一轮收集。
 
+自动收集的初始阈值为 1 MiB，只统计 GC Object 的分配大小。每次收集后若存活字节的两倍达到当前阈值，阈值最多倍增一次；若存活字节的两倍低于当前阈值的一半，阈值最多减半一次，且不低于 1 MiB；中间区间保持不变，避免一次回落过多造成抖动。脚本可以调用全局 `gc()` 立即执行一次完整收集，不返回值；C++ 侧仍可使用 `vm.gc.collect()`。
+
 GC 根包括 VM 的 main/current thread、内置 thread Class、宿主 compiled unit、全局表以及显式 `RootGuard`。每个 Thread 既按普通 Object 追踪 Class 与动态字段，也追踪入口 closure、值栈 `[0, top)`、当前 closure/compiled unit、当前变参数组、调用帧保存的 closure/compiled unit/外层变参数组和 open upvalue；open upvalue 追踪其所属 thread，closed upvalue 追踪保存的值。Class 追踪其 base、静态字段和方法 closure，普通 Object 追踪最具体的 Class 与实例字段，closure 追踪 upvalue，原生 Array 还追踪全部元素。因此继承链、Class/Object、对象字段、数组、closure 和 thread 形成的引用都能正确追踪，变参中暂存的对象也不会被提前回收。
+
+Ready/Suspended Thread 不需要显式关闭：没有外部引用时由 GC 回收。若外部 closure 仍引用其 open upvalue，所属 Thread 会继续存活；若 Thread 与 closure/upvalue 只构成不可达的环，则一并回收。VM 不提供指令预算或跨线程停止，不能从另一个 OS 线程并发修改 VM。
 
 单对象分配返回后若立即写入栈或全局表，不需要临时根。一个尚未进入 VM 根的对象创建完成后，如果还要继续分配其他 GC 对象，则必须在整个构建事务中使用 `auto root = vm.gc.root(object)`。closure 捕获多个 upvalue、Class 创建多个 method closure，以及原生 Class 注册都遵循这个规则。宿主持有跨分配存活的裸 `Object*` 或 `Value` 时也应使用同一 guard。
 

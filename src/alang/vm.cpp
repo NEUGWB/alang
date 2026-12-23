@@ -496,6 +496,11 @@ int builtin_print(VM& vm) {
     return 0;
 }
 
+int builtin_gc(VM& vm) {
+    vm.gc.collect();
+    return 0;
+}
+
 int builtin_call(VM& vm) {
     Thread& thread = *vm.current_thread();
     Stack& stack = thread.stack;
@@ -539,6 +544,7 @@ VM::VM()
     define_global(VERSION_GLOBAL_NAME, make_string(version_string()));
     define_global(PRINT_GLOBAL_NAME, make_c_function(builtin_print, 1));
     define_global(CALL_GLOBAL_NAME, make_c_function(builtin_call, 1));
+    define_global(GC_GLOBAL_NAME, make_c_function(builtin_gc, 0));
     register_loaders(*this);
     register_string(*this);
     register_thread(*this);

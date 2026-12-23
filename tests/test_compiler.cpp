@@ -1694,7 +1694,9 @@ static void test_builtin_bytes() {
     assert(native_endian != nullptr);
     assert(native_endian->as_int() == 0 || native_endian->as_int() == 1);
     assert(bytes_class->as_class()->find_method("read_i8") != nullptr);
-    assert(bytes_class->as_class()->find_method("read_u64") != nullptr);
+    assert(bytes_class->as_class()->find_method("read_i64") != nullptr);
+    assert(bytes_class->as_class()->find_method("read_u64") == nullptr);
+    assert(bytes_class->as_class()->find_method("write_u64") == nullptr);
     assert(bytes_class->as_class()->find_method("write_f64") != nullptr);
     assert(bytes_class->as_class()->find_method("endian") != nullptr);
 
@@ -2622,6 +2624,32 @@ static void test_source_locations_and_loadstring_names() {
         std::filesystem::weakly_canonical(trace_file).string());
 }
 
+static void test_numeric_from() {
+    VM vm;
+    Compiler compiler(vm);
+    const int slot = loadfile(compiler, "compiler/numeric_from.al");
+    assert(vm.call(slot));
+    for (int index = 0; index < 12; ++index) {
+        const Value result = vm.current_thread()->stack.at(slot + index);
+        assert(result.is_bool() && result.as_bool());
+    }
+
+    const auto expect_error = [](std::string_view source, const Value& bad, std::string_view message) {
+        VM failing_vm;
+        failing_vm.define_global("bad", bad);
+        const int failing_slot = failing_vm.loadstring(source);
+        assert(!failing_vm.call(failing_slot));
+        assert(failing_vm.current_thread()->error.message() == message);
+    };
+    expect_error("return int.from('abc')", Value::null(), "int.from cannot parse string");
+    expect_error("return float.from('abc')", Value::null(), "float.from cannot parse string");
+    expect_error("return int.from('9223372036854775808')", Value::null(), "int.from string is outside numeric range");
+    expect_error("return int.from(true)", Value::null(), "int.from argument must be int, float or string");
+    expect_error("return float.from(true)", Value::null(), "float.from argument must be int, float or string");
+    expect_error("return int.from()", Value::null(), "int.from expects 1 arguments");
+    expect_error("return float.from(1, 2)", Value::null(), "float.from expects 1 arguments");
+}
+
 static void test_type_system_and_error_objects() {
     VM type_vm;
     const auto assert_type_global = [&type_vm](std::string_view name, ClassObject* expected) {
@@ -2830,6 +2858,7 @@ int main() {
     test_import_directories();
     test_compiled_unit_lifetime_and_function_local_code();
     test_source_locations_and_loadstring_names();
+    test_numeric_from();
     test_type_system_and_error_objects();
     test_vm_globals();
     test_builtin_print();
@@ -2965,8 +2994,6 @@ int main() {
         "bytes.from_hex expects an even number of hexadecimal digits");
     assert_bytes_runtime_error("compiler/runtime_errors/bytes_hex_invalid_digit.al",
         "bytes.from_hex contains a non-hexadecimal character");
-    assert_bytes_runtime_error("compiler/runtime_errors/bytes_u64_unrepresentable.al",
-        "bytes.read_u64 value does not fit in int");
     assert_function_runtime_error("compiler/runtime_errors/main_thread_yield.al",
         "yield is not allowed on the main thread");
     assert_function_runtime_error("compiler/runtime_errors/resume_thread_with_arguments.al",

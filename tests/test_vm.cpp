@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -18,6 +19,46 @@ static int c_collect_with_active_stack(VM& vm) {
     vm.gc.collect();
     assert(stack.capacity() == capacity);
     return 0;
+}
+
+static void test_gc_threshold_and_global() {
+    VM vm;
+    assert(vm.find_global(GC_GLOBAL_NAME) != nullptr);
+    vm.gc.collect();
+    const std::size_t baseline = vm.gc.object_count();
+    constexpr std::size_t initial_threshold = 1024 * 1024;
+
+    vm.gc.set_next_collection(initial_threshold * 16);
+    for (std::size_t expected = initial_threshold * 8; expected >= initial_threshold;
+         expected /= 2) {
+        vm.gc.collect();
+        assert(vm.gc.next_collection() == expected);
+        if (expected == initial_threshold) {
+            break;
+        }
+    }
+    vm.gc.collect();
+    assert(vm.gc.next_collection() == initial_threshold);
+
+    vm.current_thread()->stack.push(vm.make_string(std::string(700000, 'x')));
+    vm.gc.collect();
+    assert(vm.gc.next_collection() == initial_threshold * 2);
+    vm.gc.collect();
+    assert(vm.gc.next_collection() == initial_threshold * 2);
+    vm.current_thread()->stack.truncate(0);
+    vm.gc.collect();
+    assert(vm.gc.next_collection() == initial_threshold);
+
+    vm.allocate<PlainObject>();
+    assert(vm.gc.object_count() == baseline + 1);
+    vm.current_thread()->stack.push(*vm.find_global(GC_GLOBAL_NAME));
+    assert(vm.call(0, 0));
+    assert(vm.gc.object_count() == baseline);
+    vm.current_thread()->stack.truncate(0);
+
+    const int chunk = vm.loadstring("var value = { .message: 'alive' }; gc(); return value.message");
+    assert(vm.call(chunk));
+    assert(vm.current_thread()->stack.at(0).as_string_view() == "alive");
 }
 
 static void test_slot_buffer_storage() {
@@ -700,7 +741,28 @@ static void test_thread_object_is_owned_by_reachable_value() {
     assert(vm.gc.object_count() == baseline);
 }
 
+static void test_unreachable_suspended_thread_cycle_is_collected() {
+    VM vm;
+    vm.gc.collect();
+    const std::size_t baseline = vm.gc.object_count();
+    const int chunk = vm.loadstring("var value = 42; var read = fun() { return value }; yield read");
+    Thread* worker = vm.create_thread(vm.current_thread()->stack.at(chunk));
+    vm.current_thread()->stack.truncate(0);
+    {
+        auto worker_root = vm.gc.root(worker);
+        int result_count = 0;
+        assert(vm.run(worker, result_count));
+        assert(result_count == 1);
+        assert(worker->state == ThreadState::Suspended);
+        assert(!worker->open_upvalues.empty());
+    }
+    vm.main_thread->stack.truncate(0);
+    vm.gc.collect();
+    assert(vm.gc.object_count() == baseline);
+}
+
 int main() {
+    test_gc_threshold_and_global();
     test_slot_buffer_storage();
     test_stack_storage();
     test_instruction_layout();
@@ -723,5 +785,6 @@ int main() {
     test_open_upvalue_remembers_owning_thread();
     test_dead_thread_releases_entry_closure();
     test_thread_object_is_owned_by_reachable_value();
+    test_unreachable_suspended_thread_cycle_is_collected();
     return 0;
 }

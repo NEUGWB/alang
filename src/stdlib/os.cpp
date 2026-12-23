@@ -228,10 +228,6 @@ int builtin_os_stat(VM& vm) {
             filesystem_error(vm, "stat", "cannot get file size", error);
             return 0;
         }
-        if (byte_count > static_cast<std::uintmax_t>(std::numeric_limits<std::int64_t>::max())) {
-            os_runtime_error(vm, "stat", "file size does not fit in int");
-            return 0;
-        }
         size = Value(static_cast<std::int64_t>(byte_count));
     }
     object.set_field(vm.make_string_value("size"), size);

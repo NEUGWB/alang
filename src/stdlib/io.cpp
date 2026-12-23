@@ -277,10 +277,6 @@ int builtin_file_write(VM& vm) {
         io_system_error(vm, "write", "cannot write file");
         return 0;
     }
-    if (count > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max())) {
-        io_runtime_error(vm, "write", "result does not fit in int");
-        return 0;
-    }
     thread.stack.set_local(0, Value(static_cast<std::int64_t>(count)));
     return 1;
 }
