@@ -34,6 +34,6 @@ fun permutations(values) {
     }
 }
 
-for permutation in permutations(array.create(1, 2, 3)) {
+for (permutation in permutations(array.create(1, 2, 3))) {
     print(permutation.to_string())
 }

@@ -78,7 +78,7 @@
 
 7. **Map 与内置类型迭代器**（中等难度）
 
-   语言级 `for ... in ...`、`__iter` factory、callable iterator / 零返回值结束协议，以及 Array 原生 iterator 已完成。剩余工作是在 P0 的通用下标协议之上实现原生 Map，并为 String 和 Map 提供相同协议的内置 iterator。第一阶段使用 `array.create(...)` 和 `map.create(...)` 即可，Map 字面量不作为这项能力的前置条件。
+   语言级 `for (... in ...)`、`__iter` factory、callable iterator / 零返回值结束协议，以及 Array 原生 iterator 已完成。剩余工作是在 P0 的通用下标协议之上实现原生 Map，并为 String 和 Map 提供相同协议的内置 iterator。第一阶段使用 `array.create(...)` 和 `map.create(...)` 即可，Map 字面量不作为这项能力的前置条件。
 
 8. **完整协程交互协议**（中等难度）
 

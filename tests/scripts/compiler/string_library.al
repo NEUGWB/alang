@@ -48,7 +48,7 @@ print(text.ends_with('ban'))
 
 print(string.concat('[', string.join(', ', '  one   two three  '.split()), ']'))
 print(string.concat('[', string.join(', ', 'a,,b,'.split(',')), ']'))
-for word in 'direct iteration'.split() { print(word) }
+for (word in 'direct iteration'.split()) { print(word) }
 print('ABC xyz'.lower())
 print('abc XYZ'.upper())
 print('  trimmed  '.trim())

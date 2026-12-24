@@ -25,9 +25,9 @@ alang::register_standard_library(vm);
 `range(stop)`、`range(start, stop)`、`range(start, stop, step)` 返回单次遍历的惰性 CFunction 迭代器，可以直接交给 `for` 或 `array.from`。包含 start，不包含 stop；默认 start 为 0，step 为 1：
 
 ```alang
-for value in range(4) { print(value) }          # 0, 1, 2, 3
-for value in range(2, 7, 2) { print(value) }    # 2, 4, 6
-for value in range(5, 0, -2) { print(value) }   # 5, 3, 1
+for (value in range(4)) { print(value) }          # 0, 1, 2, 3
+for (value in range(2, 7, 2)) { print(value) }    # 2, 4, 6
+for (value in range(5, 0, -2)) { print(value) }   # 5, 3, 1
 var values = array.from(range(3))              # [0, 1, 2]
 ```
 

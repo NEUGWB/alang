@@ -327,7 +327,7 @@ while ( true ) {
 
 static void test_for_statement() {
     const std::unique_ptr<Statement> statement = Parser(R"(
-for first, second, third in make_iterator() {
+for (first, second, third in make_iterator()) {
     if (first == second) {
         continue
     }
@@ -788,7 +788,7 @@ static void test_errors() {
 
     bool missing_for_variable = false;
     try {
-        (void)Parser("for in iterator {}").parse_statement();
+        (void)Parser("for (in iterator) {}").parse_statement();
     } catch (const ParseError&) {
         missing_for_variable = true;
     }
@@ -796,15 +796,23 @@ static void test_errors() {
 
     bool missing_for_in = false;
     try {
-        (void)Parser("for value iterator {}").parse_statement();
+        (void)Parser("for (value iterator) {}").parse_statement();
     } catch (const ParseError&) {
         missing_for_in = true;
     }
     assert(missing_for_in);
 
+    bool missing_for_closing_paren = false;
+    try {
+        (void)Parser("for (value in iterator {}").parse_statement();
+    } catch (const ParseError&) {
+        missing_for_closing_paren = true;
+    }
+    assert(missing_for_closing_paren);
+
     bool missing_for_block = false;
     try {
-        (void)Parser("for value in iterator print(value)").parse_statement();
+        (void)Parser("for (value in iterator) print(value)").parse_statement();
     } catch (const ParseError&) {
         missing_for_block = true;
     }

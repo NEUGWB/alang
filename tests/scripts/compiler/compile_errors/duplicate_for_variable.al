@@ -1,2 +1,2 @@
 fun iterator() { return null }
-for item, item in iterator {}
+for (item, item in iterator) {}

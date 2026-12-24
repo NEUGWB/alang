@@ -296,6 +296,7 @@ std::unique_ptr<Statement> Parser::parse_while_statement() {
 
 std::unique_ptr<Statement> Parser::parse_for_statement() {
     tokens.next(); // for
+    expect_op("(");
     std::vector<std::string> names;
     names.push_back(expect_type(TokenType::Id, "iteration variable").text);
     while (take_op(",")) {
@@ -306,6 +307,7 @@ std::unique_ptr<Statement> Parser::parse_for_statement() {
     }
     tokens.next();
     std::unique_ptr<Expr> iterator = parse_subexpr(0);
+    expect_op(")");
     consume_newlines();
     return std::make_unique<ForStatement>(std::move(names), std::move(iterator), parse_block());
 }

@@ -379,7 +379,7 @@ IfStatement    = "if", "(", Exp, ")", Block,
                  { "elseif", "(", Exp, ")", Block },
                  [ "else", Block ] ;
 WhileStatement = "while", "(", Exp, ")", Block ;
-ForStatement   = "for", IdentifierList, "in", Exp, Block ;
+ForStatement   = "for", "(", IdentifierList, "in", Exp, ")", Block ;
 BreakStatement = "break" ;
 ContinueStatement = "continue" ;
 FunctionDefinition = "fun", Identifier, "(", [ ParameterList | "..." ], ")", Block ;
@@ -488,7 +488,7 @@ StatementList program = Parser(source).parse_program();
 
 `while` 的条件必须使用小括号，循环体必须使用大括号，两者都不能省略。条件在每轮开始前求值；结果为假时结束循环。`continue` 跳过本轮剩余语句并重新求值条件，`break` 直接跳到循环之后。二者可以出现在嵌套的 `if` 中，并始终作用于最近一层 `while` 或 `for`；在循环外使用会产生编译错误。
 
-`for first[, second, ...] in iteratorExpression { statements }` 先把 `iteratorExpression` 求值一次，之后每轮无参调用得到的 iterator。iterator 返回零个值时结束循环；返回一个 `null` 是一个真实的迭代元素，不表示结束。非零返回值按位置写入循环变量：返回值过多时丢弃，过少时补 `null`；语言不赋予第一、第二个值“value”或“index”等固定含义，具体含义完全由 iterator 实现决定。`continue` 进入下一次 iterator 调用，`break` 结束最近一层循环。
+`for (first[, second, ...] in iteratorExpression) { statements }` 先把 `iteratorExpression` 求值一次，之后每轮无参调用得到的 iterator。iterator 返回零个值时结束循环；返回一个 `null` 是一个真实的迭代元素，不表示结束。非零返回值按位置写入循环变量：返回值过多时丢弃，过少时补 `null`；语言不赋予第一、第二个值“value”或“index”等固定含义，具体含义完全由 iterator 实现决定。`continue` 进入下一次 iterator 调用，`break` 结束最近一层循环。
 
 Function 和 CFunction 可直接作为 iterator。Object 若按“实例 field → 当前 Class field → base Class field”找到 `__iter`，VM 会在进入循环时调用一次 `__iter(object)`；它必须返回 Function、CFunction 或具有 `__call` 的 Object，返回值才是本次循环实际使用的 iterator。该结果不会再次递归查找 `__iter`。Object 没有 `__iter` 时仍可直接充当 iterator，此时自身必须具有 `__call`。`__iter` 和 `__call` 都沿继承链查找，且必须是 Function 或 CFunction；进入循环后会缓存最终 callable，后续每轮不再做字符串哈希查找。循环体中改写 `__iter` / `__call` 只影响以后新进入的 `for`，不改变当前循环。字节码函数使用裸 `return`、CFunction 返回结果数量 `0` 来结束迭代。
 
@@ -637,7 +637,7 @@ global `type(value)` 返回描述该值运行时类型的 Class，而不是字�
 
 标准库 `src/stdlib/os.h` 提供独立的 `register_os(vm)`，并由 `register_standard_library(vm)` 加载冻结且不可 `new` 的 `os` 静态入口。`os.exit([code])` 立即通过宿主 C `exit` 结束整个进程，省略 code 时使用 0；它不会只终止当前 VM 或 Thread。`os.exec(command)` 把完整 String 交给宿主 `system` 命令处理器并返回 Int 退出状态；POSIX 上把正常退出和信号终止分别规范化为退出码和 `128 + signal`，Windows 使用命令处理器返回值。该接口不做参数引用或转义，调用者构造含不可信内容的命令会产生 shell 注入风险。`os.getenv(name)` 只读进程环境变量，存在时返回 String，不存在时返回 null；当前不提供修改环境变量的脚本接口。`os.cwd()` 返回进程当前工作目录。以上状态均属于宿主进程而非单个 VM。
 
-文件系统接口暂时也位于 `os`。`os.exists(path)` 返回 Bool；`os.stat(path)` 跟随符号链接并返回冻结对象，其 `isfile()` 和 `isdir()` 分别判断普通文件与目录，`size` 对普通文件为字节数 Int，对其他类型为 null，不存在或检查失败时报错。`os.listdir(path)` 返回逐次产生目录直属成员名称的 CFunction iterator，名称按 UTF-8 字节顺序排序，不依赖 Array；可直接用于 `for name in os.listdir(path)`，需要收集时也可显式传给 `array.from`。`os.mkdir(path)` 只创建一级目录，不递归创建父目录，并返回是否实际创建；`os.remove(path)` 只删除文件或空目录，并返回是否实际删除；`os.rename(source, destination)` 使用宿主文件系统的覆盖和跨卷语义，成功时无返回值。所有路径输入拒绝内含空字节的 String，具体权限、符号链接和错误行为仍由宿主文件系统决定。
+文件系统接口暂时也位于 `os`。`os.exists(path)` 返回 Bool；`os.stat(path)` 跟随符号链接并返回冻结对象，其 `isfile()` 和 `isdir()` 分别判断普通文件与目录，`size` 对普通文件为字节数 Int，对其他类型为 null，不存在或检查失败时报错。`os.listdir(path)` 返回逐次产生目录直属成员名称的 CFunction iterator，名称按 UTF-8 字节顺序排序，不依赖 Array；可直接用于 `for (name in os.listdir(path))`，需要收集时也可显式传给 `array.from`。`os.mkdir(path)` 只创建一级目录，不递归创建父目录，并返回是否实际创建；`os.remove(path)` 只删除文件或空目录，并返回是否实际删除；`os.rename(source, destination)` 使用宿主文件系统的覆盖和跨卷语义，成功时无返回值。所有路径输入拒绝内含空字节的 String，具体权限、符号链接和错误行为仍由宿主文件系统决定。
 
 纯路径接口不访问文件系统：`os.base(path)` 返回最后一个路径组件并保留扩展名，`os.dir(path)` 返回父路径，`os.ext(path)` 返回包含前导点的最后一个扩展名，`os.join(parts...)` 使用宿主首选分隔符连接至少一个 String，`os.separator` 是该分隔符的单字符 String。实现使用 C++17 `std::filesystem` 的 UTF-8 路径转换；返回值保持宿主路径风格，不额外做绝对化或词法规范化。
 
@@ -659,7 +659,7 @@ alang 的 Int 是有符号 64 位，因此 `bytes` 提供 `i64` 而不提供 `u6
 
 每个通过运行时标准入口创建的 Class 都有静态函数字段 `inherits`，用 `Child.inherits(Base)` 判断 Child 是否等于或派生自 Base；它只检查 Class 继承关系，不检查普通值。该字段是捕获所属 Class 的普通 CFunction，不接收隐式 receiver，参数必须是一个 Class。脚本定义、内置注册和嵌入 API 创建 Class 时都统一使用 `VM::make_class`，从而保证该字段存在；底层原生扩展也应使用此入口，而不是直接 `allocate<ClassObject>`。
 
-`src/stdlib/array.h` 提供可选的原生 Class `array`。裸 `VM` 不认识数组；宿主应在编译使用数组的脚本前显式执行 `register_array(vm)`，或通过 `register_standard_library(vm)` 加载当前实现的全部标准库，由扩展自行向 globals 注册类型，不修改 VM 实现。数组由 `array.create(values...)` 创建，初始元素按实参顺序保存，零参数时仍创建空数组；`array.from(iterable)` 依照统一迭代器协议把每轮第一个返回值收集到新数组。实例提供 `push(value)`、`extend(iterable)`、`pop()`、`set(index, value)`、`get(index)`、`size()`、`find(value)`、`find_if(predicate)`、`insert(index, value)`、`remove_at(index)`、`remove_if(predicate)`、`resize(size)`、`clear()`、`to_string()`、`sort([less])` 和 `sort_by(key)`。`push`、`extend`、`insert` 原地修改且不返回值；`extend` 接受任意 iterable，自身扩展自身时复制调用开始时的元素；`pop` 删除并返回末尾元素，空数组上调用会报错；`remove_at(index)` 按下标删除并返回指定元素；`remove_if(predicate)` 删除所有谓词为真的元素并返回删除数量。`find(value)` 使用 `==` 查找，`find`、`find_if` 都返回首个匹配元素的 0 基下标，未找到返回 `null`；predicate 接收一个元素，其第一个返回值按普通布尔转换规则处理，零返回值等价于 `null`。`find_if` 和 `remove_if` 的 predicate 及 `find` 的相等比较元方法不得改变数组长度。`insert` 的合法下标范围是 `0..size`，其余基于元素的下标要求是范围内的非负 `Int`。`set` 只替换已有元素，追加使用 `push`。`resize` 缩小时释放被移除的值，扩大时用 `null` 填充新位置。`to_string()` 返回 `[value1, value2]` 形式的浅层字符串，各元素使用与 `print` 相同的表示；嵌套 Array 暂不递归展开，后续可改为统一的字符串转换元方法。`sort()` 使用语言的 `<` 比较规则原地升序排列，`sort(less)` 则调用 `less(left, right)` 判断前者是否应排在后者之前，因此可以定义降序或其他顺序；`sort_by(key)` 先按原顺序对每个元素恰好调用一次 `key(value)`，缓存其第一个返回值，再使用这些 key 的 `<` 做排序，适合计算成本较高的映射。三种形式底层都使用 `std::stable_sort`，在比较规则或 key 下等价的元素保持原有先后顺序；key 函数不得改变数组长度。Array 自身实现 `==`、`<` 和 `<=` 元方法：相等比较要求长度相同且元素逐项 `==`，顺序比较逐项使用元素的 `<`，等价前缀之后由长度决定，因此 `!=`、`>` 和 `>=` 也自然获得字典序语义；与非 Array 比较是否相等为 `false`，顺序比较则报错。数组可保存任意 `Value`，变量复制数组时共享同一实例。Array 原生实现 `__iter`，所以可以直接写 `for value in arrayValue { ... }`；每次进入循环都会创建独立的 CFunction iterator closure，其 closed upvalue 保存目标 Array 和从 0 开始的当前下标，因此嵌套遍历互不干扰，数组中的真实 `null` 也会正常产出。`array.create` 与 `array.from` 是 Class 静态 CFunction 字段，不接收 receiver；其余操作是实例 method，VM 会把 Array Object 放入参数 0。原生实例沿用普通 Object 的成员分派，但由宿主派生的 `ArrayObject` 保存实际数据；`new array` 会在运行时报错，避免生成不带原生存储的普通 `ObjectInstance`。
+`src/stdlib/array.h` 提供可选的原生 Class `array`。裸 `VM` 不认识数组；宿主应在编译使用数组的脚本前显式执行 `register_array(vm)`，或通过 `register_standard_library(vm)` 加载当前实现的全部标准库，由扩展自行向 globals 注册类型，不修改 VM 实现。数组由 `array.create(values...)` 创建，初始元素按实参顺序保存，零参数时仍创建空数组；`array.from(iterable)` 依照统一迭代器协议把每轮第一个返回值收集到新数组。实例提供 `push(value)`、`extend(iterable)`、`pop()`、`set(index, value)`、`get(index)`、`size()`、`find(value)`、`find_if(predicate)`、`insert(index, value)`、`remove_at(index)`、`remove_if(predicate)`、`resize(size)`、`clear()`、`to_string()`、`sort([less])` 和 `sort_by(key)`。`push`、`extend`、`insert` 原地修改且不返回值；`extend` 接受任意 iterable，自身扩展自身时复制调用开始时的元素；`pop` 删除并返回末尾元素，空数组上调用会报错；`remove_at(index)` 按下标删除并返回指定元素；`remove_if(predicate)` 删除所有谓词为真的元素并返回删除数量。`find(value)` 使用 `==` 查找，`find`、`find_if` 都返回首个匹配元素的 0 基下标，未找到返回 `null`；predicate 接收一个元素，其第一个返回值按普通布尔转换规则处理，零返回值等价于 `null`。`find_if` 和 `remove_if` 的 predicate 及 `find` 的相等比较元方法不得改变数组长度。`insert` 的合法下标范围是 `0..size`，其余基于元素的下标要求是范围内的非负 `Int`。`set` 只替换已有元素，追加使用 `push`。`resize` 缩小时释放被移除的值，扩大时用 `null` 填充新位置。`to_string()` 返回 `[value1, value2]` 形式的浅层字符串，各元素使用与 `print` 相同的表示；嵌套 Array 暂不递归展开，后续可改为统一的字符串转换元方法。`sort()` 使用语言的 `<` 比较规则原地升序排列，`sort(less)` 则调用 `less(left, right)` 判断前者是否应排在后者之前，因此可以定义降序或其他顺序；`sort_by(key)` 先按原顺序对每个元素恰好调用一次 `key(value)`，缓存其第一个返回值，再使用这些 key 的 `<` 做排序，适合计算成本较高的映射。三种形式底层都使用 `std::stable_sort`，在比较规则或 key 下等价的元素保持原有先后顺序；key 函数不得改变数组长度。Array 自身实现 `==`、`<` 和 `<=` 元方法：相等比较要求长度相同且元素逐项 `==`，顺序比较逐项使用元素的 `<`，等价前缀之后由长度决定，因此 `!=`、`>` 和 `>=` 也自然获得字典序语义；与非 Array 比较是否相等为 `false`，顺序比较则报错。数组可保存任意 `Value`，变量复制数组时共享同一实例。Array 原生实现 `__iter`，所以可以直接写 `for (value in arrayValue) { ... }`；每次进入循环都会创建独立的 CFunction iterator closure，其 closed upvalue 保存目标 Array 和从 0 开始的当前下标，因此嵌套遍历互不干扰，数组中的真实 `null` 也会正常产出。`array.create` 与 `array.from` 是 Class 静态 CFunction 字段，不接收 receiver；其余操作是实例 method，VM 会把 Array Object 放入参数 0。原生实例沿用普通 Object 的成员分派，但由宿主派生的 `ArrayObject` 保存实际数据；`new array` 会在运行时报错，避免生成不带原生存储的普通 `ObjectInstance`。
 
 Array 的 `a[index]`/`a[index] = value` 通过原生 `__get/__set` 访问元素，编译器和 VM 不依赖 Array，也没有新增指令。Int key 必须在 `0..size-1`，负数和越界报错；写入不追加。非整数 key 保留普通动态字段语义（包括 Float key，`0.0` 不作为下标 0）。原始 fields/methods 仍优先：`object.raw_set(a, 0, value)` 可以显式建立遮蔽元素的字段，删除后恢复元素访问；`object.has/keys/items` 只处理这些 fields，不枚举 Array 元素。冻结 Array 会拒绝下标赋值，现有 `push/set/resize` 等原生方法仍按原先规则操作内部存储，`freeze` 不表示深度冻结原生容器。C++ 可在 `stdlib/array.h` 使用 `make_array(vm)`、`as_array(value)`，Bytes 的同等入口是 `make_bytes(vm, size, byte_order)`、`as_bytes(value)`；返回 Value 在跨后续 GC 分配前需显式保活。
 
@@ -789,7 +789,7 @@ Class 分开保存两类成员：`fields` 是从 Class 值本身访问的动态�
 
 ```al
 var record = {.name: 'alang', .optional: null}
-for key, value in object.items(record) {
+for (key, value in object.items(record)) {
     print(key)
     object.erase(record, key)
 }
@@ -836,7 +836,7 @@ Object field 可以保存任意 Value。字段与方法同名时字段优先；�
 每个 VM 默认注册一个不可 `new` 的 global Class `string`，提供以下静态函数：
 
 - `string.concat(values...)`：连接零个或多个 String，零参数返回空字符串；任何非 String 实参都会报错。语言不再提供 `..` 连接运算符，也不生成专用连接字节码；
-- `string.join(separator, values)`：使用 String `separator` 连接 iterable 依次产出的 String。它复用 `for ... in ...` 的 Function、`__iter` 和 `__call` 协议；一次迭代返回多个值时只使用第一个，零返回值结束，空 iterable 返回空字符串；
+- `string.join(separator, values)`：使用 String `separator` 连接 iterable 依次产出的 String。它复用 `for (... in ...)` 的 Function、`__iter` 和 `__call` 协议；一次迭代返回多个值时只使用第一个，零返回值结束，空 iterable 返回空字符串；
 - `string.format(format, values...)`：使用 `{0}`、`{1}` 等数字索引插入 Value 的普通文本表示；`{{` 和 `}}` 分别产生字面量花括号。非法占位符或参数不足时填入 `null`；未配对的花括号按字面量保留；
 - `string.from(value)`：使用与 `print` 相同的普通文本表示显式转换任意 Value；传入 String 时直接返回原值。
 

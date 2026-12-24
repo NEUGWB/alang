@@ -25,7 +25,7 @@ fun inspect(parameter) {
         expect_local(2, 'right', 22)
     }
 
-    for item in array.create(7) {
+    for (item in array.create(7)) {
         expect_local(2, 'item', 7)
     }
 

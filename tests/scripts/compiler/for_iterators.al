@@ -9,12 +9,12 @@ fun make_iterator(limit) {
     }
 }
 
-for alpha, beta in make_iterator(3) {
+for (alpha, beta in make_iterator(3)) {
     print(alpha)
     print(beta)
 }
 
-for item in make_iterator(2) {
+for (item in make_iterator(2)) {
     print(item)
 }
 
@@ -32,11 +32,11 @@ fun make_nullable_iterator() {
     }
 }
 
-for nullable in make_nullable_iterator() {
+for (nullable in make_nullable_iterator()) {
     print(nullable)
 }
 
-for first, second, third, fourth in make_iterator(1) {
+for (first, second, third, fourth in make_iterator(1)) {
     print(first)
     print(second)
     print(third)
@@ -44,7 +44,7 @@ for first, second, third, fourth in make_iterator(1) {
 }
 
 var total = 0
-for number in make_iterator(6) {
+for (number in make_iterator(6)) {
     if (number == 2) {
         continue
     }
@@ -67,7 +67,7 @@ BaseIterator.__call = fun(self) {
 class DerivedIterator extends BaseIterator {}
 var object_iterator = new DerivedIterator
 object_iterator.current = 0
-for arbitrary, companion in object_iterator {
+for (arbitrary, companion in object_iterator) {
     if (arbitrary == 1) {
         object_iterator.__call = fun(self) { return }
     }
@@ -94,25 +94,25 @@ ScriptIterable.__iter = fun(self) {
 var script_iterable = new ScriptIterable
 script_iterable.first = 4
 script_iterable.last = 6
-for script_value in script_iterable {
+for (script_value in script_iterable) {
     print(script_value)
 }
 print(iterator_factory_calls)
 
 var array_values = array.create('array-first', null, 'array-last')
-for array_value in array_values {
+for (array_value in array_values) {
     print(array_value)
 }
 
 var nested_values = array.create(1, 2)
 var nested_count = 0
-for outer in nested_values {
-    for inner in nested_values {
+for (outer in nested_values) {
+    for (inner in nested_values) {
         nested_count = nested_count + 1
     }
 }
 print(nested_count)
 
-for native_value in native_iterator {
+for (native_value in native_iterator) {
     print(native_value)
 }

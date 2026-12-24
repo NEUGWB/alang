@@ -1,6 +1,6 @@
 fun values(callbacks) {
     var result = array.create()
-    for callback in callbacks {
+    for (callback in callbacks) {
         result.push(callback())
     }
     return result.to_string()
@@ -9,7 +9,7 @@ fun values(callbacks) {
 # Normal iteration closes each binding before the next iterator call.
 {
     var callbacks = array.create()
-    for item in range(4) {
+    for (item in range(4)) {
         callbacks.push(fun() { return item })
         test_gc()
     }
@@ -21,7 +21,7 @@ fun values(callbacks) {
 {
     var readers = array.create()
     var writers = array.create()
-    for item in range(3) {
+    for (item in range(3)) {
         readers.push(fun() { return item })
         writers.push(fun(delta) { item = item + delta })
     }
@@ -32,7 +32,7 @@ fun values(callbacks) {
 
 {
     var callbacks = array.create()
-    for item in range(4) {
+    for (item in range(4)) {
         callbacks.push(fun() { return item })
         if (item == 1) {
             continue
@@ -44,7 +44,7 @@ fun values(callbacks) {
 
 {
     var callbacks = array.create()
-    for item in range(5) {
+    for (item in range(5)) {
         callbacks.push(fun() { return item })
         if (item == 2) {
             break
@@ -58,8 +58,8 @@ fun values(callbacks) {
 # Both levels of a nested loop, and multiple levels of nested closures.
 {
     var callbacks = array.create()
-    for outer in range(2) {
-        for inner in range(2) {
+    for (outer in range(2)) {
+        for (inner in range(2)) {
             callbacks.push(fun() { return outer * 10 + inner })
         }
     }
@@ -68,11 +68,11 @@ fun values(callbacks) {
 
 {
     var factories = array.create()
-    for item in range(3) {
+    for (item in range(3)) {
         factories.push(fun() { return fun() { return item } })
     }
     var callbacks = array.create()
-    for factory in factories {
+    for (factory in factories) {
         callbacks.push(factory())
     }
     factories.clear()
@@ -81,7 +81,7 @@ fun values(callbacks) {
 }
 
 fun leave_loop() {
-    for item in range(9, 12) {
+    for (item in range(9, 12)) {
         return fun() { return item }
     }
 }
@@ -93,7 +93,7 @@ print(returned())
 {
     var callbacks = array.create()
     var shared = 0
-    for item in range(3) {
+    for (item in range(3)) {
         callbacks.push(fun() { return shared })
         shared = shared + 1
     }
@@ -105,7 +105,7 @@ print(returned())
 {
     var source = array.create('first captured heap string', null, 'last captured heap string')
     var callbacks = array.create()
-    for item in source {
+    for (item in source) {
         callbacks.push(fun() { return item })
     }
     source.clear()
@@ -126,7 +126,7 @@ print(returned())
         return current
     }
     var callbacks = array.create()
-    for first, second in next {
+    for (first, second in next) {
         var local = string.format('{0}:{1}', first, second)
         callbacks.push(fun() { return string.format('{0}:{1}:{2}', first, second, local) })
         test_gc()
@@ -140,7 +140,7 @@ print(returned())
 {
     var callbacks = array.create()
     var worker = thread.create(fun() {
-        for item in range(2) {
+        for (item in range(2)) {
             callbacks.push(fun() { return item })
             yield
             item = item + 10

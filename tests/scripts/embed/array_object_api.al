@@ -118,13 +118,13 @@ source.d = 4
 source = null
 host_collect()
 var count = 0
-for name in keys {
+for (name in keys) {
     check(name == 'a' or name == 'b' or name == 'c')
     count = count + 1
 }
 check(count == 3)
 var restored = {}
-for name, value in items { restored[name] = value }
+for (name, value in items) { restored[name] = value }
 check(object.has(restored, 'a') and restored.a == null)
 check(restored.b == 2)
 check(restored.c == 'long value held by the iterator snapshot')
@@ -132,7 +132,7 @@ check(restored.c == 'long value held by the iterator snapshot')
 var object_keys = object.items({{}: {.data: 'retained through snapshot'}})
 host_collect()
 count = 0
-for name, value in object_keys {
+for (name, value in object_keys) {
     check(name is object)
     check(value.data == 'retained through snapshot')
     count = count + 1
@@ -140,15 +140,15 @@ for name, value in object_keys {
 check(count == 1)
 # A null key is a real result, not the zero-result end marker.
 count = 0
-for name, value in object.items({null: null}) {
+for (name, value in object.items({null: null})) {
     check(name == null and value == null)
     count = count + 1
 }
 check(count == 1)
 count = 0
-for name in object.keys({}) { count = count + 1 }
+for (name in object.keys({})) { count = count + 1 }
 check(count == 0)
-for name in object.keys(restored) {
+for (name in object.keys(restored)) {
     object.erase(restored, name)
     restored.new_field = 1
 }

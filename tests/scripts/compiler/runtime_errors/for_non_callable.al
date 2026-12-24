@@ -1,1 +1,1 @@
-for value in 42 {}
+for (value in 42) {}

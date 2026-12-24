@@ -33,7 +33,7 @@ print(first())
 print(second())
 
 var total = 0
-for value in range(6) {
+for (value in range(6)) {
     if (value == 2) {
         continue
     }
@@ -45,8 +45,8 @@ for value in range(6) {
 print(total)
 
 var nested_count = 0
-for outer in range(2) {
-    for inner in range(3) {
+for (outer in range(2)) {
+    for (inner in range(3)) {
         nested_count = nested_count + 1
     }
 }
@@ -57,20 +57,20 @@ fun make_iterator() {
     factory_calls = factory_calls + 1
     return range(2)
 }
-for item in make_iterator() {}
+for (item in make_iterator()) {}
 print(factory_calls)
 
 # The header sees the outer binding, and the loop variable does not escape.
 var shadow = range(3)
 var sum = 0
-for shadow in shadow {
+for (shadow in shadow) {
     sum = sum + shadow
 }
 print(sum)
 print(result_count(shadow()))
 
 var missing_count = 0
-for value, missing in range(2) {
+for (value, missing in range(2)) {
     if (missing == null) {
         missing_count = missing_count + 1
     }
