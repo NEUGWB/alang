@@ -230,7 +230,7 @@ int builtin_file_read(VM& vm) {
         return 0;
     }
 
-    Value result = Value::from_instance(vm.allocate<BytesObject>(type, size));
+    Value result = make_bytes(vm, size);
     auto root = vm.gc.root(result);
     BytesObject* bytes = static_cast<BytesObject*>(result.as_instance());
     const std::size_t count = size == 0 ? 0 : std::fread(bytes->data.data(), 1, bytes->data.size(), file->handle());

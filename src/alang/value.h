@@ -137,6 +137,7 @@ struct Value {
 private:
     friend class Stack;
     template <typename T, int MinimumCapacity> friend class SlotBuffer;
+    template <typename T> friend struct SlotBufferObject;
 
     // Stack allocates uninitialized Value arrays and only exposes slots below
     // its logical top. Keeping this constructor private prevents other code

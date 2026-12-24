@@ -6,11 +6,150 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
+#include <cstring>
 #include <limits>
+#include <new>
 #include <numeric>
 #include <stdexcept>
+#include <utility>
 
 namespace alang {
+
+Value& ArrayElements::operator[](std::size_t index) noexcept {
+    assert(index < size());
+    return buffer->data()[index];
+}
+
+const Value& ArrayElements::operator[](std::size_t index) const noexcept {
+    assert(index < size());
+    return buffer->data()[index];
+}
+
+Value& ArrayElements::at(std::size_t index) {
+    if (index >= size()) {
+        throw std::out_of_range("array element index out of range");
+    }
+    return (*this)[index];
+}
+
+const Value& ArrayElements::at(std::size_t index) const {
+    if (index >= size()) {
+        throw std::out_of_range("array element index out of range");
+    }
+    return (*this)[index];
+}
+
+Value& ArrayElements::back() noexcept {
+    assert(!empty());
+    return (*this)[size() - 1];
+}
+
+const Value& ArrayElements::back() const noexcept {
+    assert(!empty());
+    return (*this)[size() - 1];
+}
+
+void ArrayElements::reserve(std::size_t required) {
+    if (required <= capacity()) {
+        return;
+    }
+    auto owner_root = vm.gc.root(owner);
+    SlotBufferObject<Value>* replacement = vm.allocate_extra<SlotBufferObject<Value>>(
+        SlotBufferObject<Value>::extra_size(required), required);
+    const std::size_t count = size();
+    for (std::size_t index = 0; index < count; ++index) {
+        ::new (static_cast<void*>(replacement->data() + index)) Value((*this)[index]);
+    }
+    replacement->size = count;
+    buffer = replacement;
+}
+
+void ArrayElements::push_back(Value value) {
+    if (size() == capacity()) {
+        auto value_root = vm.gc.root(value);
+        constexpr std::size_t max_capacity = std::numeric_limits<std::size_t>::max() / sizeof(Value);
+        const std::size_t old_capacity = capacity();
+        if (old_capacity == max_capacity) {
+            throw std::bad_array_new_length();
+        }
+        const std::size_t next_capacity =
+            old_capacity == 0 ? 4 : (old_capacity > max_capacity / 2 ? max_capacity : old_capacity * 2);
+        reserve(next_capacity);
+    }
+    ::new (static_cast<void*>(buffer->data() + buffer->size)) Value(value);
+    ++buffer->size;
+}
+
+void ArrayElements::pop_back() noexcept {
+    assert(!empty());
+    --buffer->size;
+}
+
+void ArrayElements::resize(std::size_t requested, Value fill) {
+    if (requested > capacity()) {
+        auto fill_root = vm.gc.root(fill);
+        reserve(requested);
+    }
+    if (buffer == nullptr) {
+        return;
+    }
+    while (buffer->size < requested) {
+        ::new (static_cast<void*>(buffer->data() + buffer->size)) Value(fill);
+        ++buffer->size;
+    }
+    buffer->size = requested;
+}
+
+void ArrayElements::clear() noexcept {
+    if (buffer != nullptr) {
+        buffer->size = 0;
+    }
+}
+
+void ArrayElements::insert(std::size_t index, Value value) {
+    assert(index <= size());
+    auto value_root = vm.gc.root(value);
+    const std::size_t old_size = size();
+    push_back(Value::null());
+    if (index < old_size) {
+        std::memmove(buffer->data() + index + 1, buffer->data() + index, (old_size - index) * sizeof(Value));
+    }
+    buffer->data()[index] = value;
+}
+
+void ArrayElements::erase(std::size_t first, std::size_t last) noexcept {
+    assert(first <= last && last <= size());
+    if (first == last) {
+        return;
+    }
+    std::memmove(buffer->data() + first, buffer->data() + last, (size() - last) * sizeof(Value));
+    buffer->size -= last - first;
+}
+
+void ArrayElements::assign(const ArrayElements& source) {
+    assert(&vm == &source.vm);
+    if (this == &source) {
+        return;
+    }
+    if (source.empty()) {
+        buffer = nullptr;
+        return;
+    }
+    auto owner_root = vm.gc.root(owner);
+    auto source_root = vm.gc.root(source.owner);
+    SlotBufferObject<Value>* replacement = vm.allocate_extra<SlotBufferObject<Value>>(
+        SlotBufferObject<Value>::extra_size(source.size()), source.size());
+    for (std::size_t index = 0; index < source.size(); ++index) {
+        ::new (static_cast<void*>(replacement->data() + index)) Value(source[index]);
+    }
+    replacement->size = source.size();
+    buffer = replacement;
+}
+
+void ArrayElements::swap(ArrayElements& other) noexcept {
+    assert(&vm == &other.vm);
+    std::swap(buffer, other.buffer);
+}
 
 void ArrayObject::push(const Value& value) { elements.push_back(value); }
 
@@ -22,9 +161,7 @@ void ArrayObject::clear() noexcept { elements.clear(); }
 
 void ArrayObject::trace(GarbageCollector& collector) {
     ObjectInstance::trace(collector);
-    for (const Value& element : elements) {
-        collector.mark(element);
-    }
+    collector.mark(elements.storage());
 }
 
 ArrayObject* as_array(const Value& value) noexcept {
@@ -36,7 +173,7 @@ Value make_array(VM& vm) {
     if (type == nullptr || !type->is_class()) {
         throw std::logic_error("array class is not registered");
     }
-    return Value::from_instance(vm.allocate<ArrayObject>(type->as_class()));
+    return Value::from_instance(vm.allocate<ArrayObject>(vm, type->as_class()));
 }
 
 namespace {
@@ -624,7 +761,7 @@ int builtin_array_insert(VM& vm) {
         return 0;
     }
     const Value value = thread.stack.local(2);
-    array->elements.insert(array->elements.begin() + static_cast<std::size_t>(index), value);
+    array->elements.insert(static_cast<std::size_t>(index), value);
     return 0;
 }
 
@@ -643,7 +780,7 @@ int builtin_array_remove_at(VM& vm) {
         return 0;
     }
     const Value result = array->elements[index];
-    array->elements.erase(array->elements.begin() + index);
+    array->elements.erase(index, index + 1);
     thread.stack.set_local(0, result);
     return 1;
 }
@@ -687,7 +824,7 @@ int builtin_array_remove_if(VM& vm) {
         }
         ++write_index;
     }
-    array->elements.erase(array->elements.begin() + write_index, array->elements.end());
+    array->elements.erase(write_index, array->elements.size());
     thread.stack.set_local(0, Value(static_cast<std::int64_t>(removed_indices.size())));
     return 1;
 }
@@ -801,27 +938,29 @@ int builtin_array_sort(VM& vm) {
         return 0;
     }
 
-    Value sorted_value = Value::from_instance(vm.allocate<ArrayObject>(array->class_value));
+    Value sorted_value = Value::from_instance(vm.allocate<ArrayObject>(vm, array->class_value));
     auto sorted_root = vm.gc.root(sorted_value);
     ArrayObject* sorted = dynamic_cast<ArrayObject*>(sorted_value.as_instance());
     assert(sorted != nullptr);
-    sorted->elements = array->elements;
+    sorted->elements.assign(array->elements);
     try {
-        std::stable_sort(sorted->elements.begin(), sorted->elements.end(),
-            [&vm, has_comparator, comparator](const Value& left, const Value& right) {
-                bool result = false;
-                if (has_comparator) {
-                    if (!call_sort_comparator(vm, comparator, left, right, result)) {
+        if (sorted->elements.size() > 1) {
+            std::stable_sort(sorted->elements.begin(), sorted->elements.end(),
+                [&vm, has_comparator, comparator](const Value& left, const Value& right) {
+                    bool result = false;
+                    if (has_comparator) {
+                        if (!call_sort_comparator(vm, comparator, left, right, result)) {
+                            throw ArraySortError{};
+                        }
+                        return result;
+                    }
+                    Value comparison = Value::null();
+                    if (!vm.compare(Op::Lt, left, right, comparison)) {
                         throw ArraySortError{};
                     }
-                    return result;
-                }
-                Value comparison = Value::null();
-                if (!vm.compare(Op::Lt, left, right, comparison)) {
-                    throw ArraySortError{};
-                }
-                return comparison.as_bool();
-            });
+                    return comparison.as_bool();
+                });
+        }
     } catch (const ArraySortError&) {
         return 0;
     }
@@ -845,12 +984,12 @@ int builtin_array_sort_by(VM& vm) {
         return 0;
     }
 
-    Value values_value = Value::from_instance(vm.allocate<ArrayObject>(array->class_value));
+    Value values_value = Value::from_instance(vm.allocate<ArrayObject>(vm, array->class_value));
     auto values_root = vm.gc.root(values_value);
     ArrayObject* values = static_cast<ArrayObject*>(values_value.as_instance());
-    values->elements = array->elements;
+    values->elements.assign(array->elements);
 
-    Value keys_value = Value::from_instance(vm.allocate<ArrayObject>(array->class_value));
+    Value keys_value = Value::from_instance(vm.allocate<ArrayObject>(vm, array->class_value));
     auto keys_root = vm.gc.root(keys_value);
     ArrayObject* keys = static_cast<ArrayObject*>(keys_value.as_instance());
     keys->elements.reserve(values->elements.size());
@@ -881,12 +1020,14 @@ int builtin_array_sort_by(VM& vm) {
         return 0;
     }
 
-    std::vector<Value> sorted_elements;
-    sorted_elements.reserve(values->elements.size());
+    Value sorted_value = Value::from_instance(vm.allocate<ArrayObject>(vm, array->class_value));
+    auto sorted_root = vm.gc.root(sorted_value);
+    ArrayObject* sorted = static_cast<ArrayObject*>(sorted_value.as_instance());
+    sorted->elements.reserve(values->elements.size());
     for (const std::size_t index : order) {
-        sorted_elements.push_back(values->elements[index]);
+        sorted->elements.push_back(values->elements[index]);
     }
-    array->elements.swap(sorted_elements);
+    array->elements.swap(sorted->elements);
     return 0;
 }
 

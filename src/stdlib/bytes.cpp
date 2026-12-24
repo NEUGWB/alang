@@ -12,6 +12,35 @@
 #include <string_view>
 
 namespace alang {
+void ByteElements::resize(std::size_t requested) {
+    const std::size_t previous_size = size();
+    if (requested > capacity()) {
+        auto owner_root = vm.gc.root(owner);
+        const std::size_t old_capacity = capacity();
+        const std::size_t max_capacity = std::numeric_limits<std::size_t>::max();
+        const std::size_t doubled = old_capacity > max_capacity / 2 ? max_capacity : old_capacity * 2;
+        const std::size_t next_capacity = std::max(requested, doubled);
+        SlotBufferObject<std::uint8_t>* replacement = vm.allocate_extra<SlotBufferObject<std::uint8_t>>(
+            SlotBufferObject<std::uint8_t>::extra_size(next_capacity), next_capacity);
+        if (previous_size != 0) {
+            std::memcpy(replacement->data(), data(), previous_size);
+        }
+        replacement->size = previous_size;
+        buffer = replacement;
+    }
+    if (requested > previous_size) {
+        std::memset(data() + previous_size, 0, requested - previous_size);
+    }
+    if (buffer != nullptr) {
+        buffer->size = requested;
+    }
+}
+
+void BytesObject::trace(GarbageCollector& collector) {
+    ObjectInstance::trace(collector);
+    collector.mark(data.storage());
+}
+
 ByteOrder native_byte_order() noexcept {
     const std::uint16_t value = 1;
     std::uint8_t first_byte = 0;
@@ -31,7 +60,9 @@ Value make_bytes(VM& vm, std::size_t size, ByteOrder byte_order) {
     if (byte_order != ByteOrder::Little && byte_order != ByteOrder::Big) {
         throw std::invalid_argument("invalid byte order");
     }
-    return Value::from_instance(vm.allocate<BytesObject>(type->as_class(), size, byte_order));
+    BytesObject* object = vm.allocate<BytesObject>(vm, type->as_class(), byte_order);
+    object->data.resize(size);
+    return Value::from_instance(object);
 }
 
 namespace {
@@ -395,7 +426,9 @@ int builtin_bytes_from_string(VM& vm) {
     if (bytes == nullptr) {
         return 0;
     }
-    std::copy(source.begin(), source.end(), bytes->data.begin());
+    if (!source.empty()) {
+        std::copy(source.begin(), source.end(), bytes->data.begin());
+    }
     thread.stack.set_local(0, result);
     return 1;
 }

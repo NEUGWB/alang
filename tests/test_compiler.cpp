@@ -1676,6 +1676,61 @@ static void test_builtin_array_methods() {
                               }));
 }
 
+static void test_array_gc_backed_storage() {
+    VM vm;
+    register_array(vm);
+    SlotBufferObject<Value>* final_buffer = nullptr;
+    ArrayObject* array = nullptr;
+    {
+        const Value array_value = make_array(vm);
+        auto array_root = vm.gc.root(array_value);
+        array = as_array(array_value);
+        assert(array != nullptr && array->elements.storage() == nullptr);
+
+        const std::size_t bytes_before_buffer = vm.gc.allocated_bytes();
+        array->push(Value(1));
+        SlotBufferObject<Value>* first_buffer = array->elements.storage();
+        assert(first_buffer != nullptr && first_buffer->capacity == 4);
+        assert(first_buffer->gc_size == sizeof(SlotBufferObject<Value>) + 3 * sizeof(Value));
+        assert(vm.gc.allocated_bytes() == bytes_before_buffer + first_buffer->gc_size);
+        assert(vm.gc.owns(first_buffer));
+
+        vm.gc.set_next_collection(0);
+        array->push(vm.make_string("a live string inside the array"));
+        array->push(Value(2));
+        array->push(Value(3));
+        array->push(vm.make_string("a removable string inside the array"));
+        final_buffer = array->elements.storage();
+        assert(final_buffer != first_buffer && final_buffer->capacity == 8);
+        assert(final_buffer->gc_size == sizeof(SlotBufferObject<Value>) + 7 * sizeof(Value));
+        vm.gc.collect();
+        assert(!vm.gc.owns(first_buffer));
+        assert(array->elements[1].as_string_view() == "a live string inside the array");
+        assert(array->elements[4].as_string_view() == "a removable string inside the array");
+
+        Object* removed = array->elements[4].as_object();
+        array->resize(2);
+        vm.gc.collect();
+        assert(!vm.gc.owns(removed));
+        Object* live = array->elements[1].as_object();
+        array->clear();
+        vm.gc.collect();
+        assert(!vm.gc.owns(live));
+        assert(vm.gc.owns(final_buffer));
+        array->push(Value(9));
+        assert(array->elements[0].as_int() == 9);
+    }
+    vm.gc.collect();
+    assert(!vm.gc.owns(array));
+    assert(!vm.gc.owns(final_buffer));
+
+    StdoutCapture output(vm);
+    assert(dofile(vm, "compiler/array_gc_storage.al"));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{
+                                  "[a, bb, ccc]", "[a, bb, ccc]", "inserted value", "[a, bb, ccc]"}));
+}
+
 static void test_builtin_bytes() {
     VM vm;
     StdoutCapture output(vm);
@@ -1743,6 +1798,48 @@ static void test_builtin_bytes() {
                                   "true",
                                   "true",
                               }));
+}
+
+static void test_bytes_gc_backed_storage() {
+    VM vm;
+    register_bytes(vm);
+    SlotBufferObject<std::uint8_t>* final_buffer = nullptr;
+    BytesObject* bytes = nullptr;
+    {
+        const Value bytes_value = make_bytes(vm, 3);
+        auto bytes_root = vm.gc.root(bytes_value);
+        bytes = as_bytes(bytes_value);
+        assert(bytes != nullptr);
+        SlotBufferObject<std::uint8_t>* first_buffer = bytes->data.storage();
+        assert(first_buffer != nullptr && first_buffer->capacity == 3);
+        assert(first_buffer->gc_size == sizeof(SlotBufferObject<std::uint8_t>) + 2);
+        assert(vm.gc.owns(first_buffer));
+        assert(bytes->data[0] == 0 && bytes->data[1] == 0 && bytes->data[2] == 0);
+
+        bytes->data[0] = 42;
+        bytes->data[2] = 99;
+        vm.gc.set_next_collection(0);
+        bytes->data.resize(9);
+        final_buffer = bytes->data.storage();
+        assert(final_buffer != first_buffer && final_buffer->capacity == 9);
+        assert(bytes->data[0] == 42 && bytes->data[2] == 99);
+        for (std::size_t index = 3; index < 9; ++index) {
+            assert(bytes->data[index] == 0);
+        }
+        vm.gc.collect();
+        assert(!vm.gc.owns(first_buffer));
+        assert(vm.gc.owns(final_buffer));
+
+        bytes->data.resize(1);
+        bytes->data.resize(4);
+        assert(bytes->data[0] == 42);
+        assert(bytes->data[1] == 0 && bytes->data[2] == 0 && bytes->data[3] == 0);
+        bytes->data.clear();
+        assert(bytes->data.empty());
+    }
+    vm.gc.collect();
+    assert(!vm.gc.owns(bytes));
+    assert(!vm.gc.owns(final_buffer));
 }
 
 static void test_builtin_io() {
@@ -2864,7 +2961,9 @@ int main() {
     test_builtin_print();
     test_builtin_array();
     test_builtin_array_methods();
+    test_array_gc_backed_storage();
     test_builtin_bytes();
+    test_bytes_gc_backed_storage();
     test_builtin_io();
     test_io_closed_file_error();
     test_io_gc_closes_owned_files();
