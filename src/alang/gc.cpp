@@ -41,6 +41,16 @@ void GarbageCollector::collect_if_needed(std::size_t allocation_size) {
         return;
     }
     collect();
+
+    // A single large allocation can exceed the threshold even after a sweep.
+    // Reserve headroom for the incoming object now, so the next small
+    // allocation does not immediately trigger another full collection.
+    const std::size_t maximum = std::numeric_limits<std::size_t>::max();
+    const std::size_t projected_live =
+        allocation_size > maximum - allocated_byte_count ? maximum : allocated_byte_count + allocation_size;
+    if (projected_live >= collection_threshold) {
+        collection_threshold = projected_live > maximum / 2 ? maximum : projected_live * 2;
+    }
 }
 
 void GarbageCollector::collect() {

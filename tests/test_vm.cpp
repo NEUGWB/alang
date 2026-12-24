@@ -61,6 +61,23 @@ static void test_gc_threshold_and_global() {
     assert(vm.current_thread()->stack.at(0).as_string_view() == "alive");
 }
 
+static void test_gc_large_allocation_threshold() {
+    VM vm;
+    vm.gc.collect();
+    constexpr std::size_t initial_threshold = 1024 * 1024;
+    vm.gc.set_next_collection(initial_threshold);
+
+    const Value large = vm.make_string(std::string(initial_threshold * 3, 'x'));
+    auto large_root = vm.gc.root(large);
+    const std::size_t threshold = vm.gc.next_collection();
+    assert(threshold >= vm.gc.allocated_bytes() + sizeof(PlainObject));
+
+    // Without the incoming-allocation adjustment, this allocation collects
+    // again despite no objects becoming unreachable in between.
+    vm.allocate<PlainObject>();
+    assert(vm.gc.next_collection() == threshold);
+}
+
 static void test_slot_buffer_storage() {
     SlotBuffer<int, 2> slots;
     assert(slots.empty());
@@ -763,6 +780,7 @@ static void test_unreachable_suspended_thread_cycle_is_collected() {
 
 int main() {
     test_gc_threshold_and_global();
+    test_gc_large_allocation_threshold();
     test_slot_buffer_storage();
     test_stack_storage();
     test_instruction_layout();

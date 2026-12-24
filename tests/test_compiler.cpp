@@ -2886,6 +2886,24 @@ static void assert_compile_error(std::string_view filename, std::string_view exp
     assert(failed);
 }
 
+static void test_algorithm_correctness() {
+    const auto check = [](std::string_view filename, const std::vector<std::string>& expected) {
+        VM vm;
+        register_standard_library(vm);
+        StdoutCapture output(vm);
+        assert(dofile(vm, filename));
+        assert(vm.current_thread()->error.empty());
+        assert(output.lines() == expected);
+    };
+
+    check("compiler/algorithms_number_theory.al", {"6", "23", "37", "168", "76127", "1"});
+    check("compiler/algorithms_numeric.al", {"true", "true", "true", "true", "true"});
+    check("compiler/algorithms_sort.al", {"[-5, -1, 0, 2, 3, 3, 9, 9]", "true", "[9, -1, 9, 3, 0, -5, 2, 3]"});
+    check("compiler/algorithms_recursion.al", {"true", "55", "6765", "4"});
+    check("compiler/algorithms_matrix.al", {"58", "64", "139", "154"});
+    check("compiler/algorithms_string_search.al", {"10", "2", "null", "0", "null", "true"});
+}
+
 static void test_compile_errors() {
     assert_compile_error("compiler/compile_errors/assign_undefined.al");
     assert_compile_error("compiler/compile_errors/redeclare_variable.al");
@@ -2962,6 +2980,7 @@ int main() {
     test_builtin_array();
     test_builtin_array_methods();
     test_array_gc_backed_storage();
+    test_algorithm_correctness();
     test_builtin_bytes();
     test_bytes_gc_backed_storage();
     test_builtin_io();
