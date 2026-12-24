@@ -38,6 +38,10 @@ static CompiledUnit& compiled_unit(VM& vm, int slot) {
     return *unit;
 }
 
+template <typename T> static std::vector<T> copied(const T* values, std::size_t count) {
+    return count == 0 ? std::vector<T>{} : std::vector<T>(values, values + count);
+}
+
 static void assert_nested_runtime_trace(std::string_view trace, std::string_view source_name) {
     const std::string prefix(source_name);
     assert(trace.find(prefix + ":2: division by zero") == 0);
@@ -239,8 +243,9 @@ static void test_block_scopes_and_closed_upvalues() {
     CompiledUnit& unit = compiled_unit(vm, chunk);
 
     std::size_t close_count = 0;
-    for (const FunctionPrototype& prototype : unit.function_prototypes) {
-        for (const Instruction instruction : prototype.code) {
+    for (const RuntimeFunctionPrototype& prototype :
+        copied(unit.function_prototypes, unit.function_prototype_count)) {
+        for (const Instruction instruction : copied(prototype.code, prototype.code_size)) {
             if (GET_OP(instruction) == Op::CloseUpvalues)
                 ++close_count;
         }
@@ -289,8 +294,9 @@ while (true) {
 )")
             .parse_program());
     CompiledUnit& no_capture_unit = compiled_unit(no_capture_vm, no_capture_chunk);
-    for (const FunctionPrototype& prototype : no_capture_unit.function_prototypes) {
-        for (const Instruction instruction : prototype.code) {
+    for (const RuntimeFunctionPrototype& prototype :
+        copied(no_capture_unit.function_prototypes, no_capture_unit.function_prototype_count)) {
+        for (const Instruction instruction : copied(prototype.code, prototype.code_size)) {
             assert(GET_OP(instruction) != Op::CloseUpvalues);
         }
     }
@@ -307,8 +313,9 @@ return identity(42)
 )")
             .parse_program());
     CompiledUnit& plain_unit = compiled_unit(plain_vm, plain_chunk);
-    for (const FunctionPrototype& prototype : plain_unit.function_prototypes) {
-        for (const Instruction instruction : prototype.code) {
+    for (const RuntimeFunctionPrototype& prototype :
+        copied(plain_unit.function_prototypes, plain_unit.function_prototype_count)) {
+        for (const Instruction instruction : copied(prototype.code, prototype.code_size)) {
             assert(GET_OP(instruction) != Op::CloseUpvalues);
         }
     }
@@ -330,13 +337,14 @@ return choose(true)
 
     bool found_deferred_close = false;
     CompiledUnit& captured_unit = compiled_unit(captured_vm, captured_chunk);
-    for (const FunctionPrototype& prototype : captured_unit.function_prototypes) {
-        for (const Instruction instruction : prototype.code) {
+    for (const RuntimeFunctionPrototype& prototype :
+        copied(captured_unit.function_prototypes, captured_unit.function_prototype_count)) {
+        for (const Instruction instruction : copied(prototype.code, prototype.code_size)) {
             if (GET_OP(instruction) != Op::Jump) {
                 continue;
             }
             const std::size_t target = static_cast<std::size_t>(GET_Ax(instruction));
-            if (target + 1 < prototype.code.size() && GET_OP(prototype.code[target]) == Op::CloseUpvalues &&
+            if (target + 1 < prototype.code_size && GET_OP(prototype.code[target]) == Op::CloseUpvalues &&
                 GET_OP(prototype.code[target + 1]) == Op::ReturnValue) {
                 found_deferred_close = true;
             }
@@ -499,9 +507,9 @@ static void test_target_registers_and_constant_reuse() {
     VM expression_vm;
     Compiler expression_compiler(expression_vm);
     const int expression_chunk = expression_compiler.compile(Parser("return 1 + 2").parse_program());
-    const FunctionPrototype& expression_function =
+    const RuntimeFunctionPrototype& expression_function =
         compiled_unit(expression_vm, expression_chunk).function_prototypes[0];
-    for (const Instruction instruction : expression_function.code) {
+    for (const Instruction instruction : copied(expression_function.code, expression_function.code_size)) {
         assert(GET_OP(instruction) != Op::Move);
     }
     assert(expression_vm.call(expression_chunk));
@@ -528,21 +536,23 @@ return integer1 + integer2
 )")
             .parse_program());
 
-    const FunctionPrototype& constants_function = compiled_unit(constants_vm, constants_chunk).function_prototypes[0];
+    const RuntimeFunctionPrototype& constants_function =
+        compiled_unit(constants_vm, constants_chunk).function_prototypes[0];
     int null_constants = 0;
     int small_integer_constants = 0;
     int large_integer_constants = 0;
     int float_constants = 0;
     int short_string_constants = 0;
     int long_string_constants = 0;
-    for (const Value& constant : constants_function.constants) {
-        null_constants += constant.is_null() ? 1 : 0;
+    for (std::size_t i = 0; i < constants_function.constant_count; ++i) {
+        const Value& constant = constants_function.constants[i];
+        null_constants += constant.is_null() && constants_function.constant_strings[i] == nullptr ? 1 : 0;
         small_integer_constants += constant.is_int() && constant.as_int() == 1 ? 1 : 0;
         large_integer_constants += constant.is_int() && constant.as_int() == 70000 ? 1 : 0;
         float_constants += constant.is_float() && constant.as_float() == 1.5 ? 1 : 0;
         short_string_constants += constant.is_string() && constant.as_string_view() == "same" ? 1 : 0;
-        long_string_constants +=
-            constant.is_string() && constant.as_string_view() == "a repeated string constant" ? 1 : 0;
+        const RuntimeStringLiteral* literal = constants_function.constant_strings[i];
+        long_string_constants += literal != nullptr && literal->view() == "a repeated string constant" ? 1 : 0;
     }
     assert(null_constants == 1);
     assert(small_integer_constants == 0);
@@ -550,21 +560,64 @@ return integer1 + integer2
     assert(float_constants == 1);
     assert(short_string_constants == 1);
     assert(long_string_constants == 1);
-    assert(constants_function.constants.size() == 5);
+    assert(constants_function.constant_count == 5);
     const std::size_t load_one_count =
-        static_cast<std::size_t>(std::count_if(constants_function.code.begin(), constants_function.code.end(),
+        static_cast<std::size_t>(std::count_if(constants_function.code, constants_function.code + constants_function.code_size,
             [](Instruction instruction) { return GET_OP(instruction) == Op::LoadInt && GET_Bx(instruction) == 1; }));
     assert(load_one_count == 4);
-    assert(std::count_if(constants_function.code.begin(), constants_function.code.end(),
+    assert(std::count_if(constants_function.code, constants_function.code + constants_function.code_size,
                [](Instruction instruction) { return GET_OP(instruction) == Op::Sub; }) == 1);
-    assert(std::count_if(constants_function.code.begin(), constants_function.code.end(),
+    assert(std::count_if(constants_function.code, constants_function.code + constants_function.code_size,
                [](Instruction instruction) { return GET_OP(instruction) == Op::Le; }) == 1);
-    // 一个堆字符串常量、一个堆 local 调试名称、CompiledUnit 和 chunk closure；重复常量不会额外分配。
+    // Builder 的堆字符串等待 GC；运行期 unit 只持有自身的字符串池和 closure。
     assert(constants_vm.gc.object_count() == permanent_objects + 4);
+    constants_vm.gc.collect();
+    assert(constants_vm.gc.object_count() == permanent_objects + 2);
+    const CompiledUnit& packed = compiled_unit(constants_vm, constants_chunk);
+    const RuntimeFunctionPrototype& packed_root = packed.function_prototypes[0];
+    const auto packed_long = std::find_if(packed_root.constant_strings,
+        packed_root.constant_strings + packed_root.constant_count,
+        [](const RuntimeStringLiteral* item) {
+            return item != nullptr && item->view() == "a repeated string constant";
+        });
+    assert(packed_long != packed_root.constant_strings + packed_root.constant_count);
+    assert(packed_root.promoted_strings[packed_long - packed_root.constant_strings] == nullptr);
 
     assert(constants_vm.call(constants_chunk));
     assert(constants_vm.current_thread()->error.empty());
     assert(constants_vm.current_thread()->stack.local(constants_chunk).as_int() == 2);
+}
+
+static void test_packed_string_escape() {
+    VM vm;
+    vm.gc.set_next_collection(0);
+    const int chunk = vm.loadstring("return 'a long literal returned after its compiled unit is collected'");
+    const CompiledUnit* unit = &compiled_unit(vm, chunk);
+    const auto inside_unit = [unit](const void* pointer) {
+        const auto address = reinterpret_cast<std::uintptr_t>(pointer);
+        const auto begin = reinterpret_cast<std::uintptr_t>(unit);
+        return address >= begin && address - begin < unit->gc_size;
+    };
+    const RuntimeFunctionPrototype& prototype = unit->function_prototypes[0];
+    assert(inside_unit(unit->source_name));
+    assert(inside_unit(unit->function_prototypes));
+    assert(inside_unit(prototype.code));
+    assert(inside_unit(prototype.lines));
+    assert(inside_unit(prototype.constants));
+    assert(inside_unit(prototype.constant_strings));
+    const auto literal = std::find_if(prototype.constant_strings,
+        prototype.constant_strings + prototype.constant_count,
+        [](const RuntimeStringLiteral* item) { return item != nullptr; });
+    assert(literal != prototype.constant_strings + prototype.constant_count);
+    assert(inside_unit(*literal));
+    assert(vm.call(chunk));
+    const Value escaped = vm.current_thread()->stack.at(chunk);
+    assert(escaped.as_string_view() == "a long literal returned after its compiled unit is collected");
+    vm.gc.collect();
+    assert(!vm.gc.owns(unit));
+    assert(vm.gc.owns(escaped.as_object()));
+    assert(vm.current_thread()->stack.at(chunk).as_string_view() ==
+           "a long literal returned after its compiled unit is collected");
 }
 
 static void test_while_break_and_continue() {
@@ -686,8 +739,9 @@ static void test_range() {
     register_range(no_capture_vm);
     Compiler compiler(no_capture_vm);
     const int chunk = loadfile(compiler, "compiler/range_no_capture.al");
-    for (const FunctionPrototype& prototype : compiled_unit(no_capture_vm, chunk).function_prototypes) {
-        for (const Instruction instruction : prototype.code) {
+    const CompiledUnit& unit = compiled_unit(no_capture_vm, chunk);
+    for (const RuntimeFunctionPrototype& prototype : copied(unit.function_prototypes, unit.function_prototype_count)) {
+        for (const Instruction instruction : copied(prototype.code, prototype.code_size)) {
             assert(GET_OP(instruction) != Op::CloseUpvalues);
         }
     }
@@ -793,8 +847,8 @@ static void test_function_definition_and_call() {
     const ClosureObject* add = vm.current_thread()->stack.local(add_slot).as_closure();
     const std::uint64_t add_entry = add->entry;
     assert(add->unit != nullptr);
-    assert(add->function < add->unit->function_prototypes.size());
-    assert(add_entry < add->unit->function_prototypes[add->function].code.size());
+    assert(add->function < add->unit->function_prototype_count);
+    assert(add_entry < add->unit->function_prototypes[add->function].code_size);
     const std::vector<std::string> expected = {
         "function@" + std::to_string(add_entry),
         "42",
@@ -922,15 +976,16 @@ return a, b, c, d, e
     bool found_multiple_result_call = false;
     bool found_zero_return = false;
     bool found_one_return = false;
-    for (const FunctionPrototype& prototype : compiled_unit(vm, chunk).function_prototypes) {
-        for (std::size_t i = 0; i < prototype.code.size(); ++i) {
+    const CompiledUnit& unit = compiled_unit(vm, chunk);
+    for (const RuntimeFunctionPrototype& prototype : copied(unit.function_prototypes, unit.function_prototype_count)) {
+        for (std::size_t i = 0; i < prototype.code_size; ++i) {
             const Op op = GET_OP(prototype.code[i]);
             if (op == Op::CallValue || op == Op::CallValueVararg || op == Op::CallMember ||
                 op == Op::CallMemberVararg) {
                 found_value_call = found_value_call || op == Op::CallValue;
                 found_value_vararg = found_value_vararg || op == Op::CallValueVararg;
                 found_member_vararg = found_member_vararg || op == Op::CallMemberVararg;
-                assert(i + 1 < prototype.code.size());
+                assert(i + 1 < prototype.code_size);
                 assert(GET_OP(prototype.code[i + 1]) == Op::AdjustResults);
                 assert(GET_A(prototype.code[i]) == GET_A(prototype.code[i + 1]));
                 const int result_count = GET_B(prototype.code[i + 1]);
@@ -1136,8 +1191,9 @@ static void test_class_and_object_runtime() {
     const int second_slot = class_slot + 2;
 
     std::size_t member_call_count = 0;
-    for (const FunctionPrototype& prototype : compiled_unit(vm, class_slot).function_prototypes) {
-        for (std::size_t i = 0; i < prototype.code.size(); ++i) {
+    const CompiledUnit& unit = compiled_unit(vm, class_slot);
+    for (const RuntimeFunctionPrototype& prototype : copied(unit.function_prototypes, unit.function_prototype_count)) {
+        for (std::size_t i = 0; i < prototype.code_size; ++i) {
             const Instruction instruction = prototype.code[i];
             if (GET_OP(instruction) != Op::CallMember && GET_OP(instruction) != Op::CallMemberVararg)
                 continue;
@@ -1203,10 +1259,10 @@ item.use(1)
 item.use(1, 2)
 )")
             .parse_program());
-    const FunctionPrototype& prototype = compiled_unit(vm, chunk).function_prototypes.front();
+    const RuntimeFunctionPrototype& prototype = compiled_unit(vm, chunk).function_prototypes[0];
 
     std::vector<int> argument_counts;
-    for (std::size_t i = 0; i < prototype.code.size(); ++i) {
+    for (std::size_t i = 0; i < prototype.code_size; ++i) {
         const Instruction instruction = prototype.code[i];
         if (GET_OP(instruction) != Op::CallMember) {
             continue;
@@ -1221,7 +1277,7 @@ item.use(1, 2)
     assert((argument_counts == std::vector<int>{0, 1, 2}));
 
     const std::size_t use_constants =
-        static_cast<std::size_t>(std::count_if(prototype.constants.begin(), prototype.constants.end(),
+        static_cast<std::size_t>(std::count_if(prototype.constants, prototype.constants + prototype.constant_count,
             [](const Value& value) { return value.is_string() && value.as_string_view() == "use"; }));
     assert(use_constants == 1);
 }
@@ -1540,7 +1596,8 @@ static void test_vm_globals() {
     const int chunk_slot = loadfile(compiler, "compiler/globals.al");
 
     bool has_get_global = false;
-    for (const Instruction instruction : compiled_unit(vm, chunk_slot).function_prototypes[0].code) {
+    const RuntimeFunctionPrototype& prototype = compiled_unit(vm, chunk_slot).function_prototypes[0];
+    for (const Instruction instruction : copied(prototype.code, prototype.code_size)) {
         has_get_global = has_get_global || GET_OP(instruction) == Op::GetGlobalConst;
     }
     assert(has_get_global);
@@ -2156,14 +2213,15 @@ static void test_debug_locals() {
     Compiler compiler(vm);
     const int slot = loadfile(compiler, "compiler/debug_locals.al");
     CompiledUnit& unit = compiled_unit(vm, slot);
-    const auto inspect = std::find_if(unit.function_prototypes.begin(), unit.function_prototypes.end(),
-        [](const FunctionPrototype& prototype) { return prototype.name.view() == "inspect"; });
-    assert(inspect != unit.function_prototypes.end());
-    const auto left = std::find_if(inspect->locals.begin(), inspect->locals.end(),
-        [](const LocalDebugInfo& local) { return local.name.view() == "left"; });
-    const auto right = std::find_if(inspect->locals.begin(), inspect->locals.end(),
-        [](const LocalDebugInfo& local) { return local.name.view() == "right"; });
-    assert(left != inspect->locals.end() && right != inspect->locals.end());
+    const auto inspect = std::find_if(unit.function_prototypes,
+        unit.function_prototypes + unit.function_prototype_count,
+        [](const RuntimeFunctionPrototype& prototype) { return std::string_view(prototype.name) == "inspect"; });
+    assert(inspect != unit.function_prototypes + unit.function_prototype_count);
+    const auto left = std::find_if(inspect->locals, inspect->locals + inspect->local_count,
+        [](const RuntimeLocalDebugInfo& local) { return std::string_view(local.name) == "left"; });
+    const auto right = std::find_if(inspect->locals, inspect->locals + inspect->local_count,
+        [](const RuntimeLocalDebugInfo& local) { return std::string_view(local.name) == "right"; });
+    assert(left != inspect->locals + inspect->local_count && right != inspect->locals + inspect->local_count);
     assert(left->slot == right->slot);
     assert(left->end_pc <= right->start_pc);
     assert(left->scope_depth == right->scope_depth);
@@ -2613,16 +2671,16 @@ return fun() { return choose(true) + repeat(0) }
             .parse_program());
     CompiledUnit* unit = vm.current_thread()->stack.at(chunk).as_closure()->unit;
     assert(unit != nullptr);
-    assert(unit->function_prototypes.size() == 4);
-    assert(unit->function_prototypes[0].name.empty());
-    assert(unit->function_prototypes[1].name == "choose");
-    assert(unit->function_prototypes[2].name == "repeat");
-    assert(unit->function_prototypes[3].name.empty());
-    for (const FunctionPrototype& prototype : unit->function_prototypes) {
-        for (const Instruction instruction : prototype.code) {
+    assert(unit->function_prototype_count == 4);
+    assert(std::string_view(unit->function_prototypes[0].name).empty());
+    assert(std::string_view(unit->function_prototypes[1].name) == "choose");
+    assert(std::string_view(unit->function_prototypes[2].name) == "repeat");
+    assert(std::string_view(unit->function_prototypes[3].name).empty());
+    for (const RuntimeFunctionPrototype& prototype : copied(unit->function_prototypes, unit->function_prototype_count)) {
+        for (const Instruction instruction : copied(prototype.code, prototype.code_size)) {
             const Op op = GET_OP(instruction);
             if (op == Op::Jump) {
-                assert(static_cast<std::size_t>(GET_Ax(instruction)) < prototype.code.size());
+                assert(static_cast<std::size_t>(GET_Ax(instruction)) < prototype.code_size);
             }
         }
     }
@@ -2632,8 +2690,8 @@ return fun() { return choose(true) + repeat(0) }
     assert(vm.current_thread()->stack.at(chunk).as_closure()->unit == unit);
     vm.gc.collect();
     assert(vm.current_thread()->stack.at(chunk).as_closure()->unit == unit);
-    assert(unit->function_prototypes[1].name == "choose");
-    assert(unit->function_prototypes[2].name == "repeat");
+    assert(std::string_view(unit->function_prototypes[1].name) == "choose");
+    assert(std::string_view(unit->function_prototypes[2].name) == "repeat");
     assert(vm.call(chunk));
     assert(vm.current_thread()->stack.at(chunk).as_int() == 4);
 
@@ -2647,14 +2705,14 @@ return Retained
 )")
             .parse_program());
     CompiledUnit* class_unit = class_vm.current_thread()->stack.at(class_chunk).as_closure()->unit;
-    assert(class_unit->function_prototypes[1].name == "Retained.value");
+    assert(std::string_view(class_unit->function_prototypes[1].name) == "Retained.value");
     assert(class_vm.call(class_chunk));
     assert(class_vm.current_thread()->stack.at(class_chunk).is_class());
     ClosureObject* method = class_vm.current_thread()->stack.at(class_chunk).as_class()->find_method("value");
     assert(method != nullptr);
     assert(method->unit == class_unit);
     class_vm.gc.collect();
-    assert(class_unit->function_prototypes[1].name == "Retained.value");
+    assert(std::string_view(class_unit->function_prototypes[1].name) == "Retained.value");
     method = class_vm.current_thread()->stack.at(class_chunk).as_class()->find_method("value");
     assert(method != nullptr);
     assert(method->unit == class_unit);
@@ -2664,17 +2722,18 @@ static void test_source_locations_and_loadstring_names() {
     VM vm;
     const int first = vm.loadstring("return 1");
     CompiledUnit& first_unit = compiled_unit(vm, first);
-    assert(first_unit.source_name == "<dostring:1>");
-    for (const FunctionPrototype& prototype : first_unit.function_prototypes) {
-        assert(prototype.lines.size() == prototype.code.size());
+    assert(std::string_view(first_unit.source_name) == "<dostring:1>");
+    for (const RuntimeFunctionPrototype& prototype :
+        copied(first_unit.function_prototypes, first_unit.function_prototype_count)) {
+        assert(prototype.line_count == prototype.code_size);
     }
     vm.current_thread()->stack.truncate(0);
 
     const int second = vm.loadstring("var value = 1\nreturn value");
     CompiledUnit& second_unit = compiled_unit(vm, second);
-    assert(second_unit.source_name == "<dostring:2>");
-    assert(std::find(second_unit.function_prototypes[0].lines.begin(), second_unit.function_prototypes[0].lines.end(),
-               std::uint32_t{2}) != second_unit.function_prototypes[0].lines.end());
+    assert(std::string_view(second_unit.source_name) == "<dostring:2>");
+    const RuntimeFunctionPrototype& root = second_unit.function_prototypes[0];
+    assert(std::find(root.lines, root.lines + root.line_count, std::uint32_t{2}) != root.lines + root.line_count);
     assert(vm.call(second));
     vm.current_thread()->stack.truncate(0);
 
@@ -2688,7 +2747,8 @@ static void test_source_locations_and_loadstring_names() {
     const std::filesystem::path file =
         std::filesystem::path(__FILE__).parent_path() / "scripts" / "compiler" / "loader_target.al";
     const int loaded_file = vm.loadfile(file.string());
-    assert(compiled_unit(vm, loaded_file).source_name == std::filesystem::weakly_canonical(file).string());
+    assert(std::string_view(compiled_unit(vm, loaded_file).source_name) ==
+           std::filesystem::weakly_canonical(file).string());
 
     const std::filesystem::path trace_file =
         std::filesystem::path(__FILE__).parent_path() / "scripts" / "compiler" / "runtime_trace.al";
@@ -2696,9 +2756,9 @@ static void test_source_locations_and_loadstring_names() {
     VM trace_vm;
     const int trace_chunk = trace_vm.loadfile(trace_file.string());
     const CompiledUnit& trace_unit = compiled_unit(trace_vm, trace_chunk);
-    assert(trace_unit.function_prototypes[1].name == "leaf");
-    assert(trace_unit.function_prototypes[2].name == "middle");
-    assert(trace_unit.function_prototypes[3].name == "outer");
+    assert(std::string_view(trace_unit.function_prototypes[1].name) == "leaf");
+    assert(std::string_view(trace_unit.function_prototypes[2].name) == "middle");
+    assert(std::string_view(trace_unit.function_prototypes[3].name) == "outer");
     assert(!trace_vm.call(trace_chunk));
     assert_nested_runtime_trace(trace_vm.current_thread()->error.get()->trace_text(),
         std::filesystem::weakly_canonical(trace_file).string());
@@ -2935,6 +2995,7 @@ int main() {
     test_runtime_error_unwind_closes_upvalues();
     test_register_reuse();
     test_target_registers_and_constant_reuse();
+    test_packed_string_escape();
     test_while_break_and_continue();
     test_nested_while();
     test_for_iterators();

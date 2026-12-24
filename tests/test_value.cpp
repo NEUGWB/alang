@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <stdexcept>
 #include <type_traits>
 
 using namespace alang;
@@ -89,6 +90,48 @@ static void test_pointer_width_storage() {
     assert(vm.read_upvalue(*closure->upvalues[2]).as_string_view() == "pointer width captured string");
 }
 
+static void test_gc_allocation_lifetime() {
+    struct CheckedObject final : Object {
+        explicit CheckedObject(int& destroyed) : destroyed(destroyed) {}
+        ~CheckedObject() override { ++destroyed; }
+        int& destroyed;
+    };
+    struct CheckedExtraObject final : Object {
+        explicit CheckedExtraObject(int& destroyed) : destroyed(destroyed) {}
+        ~CheckedExtraObject() override { ++destroyed; }
+        int& destroyed;
+        char data[1];
+    };
+    struct ThrowingObject final : Object {
+        ThrowingObject() { throw std::runtime_error("constructor failed"); }
+    };
+
+    VM vm;
+    vm.gc.collect();
+    const std::size_t initial_count = vm.gc.object_count();
+    const std::size_t initial_bytes = vm.gc.allocated_bytes();
+    int destroyed = 0;
+    vm.allocate<CheckedObject>(destroyed);
+    CheckedExtraObject* extra = vm.allocate_extra<CheckedExtraObject>(16, destroyed);
+    assert(extra->gc_size == sizeof(CheckedExtraObject) + 16);
+    try {
+        vm.allocate<ThrowingObject>();
+        assert(false);
+    } catch (const std::runtime_error&) {
+        assert(vm.gc.object_count() == initial_count + 2);
+    }
+    try {
+        vm.allocate_extra<ThrowingObject>(16);
+        assert(false);
+    } catch (const std::runtime_error&) {
+        assert(vm.gc.object_count() == initial_count + 2);
+    }
+    vm.gc.collect();
+    assert(destroyed == 2);
+    assert(vm.gc.object_count() == initial_count);
+    assert(vm.gc.allocated_bytes() == initial_bytes);
+}
+
 static void print_layout() {
     printf("sizeof(void*) = %zu, sizeof(size_t) = %zu, sizeof(CFunction) = %zu\n", sizeof(void*), sizeof(std::size_t),
         sizeof(CFunction));
@@ -148,6 +191,7 @@ int main() {
 
     test_value_type_flags();
     test_pointer_width_storage();
+    test_gc_allocation_lifetime();
 
     VM vm;
     // ---- 基本值；Function 指向 GC 管理的闭包对象 ----

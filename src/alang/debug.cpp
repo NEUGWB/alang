@@ -14,7 +14,7 @@
 namespace alang {
 namespace {
 
-bool local_is_visible(const LocalDebugInfo& local, std::size_t pc) noexcept {
+bool local_is_visible(const RuntimeLocalDebugInfo& local, std::size_t pc) noexcept {
     return local.start_pc <= pc && pc < local.end_pc;
 }
 
@@ -29,8 +29,8 @@ std::string_view trim(std::string_view value) noexcept {
 }
 
 std::uint32_t frame_line(const DebugFrameView& frame) noexcept {
-    const FunctionPrototype* function = frame.prototype();
-    return function != nullptr && frame.pc() < function->lines.size() ? function->lines[frame.pc()] : 0;
+    const RuntimeFunctionPrototype* function = frame.prototype();
+    return function != nullptr && frame.pc() < function->line_count ? function->lines[frame.pc()] : 0;
 }
 
 std::size_t bytecode_frame_depth(const Thread& thread) noexcept {
@@ -189,7 +189,8 @@ std::size_t DebugFrameView::local_count() const noexcept {
         return 0;
     }
     std::size_t count = 0;
-    for (const LocalDebugInfo& local : function->locals) {
+    for (std::size_t i = 0; i < function->local_count; ++i) {
+        const RuntimeLocalDebugInfo& local = function->locals[i];
         if (local_is_visible(local, instruction)) {
             ++count;
         }
@@ -201,7 +202,8 @@ bool DebugFrameView::get_local(std::size_t index, StringValue& name, Value& valu
     if (stack == nullptr || function == nullptr) {
         return false;
     }
-    for (const LocalDebugInfo& local : function->locals) {
+    for (std::size_t i = 0; i < function->local_count; ++i) {
+        const RuntimeLocalDebugInfo& local = function->locals[i];
         if (!local_is_visible(local, instruction)) {
             continue;
         }
@@ -209,7 +211,7 @@ bool DebugFrameView::get_local(std::size_t index, StringValue& name, Value& valu
             --index;
             continue;
         }
-        name = local.name;
+        name = owner->make_string_value(local.name);
         value = stack->at(frame_base + static_cast<int>(local.slot));
         return true;
     }
@@ -220,11 +222,11 @@ std::size_t DebugFrameView::upvalue_count() const noexcept {
     if (closure_value == nullptr || function == nullptr) {
         return 0;
     }
-    return function->upvalues.size();
+    return function->upvalue_count;
 }
 
 bool DebugFrameView::get_upvalue(std::size_t index, StringValue& name, Value& value) const {
-    if (closure_value == nullptr || function == nullptr || index >= function->upvalues.size() ||
+    if (closure_value == nullptr || function == nullptr || index >= function->upvalue_count ||
         index >= closure_value->upvalue_count) {
         return false;
     }
@@ -232,7 +234,7 @@ bool DebugFrameView::get_upvalue(std::size_t index, StringValue& name, Value& va
     if (upvalue == nullptr) {
         return false;
     }
-    name = function->upvalues[index].name;
+    name = owner->make_string_value(function->upvalues[index].name);
     value = upvalue->is_open() ? upvalue->open.thread->stack.at(static_cast<int>(upvalue->open.stack_index))
                                : upvalue->closed;
     return true;
@@ -254,10 +256,11 @@ bool get_debug_frame(const Thread& thread, std::size_t level, DebugFrameView& re
         const int frame_base = frame_index + 1 == frames.size() ? thread.stack.fp : frames[frame_index + 1].old_fp;
         const int pc = frame_index + 1 == frames.size() ? thread.ip : frames[frame_index + 1].ret_ip - 1;
         if (pc < 0 ||
-            static_cast<std::size_t>(pc) >= closure->unit->function_prototypes[closure->function].code.size()) {
+            static_cast<std::size_t>(pc) >= closure->unit->function_prototypes[closure->function].code_size) {
             return false;
         }
         result.stack = &thread.stack;
+        result.owner = thread.owner;
         result.closure_value = closure;
         result.function = &closure->unit->function_prototypes[closure->function];
         result.instruction = static_cast<std::size_t>(pc);
@@ -309,7 +312,7 @@ void Debugger::on_instruction(VM& vm, Thread& thread) {
     previous_pc = frame.pc();
     previous_line = line;
 
-    const std::string_view source = frame.unit()->source_name.view();
+    const std::string_view source = frame.unit()->source_name;
     const bool breakpoint_hit = new_line && line != 0 && has_breakpoint(source, line);
     const bool step_hit = should_stop_for_step(thread, frame);
     if (!stop_at_entry && !breakpoint_hit && !step_hit) {
@@ -451,14 +454,14 @@ void Debugger::prompt(VM& vm, Thread& thread, const DebugFrameView& frame, bool 
 }
 
 void Debugger::print_location(const DebugFrameView& frame, bool breakpoint_hit) const {
-    write_format("%s at %s:%u", breakpoint_hit ? "Breakpoint" : "Stopped", frame.unit()->source_name.c_str(),
+    write_format("%s at %s:%u", breakpoint_hit ? "Breakpoint" : "Stopped", frame.unit()->source_name,
         static_cast<unsigned>(frame_line(frame)));
     const ClosureObject* closure = frame.closure();
-    const FunctionPrototype* function = frame.prototype();
+    const RuntimeFunctionPrototype* function = frame.prototype();
     if (closure != nullptr && closure->function == 0) {
         write_format(" in chunk (pc %zu)\n", frame.pc());
-    } else if (function != nullptr && !function->name.empty()) {
-        write_format(" in function '%s' (pc %zu)\n", function->name.c_str(), frame.pc());
+    } else if (function != nullptr && function->name[0] != '\0') {
+        write_format(" in function '%s' (pc %zu)\n", function->name, frame.pc());
     } else {
         write_format(" in anonymous function #%zu (pc %zu)\n", closure == nullptr ? 0 : closure->function, frame.pc());
     }
@@ -531,7 +534,7 @@ void Debugger::toggle_breakpoint(const DebugFrameView& frame, std::string_view a
         return;
     }
 
-    std::string source(frame.unit()->source_name.view());
+    std::string source(frame.unit()->source_name);
     std::string_view line_text = argument;
     const std::size_t colon = argument.rfind(':');
     if (colon != std::string_view::npos) {

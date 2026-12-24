@@ -251,7 +251,7 @@ private:
 
     VM& vm;
     static constexpr std::string_view REPL_ENVIRONMENT_LOCAL = "@repl_environment";
-    CompiledUnit* active_unit{nullptr};
+    CompiledUnitBuilder* active_unit{nullptr};
     FunctionContext* active_context{nullptr};
     ReplState* repl_state{nullptr};
     std::unordered_set<std::string> pending_repl_variables;

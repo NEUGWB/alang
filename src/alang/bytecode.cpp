@@ -126,15 +126,17 @@ const char* op_name(Op op) {
     return "?";
 }
 
-static void dump_function(const FunctionPrototype& prototype, std::size_t function, std::FILE* output) {
-    std::fprintf(output, "\n=== P%zu constants (%zu) ===\n", function, prototype.constants.size());
-    for (std::size_t i = 0; i < prototype.constants.size(); ++i) {
-        const std::string text = value_text(prototype.constants[i]);
+static void dump_function(const RuntimeFunctionPrototype& prototype, std::size_t function, std::FILE* output) {
+    std::fprintf(output, "\n=== P%zu constants (%zu) ===\n", function, prototype.constant_count);
+    for (std::size_t i = 0; i < prototype.constant_count; ++i) {
+        const RuntimeStringLiteral* literal = prototype.constant_strings[i];
+        const std::string text = literal != nullptr ? "\"" + std::string(literal->view()) + "\""
+                                                    : value_text(prototype.constants[i]);
         std::fprintf(output, "K%-3zu %s\n", i, text.c_str());
     }
 
-    std::fprintf(output, "\n=== P%zu bytecode (%zu instructions) ===\n", function, prototype.code.size());
-    for (std::size_t pc = 0; pc < prototype.code.size(); ++pc) {
+    std::fprintf(output, "\n=== P%zu bytecode (%zu instructions) ===\n", function, prototype.code_size);
+    for (std::size_t pc = 0; pc < prototype.code_size; ++pc) {
         const Instruction instruction = prototype.code[pc];
         const Op op = GET_OP(instruction);
         const int a = GET_A(instruction);
@@ -142,7 +144,7 @@ static void dump_function(const FunctionPrototype& prototype, std::size_t functi
         const int c = GET_C(instruction);
         const int bx = GET_Bx(instruction);
         const int ax = GET_Ax(instruction);
-        const unsigned line = pc < prototype.lines.size() ? prototype.lines[pc] : 0;
+        const unsigned line = pc < prototype.line_count ? prototype.lines[pc] : 0;
         std::fprintf(output, "%04zu  %08X  line=%-5u %-17s ", pc, static_cast<unsigned>(instruction), line,
             op_name(op));
 
@@ -276,31 +278,33 @@ static void dump_function(const FunctionPrototype& prototype, std::size_t functi
 }
 
 void dump_bytecode(const CompiledUnit& unit, std::FILE* output) {
-    std::fprintf(output, "=== source %s ===\n", unit.source_name.empty() ? "<unknown>" : unit.source_name.c_str());
-    std::fprintf(output, "=== function prototypes (%zu) ===\n", unit.function_prototypes.size());
-    for (std::size_t i = 0; i < unit.function_prototypes.size(); ++i) {
-        const FunctionPrototype& prototype = unit.function_prototypes[i];
-        const char* name = prototype.name.empty() ? (i == 0 ? "<chunk>" : "<anonymous>") : prototype.name.c_str();
+    std::fprintf(output, "=== source %s ===\n", unit.source_name[0] == '\0' ? "<unknown>" : unit.source_name);
+    std::fprintf(output, "=== function prototypes (%zu) ===\n", unit.function_prototype_count);
+    for (std::size_t i = 0; i < unit.function_prototype_count; ++i) {
+        const RuntimeFunctionPrototype& prototype = unit.function_prototypes[i];
+        const char* name = prototype.name[0] == '\0' ? (i == 0 ? "<chunk>" : "<anonymous>") : prototype.name;
         std::fprintf(output, "P%-3zu name=%s entry=%llu arity=%zu stack=%zu variadic=%s upvalues=%zu code=%zu", i, name,
             static_cast<unsigned long long>(prototype.entry), prototype.arity, prototype.stack_size,
-            prototype.variadic ? "true" : "false", prototype.upvalues.size(), prototype.code.size());
-        for (const UpvalueDescriptor& upvalue : prototype.upvalues) {
+            prototype.variadic ? "true" : "false", prototype.upvalue_count, prototype.code_size);
+        for (std::size_t j = 0; j < prototype.upvalue_count; ++j) {
+            const RuntimeUpvalueDescriptor& upvalue = prototype.upvalues[j];
             std::fprintf(output, " [%s:%u:%s]", upvalue.from_local ? "local" : "upvalue",
-                static_cast<unsigned>(upvalue.index), upvalue.name.empty() ? "?" : upvalue.name.c_str());
+                static_cast<unsigned>(upvalue.index), upvalue.name[0] == '\0' ? "?" : upvalue.name);
         }
         std::fputc('\n', output);
     }
 
-    std::fprintf(output, "\n=== class prototypes (%zu) ===\n", unit.class_prototypes.size());
-    for (std::size_t i = 0; i < unit.class_prototypes.size(); ++i) {
-        const ClassPrototype& prototype = unit.class_prototypes[i];
-        std::fprintf(output, "C%-3zu name=%s methods=%zu\n", i, prototype.name.c_str(), prototype.methods.size());
-        for (const ClassMethodPrototype& method : prototype.methods) {
-            std::fprintf(output, "      method %s prototype=%zu\n", method.name.c_str(), method.function_prototype);
+    std::fprintf(output, "\n=== class prototypes (%zu) ===\n", unit.class_prototype_count);
+    for (std::size_t i = 0; i < unit.class_prototype_count; ++i) {
+        const RuntimeClassPrototype& prototype = unit.class_prototypes[i];
+        std::fprintf(output, "C%-3zu name=%s methods=%zu\n", i, prototype.name, prototype.method_count);
+        for (std::size_t j = 0; j < prototype.method_count; ++j) {
+            const RuntimeClassMethodPrototype& method = prototype.methods[j];
+            std::fprintf(output, "      method %s prototype=%zu\n", method.name, method.function_prototype);
         }
     }
 
-    for (std::size_t i = 0; i < unit.function_prototypes.size(); ++i) {
+    for (std::size_t i = 0; i < unit.function_prototype_count; ++i) {
         dump_function(unit.function_prototypes[i], i, output);
     }
     std::fputc('\n', output);

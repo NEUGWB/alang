@@ -14,17 +14,17 @@ template <typename EmitBody> int Compiler::compile_chunk(std::string_view source
     current_line = 1;
     last_source_line = 1;
 
-    CompiledUnit* compiled = vm.allocate<CompiledUnit>();
-    auto compiled_root = vm.gc.root(compiled);
-    compiled->source_name = vm.make_string_value(source_name);
-    active_unit = compiled;
-    FunctionPrototype& prototype = compiled->function_prototypes.front();
+    CompiledUnitBuilder builder;
+    active_unit = &builder;
+    vm.compiling_unit = &builder;
+    FunctionPrototype& prototype = builder.function_prototypes.front();
     prototype.arity = repl_state == nullptr ? 0 : 1;
     prototype.variadic = true;
     FunctionContext root(nullptr, true, 0);
     root.variadic = true;
     active_context = &root;
     try {
+        builder.source_name = vm.make_string_value(source_name);
         if (repl_state != nullptr) {
             const int environment = allocate_local_register();
             root.scopes.front().locals.emplace(std::string(REPL_ENVIRONMENT_LOCAL), environment);
@@ -34,16 +34,21 @@ template <typename EmitBody> int Compiler::compile_chunk(std::string_view source
         finalize_returns();
         close_function_debug_info();
         prototype.stack_size = static_cast<std::size_t>(root.max_register_top);
+        CompiledUnit* compiled = vm.pack_compiled_unit(builder);
+        auto compiled_root = vm.gc.root(compiled);
         active_context = nullptr;
         active_unit = nullptr;
+        vm.compiling_unit = nullptr;
         return vm.push_compiled_closure(compiled, 0);
     } catch (const CompileError& error) {
         active_context = nullptr;
         active_unit = nullptr;
+        vm.compiling_unit = nullptr;
         throw CompileError(std::string(source_name) + ":" + std::to_string(last_source_line) + ": " + error.what());
     } catch (...) {
         active_context = nullptr;
         active_unit = nullptr;
+        vm.compiling_unit = nullptr;
         throw;
     }
 }

@@ -41,13 +41,10 @@ public:
     template <typename T, typename... Args>
     typename std::enable_if<std::is_base_of<Object, T>::value, T*>::type allocate(Args&&... args) {
         collect_if_needed(sizeof(T));
-
-        T* object = new T(std::forward<Args>(args)...);
-        return track(object, sizeof(T));
+        return track(construct<T>(sizeof(T), std::forward<Args>(args)...), sizeof(T));
     }
 
-    // Allocate an Object together with fixed-size trailing storage. T must
-    // provide operator new(size_t, size_t) and the matching delete overloads.
+    // Allocate an Object together with fixed-size trailing storage.
     template <typename T, typename... Args>
     typename std::enable_if<std::is_base_of<Object, T>::value, T*>::type allocate_extra(std::size_t extra_size,
         Args&&... args) {
@@ -58,8 +55,7 @@ public:
         const std::size_t allocation_size = sizeof(T) + extra_size;
         collect_if_needed(allocation_size);
 
-        T* object = new (extra_size) T(std::forward<Args>(args)...);
-        return track(object, allocation_size);
+        return track(construct<T>(allocation_size, std::forward<Args>(args)...), allocation_size);
     }
 
     RootGuard root(Object* object) { return RootGuard(*this, object); }
@@ -84,13 +80,25 @@ private:
     static constexpr std::size_t INITIAL_THRESHOLD = 1024 * 1024;
 
     void collect_if_needed(std::size_t allocation_size);
+    static void destroy(Object* object) noexcept;
+
+    template <typename T, typename... Args> static T* construct(std::size_t allocation_size, Args&&... args) {
+        static_assert(alignof(T) <= alignof(std::max_align_t), "GC allocation requires fundamental alignment");
+        void* storage = ::operator new(allocation_size);
+        try {
+            return ::new (storage) T(std::forward<Args>(args)...);
+        } catch (...) {
+            ::operator delete(storage);
+            throw;
+        }
+    }
 
     template <typename T> T* track(T* object, std::size_t allocation_size) {
         object->gc_size = allocation_size;
         try {
             objects.push_back(object);
         } catch (...) {
-            delete object;
+            destroy(object);
             throw;
         }
         allocated_byte_count += allocation_size;

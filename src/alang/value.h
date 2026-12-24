@@ -111,12 +111,6 @@ struct StringObject final : Object {
         data[length] = '\0';
     }
 
-    static void* operator new(std::size_t size, std::size_t extra_size) { return ::operator new(size + extra_size); }
-
-    static void operator delete(void* pointer) noexcept { ::operator delete(pointer); }
-
-    static void operator delete(void* pointer, std::size_t) noexcept { ::operator delete(pointer); }
-
     std::string_view view() const noexcept { return {data, length}; }
 };
 
@@ -637,12 +631,6 @@ struct ClosureObject final : Object {
         }
         return (count - 1) * sizeof(UpvalueObject*);
     }
-
-    static void* operator new(std::size_t size, std::size_t extra_size) { return ::operator new(size + extra_size); }
-
-    static void operator delete(void* pointer) noexcept { ::operator delete(pointer); }
-
-    static void operator delete(void* pointer, std::size_t) noexcept { ::operator delete(pointer); }
 
     bool is_bytecode() const noexcept { return kind == Kind::Bytecode; }
     bool is_c_function() const noexcept { return kind == Kind::CFunction; }

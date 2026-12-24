@@ -41,9 +41,11 @@ Value bool_eval(const Value& value, const char*& out_error);
 struct VM {
     friend class GarbageCollector;
     friend class CallResult;
+    friend class Compiler;
 
     // Declared before every root container so it is destroyed last.
     GarbageCollector gc;
+    CompiledUnitBuilder host_builder;
     CompiledUnit* host_unit;
     // Handwritten bytecode uses a permanent unit. Source compilation creates
     // a separate garbage-collected unit for every chunk.
@@ -66,6 +68,8 @@ struct VM {
     Thread* main_thread{nullptr};
 
 private:
+    const CompiledUnitBuilder* compiling_unit{nullptr};
+    void refresh_host_unit();
     Thread* active_thread{nullptr};
     std::vector<const Value*> host_roots;
     std::vector<Value> retained_host_values;
@@ -145,9 +149,9 @@ public:
 
     StringValue make_string_value(std::string_view string);
 
-    Value make_function(std::uint64_t entry, std::size_t arity = 0, bool variadic = false) {
-        return Value::from_function(allocate_extra<ClosureObject>(0, host_unit, 0, entry, arity, variadic, 0));
-    }
+    Value make_function(std::uint64_t entry, std::size_t arity = 0, bool variadic = false);
+
+    CompiledUnit* pack_compiled_unit(const CompiledUnitBuilder& builder);
 
     Value make_function(CompiledUnit* unit, std::size_t function, std::uint64_t entry = 0);
 
@@ -194,7 +198,7 @@ public:
 
     ErrorObject* make_error(const Thread& thread, std::string_view message);
 
-    void attach_error_trace(ErrorObject& error, const Thread& thread, int instruction) const;
+    void attach_error_trace(ErrorObject& error, const Thread& thread, int instruction);
 
     bool is_error(const Value& value) const noexcept;
 

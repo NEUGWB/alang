@@ -58,27 +58,29 @@ struct SourceLocation {
 };
 
 bool source_location(const CompiledUnit* unit, std::size_t function, int instruction, SourceLocation& result) {
-    if (unit == nullptr || function >= unit->function_prototypes.size() || instruction < 0) {
+    if (unit == nullptr || function >= unit->function_prototype_count || instruction < 0) {
         return false;
     }
-    const FunctionPrototype& prototype = unit->function_prototypes[function];
+    const RuntimeFunctionPrototype& prototype = unit->function_prototypes[function];
     const std::size_t pc = static_cast<std::size_t>(instruction);
-    if (pc >= prototype.lines.size() || prototype.lines[pc] == 0 || unit->source_name.empty()) {
+    if (pc >= prototype.line_count || prototype.lines[pc] == 0 || unit->source_name[0] == '\0') {
         return false;
     }
-    result = {unit->source_name.view(), prototype.lines[pc]};
+    result = {unit->source_name, prototype.lines[pc]};
     return true;
 }
 
-bool append_error_source_frame(ErrorObject& error, const CompiledUnit* unit, std::size_t function, int instruction) {
+bool append_error_source_frame(
+    VM& vm, ErrorObject& error, const CompiledUnit* unit, std::size_t function, int instruction) {
     SourceLocation location;
     if (!source_location(unit, function, instruction, location)) {
         return false;
     }
     ErrorFrame frame;
     frame.kind = function == 0 ? ErrorFrameKind::Chunk : ErrorFrameKind::Function;
-    frame.source = unit->source_name;
-    frame.function = unit->function_prototypes[function].name;
+    frame.source = vm.make_string_value(unit->source_name);
+    auto source_root = vm.gc.root(frame.source.as_value());
+    frame.function = vm.make_string_value(unit->function_prototypes[function].name);
     frame.line = location.line;
     frame.function_index = static_cast<std::uint32_t>(function);
     error.frames.push_back(frame);
@@ -95,8 +97,8 @@ void append_error_c_function_frame(ErrorObject& error, const ClosureObject* clos
     error.frames.push_back(frame);
 }
 
-bool append_error_source_frame(ErrorObject& error, const ClosureObject* closure, int instruction) {
-    return closure != nullptr && append_error_source_frame(error, closure->unit, closure->function, instruction);
+bool append_error_source_frame(VM& vm, ErrorObject& error, const ClosureObject* closure, int instruction) {
+    return closure != nullptr && append_error_source_frame(vm, error, closure->unit, closure->function, instruction);
 }
 
 bool source_location(const ClosureObject* closure, int instruction, SourceLocation& result) {
@@ -531,9 +533,10 @@ int builtin_call(VM& vm) {
 }
 
 VM::VM()
-    : gc(*this), host_unit(gc.allocate<CompiledUnit>()), code(host_unit->function_prototypes.front().code),
-      constants(host_unit->function_prototypes.front().constants), function_prototypes(host_unit->function_prototypes),
-      class_prototypes(host_unit->class_prototypes) {
+    : gc(*this), host_unit(nullptr), code(host_builder.function_prototypes.front().code),
+      constants(host_builder.function_prototypes.front().constants),
+      function_prototypes(host_builder.function_prototypes), class_prototypes(host_builder.class_prototypes) {
+    refresh_host_unit();
     register_types(*this);
     const StringValue thread_class_name = make_string_value(THREAD_GLOBAL_NAME);
     auto thread_class_name_root = gc.root(thread_class_name.as_value());
@@ -552,6 +555,30 @@ VM::VM()
 }
 
 VM::~VM() = default;
+
+void VM::refresh_host_unit() {
+    host_unit = pack_compiled_unit(host_builder);
+}
+
+CompiledUnit* VM::pack_compiled_unit(const CompiledUnitBuilder& builder) {
+    const std::size_t extra_size = CompiledUnit::extra_size(builder);
+    const CompiledUnitBuilder* previous = compiling_unit;
+    compiling_unit = &builder;
+    try {
+        CompiledUnit* unit = allocate_extra<CompiledUnit>(extra_size);
+        unit->fill(builder);
+        compiling_unit = previous;
+        return unit;
+    } catch (...) {
+        compiling_unit = previous;
+        throw;
+    }
+}
+
+Value VM::make_function(std::uint64_t entry, std::size_t arity, bool variadic) {
+    refresh_host_unit();
+    return Value::from_function(allocate_extra<ClosureObject>(0, host_unit, 0, entry, arity, variadic, 0));
+}
 
 void VM::set_input(std::FILE* file) {
     if (file == nullptr) {
@@ -666,7 +693,7 @@ ErrorObject* VM::make_error(const Thread& thread, std::string_view message) {
     return result;
 }
 
-void VM::attach_error_trace(ErrorObject& error, const Thread& thread, int instruction) const {
+void VM::attach_error_trace(ErrorObject& error, const Thread& thread, int instruction) {
     if (!error.frames.empty()) {
         return;
     }
@@ -674,7 +701,7 @@ void VM::attach_error_trace(ErrorObject& error, const Thread& thread, int instru
         const FrameInfo& current = thread.call_stack.back();
         append_error_c_function_frame(error, current.closure);
         if (current.closure != nullptr && current.closure->is_bytecode()) {
-            append_error_source_frame(error, current.closure, instruction);
+            append_error_source_frame(*this, error, current.closure, instruction);
         }
 
         for (std::size_t i = thread.call_stack.size(); i > 1; --i) {
@@ -683,7 +710,7 @@ void VM::attach_error_trace(ErrorObject& error, const Thread& thread, int instru
             append_error_c_function_frame(error, caller.closure);
             if (caller.closure != nullptr && caller.closure->is_bytecode()) {
                 const int caller_instruction = callee.ret_ip - 1;
-                append_error_source_frame(error, caller.closure, caller_instruction);
+                append_error_source_frame(*this, error, caller.closure, caller_instruction);
             }
         }
     }
@@ -738,14 +765,18 @@ Thread* VM::create_thread(ClosureObject* closure) {
 }
 
 Value VM::make_function(CompiledUnit* unit, std::size_t function, std::uint64_t entry) {
-    if (unit == nullptr || function >= unit->function_prototypes.size()) {
+    if (unit == host_unit && active_thread->execution_depth == 0) {
+        refresh_host_unit();
+        unit = host_unit;
+    }
+    if (unit == nullptr || function >= unit->function_prototype_count) {
         throw std::out_of_range("function prototype is outside compiled unit");
     }
-    const FunctionPrototype& prototype = unit->function_prototypes[function];
-    if (entry >= prototype.code.size()) {
+    const RuntimeFunctionPrototype& prototype = unit->function_prototypes[function];
+    if (entry >= prototype.code_size) {
         throw std::out_of_range("function entry is outside bytecode");
     }
-    if (!prototype.upvalues.empty()) {
+    if (prototype.upvalue_count != 0) {
         throw std::invalid_argument("capturing function requires an enclosing closure");
     }
     return Value::from_function(allocate_extra<ClosureObject>(0, unit, function, entry, prototype.arity,
@@ -819,16 +850,20 @@ void VM::close_upvalues(Thread& thread, std::size_t first_stack_index) {
 }
 
 ClosureObject* VM::instantiate_closure(CompiledUnit* unit, std::size_t function) {
+    if (unit == host_unit && active_thread->execution_depth == 0) {
+        refresh_host_unit();
+        unit = host_unit;
+    }
     Stack& stack = active_thread->stack;
     ClosureObject* current_closure = active_thread->current_closure();
-    const FunctionPrototype& prototype = unit->function_prototypes[function];
+    const RuntimeFunctionPrototype& prototype = unit->function_prototypes[function];
 
-    const std::size_t upvalue_count = prototype.upvalues.size();
+    const std::size_t upvalue_count = prototype.upvalue_count;
     ClosureObject* closure = allocate_extra<ClosureObject>(ClosureObject::extra_size(upvalue_count), unit, function,
         prototype.entry, prototype.arity, prototype.variadic, upvalue_count);
     auto root = gc.root(closure);
     for (std::size_t i = 0; i < upvalue_count; ++i) {
-        const UpvalueDescriptor& descriptor = prototype.upvalues[i];
+        const RuntimeUpvalueDescriptor& descriptor = prototype.upvalues[i];
         UpvalueObject* upvalue = nullptr;
         if (descriptor.from_local) {
             upvalue = capture_upvalue(static_cast<std::size_t>(stack.fp) + descriptor.index);
@@ -844,7 +879,7 @@ bool VM::begin_code_call(Thread& thread, int base, int return_slot, int nargs, C
     auto& call_stack = thread.call_stack;
     int& ip = thread.ip;
     Stack& stack = thread.stack;
-    const FunctionPrototype& prototype = closure->unit->function_prototypes[closure->function];
+    const RuntimeFunctionPrototype& prototype = closure->unit->function_prototypes[closure->function];
     const std::size_t arity = closure->arity;
     const int caller_top = stack.size();
 
@@ -1932,9 +1967,12 @@ bool VM::run(Thread* thread, int& result_count) {
 
 void VM::run() {
     ClosureObject* closure = active_thread->current_closure();
+    if (closure == nullptr && active_thread->execution_depth == 0) {
+        refresh_host_unit();
+    }
     CompiledUnit* unit = closure != nullptr && closure->is_bytecode() ? closure->unit : host_unit;
     const std::size_t function = closure != nullptr && closure->is_bytecode() ? closure->function : 0;
-    FunctionPrototype& prototype = unit->function_prototypes[function];
+    const RuntimeFunctionPrototype& prototype = unit->function_prototypes[function];
     Stack& stack = active_thread->stack;
     const int frame_top = stack.fp + static_cast<int>(prototype.stack_size);
     stack.reserve(frame_top);
@@ -1961,9 +1999,12 @@ void VM::run_until(std::size_t call_depth) {
     }
     ClosureObject* current = active_thread->current_closure();
     ClosureObject* initial_closure = current != nullptr && current->is_bytecode() ? current : nullptr;
+    if (initial_closure == nullptr && active_thread->execution_depth == 0) {
+        refresh_host_unit();
+    }
     CompiledUnit* active_unit = initial_closure != nullptr ? initial_closure->unit : host_unit;
     std::size_t active_function_index = initial_closure != nullptr ? initial_closure->function : 0;
-    FunctionPrototype* active_prototype = &active_unit->function_prototypes[active_function_index];
+    const RuntimeFunctionPrototype* active_prototype = &active_unit->function_prototypes[active_function_index];
     stack.reserve(stack.fp + static_cast<int>(active_prototype->stack_size));
     if (initial_closure != nullptr) {
         stack._set_top(stack.fp + static_cast<int>(active_prototype->stack_size));
@@ -1988,9 +2029,24 @@ void VM::run_until(std::size_t call_depth) {
         if (thread.debug_hook != nullptr) {
             thread.debug_hook(*this, thread, thread.debug_hook_context);
         }
-        FunctionPrototype& active_function = *active_prototype;
-        const std::vector<Value>& constant_pool = active_function.constants;
-        const std::vector<ClassPrototype>& classes = active_unit->class_prototypes;
+        const RuntimeFunctionPrototype& active_function = *active_prototype;
+        const auto constant = [&](std::size_t index) -> Value {
+            const RuntimeStringLiteral* text = active_function.constant_strings[index];
+            if (text == nullptr) {
+                return active_function.constants[index];
+            }
+            Object*& promoted = active_function.promoted_strings[index];
+            if (promoted == nullptr) {
+                Value created = make_string(text->view());
+                if (created.is_short_string()) {
+                    return created;
+                }
+                promoted = created.as_object();
+                return created;
+            }
+            return Value::from_string(static_cast<StringObject*>(promoted));
+        };
+        const RuntimeClassPrototype* classes = active_unit->class_prototypes;
         Instruction ins = active_function.code[static_cast<std::size_t>(ip)];
         switch (GET_OP(ins)) {
             case Op::Move: {
@@ -2004,7 +2060,7 @@ void VM::run_until(std::size_t call_depth) {
             case Op::LoadConst: {
                 int a = GET_A(ins);
                 int bx = GET_Bx(ins);
-                stack._set_local(a, constant_pool[bx]);
+                stack._set_local(a, constant(bx));
                 ++ip;
                 break;
             }
@@ -2117,7 +2173,7 @@ void VM::run_until(std::size_t call_depth) {
                 const Op member_op = GET_OP(ins);
                 const int destination = GET_A(ins);
                 const Value receiver = stack._local(member_op == Op::GetMemberConst ? destination : GET_B(ins));
-                const Value key = member_op == Op::GetMemberConst ? constant_pool[static_cast<std::size_t>(GET_Bx(ins))]
+                const Value key = member_op == Op::GetMemberConst ? constant(static_cast<std::size_t>(GET_Bx(ins)))
                                                                   : stack._local(GET_C(ins));
                 if (member_op == Op::GetMemberConst && !key.is_string()) {
                     error = "ip=" + std::to_string(ip) + ": member name must be string";
@@ -2296,12 +2352,17 @@ void VM::run_until(std::size_t call_depth) {
                 const int destination = GET_A(ins);
                 const int prototype_index = GET_Bx(ins);
 
-                const ClassPrototype& prototype = classes[prototype_index];
-                ClassObject* class_object = make_class(prototype.name);
+                const RuntimeClassPrototype& prototype = classes[prototype_index];
+                const StringValue class_name = make_string_value(prototype.name);
+                auto name_root = gc.root(class_name.as_value());
+                ClassObject* class_object = make_class(class_name);
                 auto root = gc.root(class_object);
-                for (const ClassMethodPrototype& method : prototype.methods) {
+                for (std::size_t i = 0; i < prototype.method_count; ++i) {
+                    const RuntimeClassMethodPrototype& method = prototype.methods[i];
+                    const StringValue method_name = make_string_value(method.name);
+                    auto method_name_root = gc.root(method_name.as_value());
                     ClosureObject* closure = instantiate_closure(active_unit, method.function_prototype);
-                    class_object->set_method(method.name, closure);
+                    class_object->set_method(method_name, closure);
                 }
 
                 Value value = Value::from_class(class_object);
@@ -2385,7 +2446,7 @@ void VM::run_until(std::size_t call_depth) {
                 const Op global_op = GET_OP(ins);
                 const int destination = GET_A(ins);
                 const Value name_value = global_op == Op::GetGlobalConst
-                                             ? constant_pool[static_cast<std::size_t>(GET_Bx(ins))]
+                                             ? constant(static_cast<std::size_t>(GET_Bx(ins)))
                                              : stack._local(GET_B(ins));
                 if (!name_value.is_string()) {
                     error = "ip=" + std::to_string(ip) + ": global name must be string";

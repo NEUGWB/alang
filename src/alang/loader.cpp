@@ -172,7 +172,7 @@ bool VM::import_module(std::string_view request, Value& exports) {
             if (caller == nullptr || !caller->is_bytecode()) {
                 continue;
             }
-            const std::string_view source = caller->unit->source_name.view();
+            const std::string_view source = caller->unit->source_name;
             const std::filesystem::path source_path(source);
             if (source_path.is_absolute()) {
                 caller_directory = source_path.parent_path();

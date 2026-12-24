@@ -13,7 +13,7 @@
 namespace alang {
 
 class Stack;
-struct FunctionPrototype;
+struct RuntimeFunctionPrototype;
 
 inline constexpr char DEBUG_GLOBAL_NAME[] = "debug";
 
@@ -25,7 +25,7 @@ public:
 
     const CompiledUnit* unit() const noexcept { return closure_value == nullptr ? nullptr : closure_value->unit; }
 
-    const FunctionPrototype* prototype() const noexcept { return function; }
+    const RuntimeFunctionPrototype* prototype() const noexcept { return function; }
 
     std::size_t pc() const noexcept { return instruction; }
 
@@ -43,8 +43,9 @@ private:
     friend bool get_debug_frame(const Thread& thread, std::size_t level, DebugFrameView& result) noexcept;
 
     const Stack* stack{nullptr};
+    VM* owner{nullptr};
     const ClosureObject* closure_value{nullptr};
-    const FunctionPrototype* function{nullptr};
+    const RuntimeFunctionPrototype* function{nullptr};
     std::size_t instruction{0};
     int frame_base{0};
 };
@@ -124,13 +125,13 @@ private:
     Thread* attached_thread{nullptr};
     std::vector<Breakpoint> breakpoints;
     const CompiledUnit* previous_unit{nullptr};
-    const FunctionPrototype* previous_function{nullptr};
+    const RuntimeFunctionPrototype* previous_function{nullptr};
     std::size_t previous_pc{std::numeric_limits<std::size_t>::max()};
     std::uint32_t previous_line{0};
     StepMode step_mode{StepMode::Continue};
     std::size_t step_depth{0};
     const CompiledUnit* step_unit{nullptr};
-    const FunctionPrototype* step_function{nullptr};
+    const RuntimeFunctionPrototype* step_function{nullptr};
     std::size_t step_pc{0};
     std::uint32_t step_line{0};
     bool stop_at_entry{true};

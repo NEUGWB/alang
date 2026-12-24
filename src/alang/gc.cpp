@@ -27,8 +27,15 @@ GarbageCollector::RootGuard::~RootGuard() {
 
 GarbageCollector::~GarbageCollector() {
     for (Object* object : objects) {
-        delete object;
+        destroy(object);
     }
+}
+
+void GarbageCollector::destroy(Object* object) noexcept {
+    // The virtual destructor dispatches to the concrete type before freeing
+    // the whole allocation, including any trailing storage.
+    object->~Object();
+    ::operator delete(object);
 }
 
 bool GarbageCollector::owns(const Object* object) const noexcept {
@@ -118,6 +125,10 @@ void GarbageCollector::mark(const ValueFields& fields) {
 
 void GarbageCollector::trace_roots() {
     mark(vm.host_unit);
+    vm.host_builder.trace(*this);
+    if (vm.compiling_unit != nullptr) {
+        vm.compiling_unit->trace(*this);
+    }
     mark(vm.globals);
     for (const auto& module : vm.imported_modules) {
         mark(module.second);
@@ -167,7 +178,7 @@ void GarbageCollector::sweep() {
         }
 
         allocated_byte_count -= object->gc_size;
-        delete object;
+        destroy(object);
         return true;
     });
     objects.erase(first_dead, objects.end());

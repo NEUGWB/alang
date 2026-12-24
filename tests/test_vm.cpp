@@ -246,7 +246,7 @@ static void test_instruction_layout() {
 static void test_call_add() {
     printf("=== add(a, b) : 2 args, 1 return ===\n");
     VM vm;
-    vm.constants = {vm.make_function(8, 2), Value((int64_t)10), Value((int64_t)20)};
+    vm.constants = {Value::null(), Value((int64_t)10), Value((int64_t)20)};
     vm.code = {
         iLoadConst(0, 0),
         iLoadConst(1, 1),
@@ -259,6 +259,7 @@ static void test_call_add() {
         iAdd(2, 0, 1),
         iReturnValue(2),
     };
+    vm.constants[0] = vm.make_function(8, 2);
     vm.run();
     if (!vm.current_thread()->error.empty()) {
         const std::string trace = vm.current_thread()->error.trace_text();
@@ -273,7 +274,7 @@ static void test_call_add() {
 static void test_call_multi_ret() {
     printf("\n=== dup2(a) : 1 arg, 2 returns (a, a*2) ===\n");
     VM vm;
-    vm.constants = {vm.make_function(6, 1), Value((int64_t)5), Value((int64_t)2)};
+    vm.constants = {Value::null(), Value((int64_t)5), Value((int64_t)2)};
     vm.code = {
         iLoadConst(0, 0),
         iLoadConst(1, 1),
@@ -285,6 +286,7 @@ static void test_call_multi_ret() {
         iMul(1, 0, 1),
         iReturnValues(0, 2),
     };
+    vm.constants[0] = vm.make_function(6, 1);
     vm.run();
     if (!vm.current_thread()->error.empty()) {
         const std::string trace = vm.current_thread()->error.trace_text();
@@ -367,11 +369,7 @@ static void test_int64_arithmetic_and_comparison_precision() {
 
 static void test_call_function_value() {
     VM vm;
-    vm.constants = {
-        vm.make_function(5, 1),
-        Value((int64_t)41),
-        Value((int64_t)1),
-    };
+    vm.constants = {Value::null(), Value((int64_t)41), Value((int64_t)1)};
     vm.code = {
         iLoadConst(0, 0),
         iLoadConst(1, 1),
@@ -382,6 +380,7 @@ static void test_call_function_value() {
         iAdd(0, 0, 1),
         iRet(1),
     };
+    vm.constants[0] = vm.make_function(5, 1);
 
     vm.run();
     assert(vm.current_thread()->error.empty());
@@ -722,9 +721,10 @@ static void test_open_upvalue_remembers_owning_thread() {
 static void test_dead_thread_releases_entry_closure() {
     VM vm;
     const std::size_t baseline = vm.gc.object_count();
-    CompiledUnit* unit = vm.allocate<CompiledUnit>();
-    unit->function_prototypes.front().arity = 1;
-    unit->function_prototypes.front().code = {iReturnValue(0)};
+    CompiledUnitBuilder builder;
+    builder.function_prototypes.front().arity = 1;
+    builder.function_prototypes.front().code = {iReturnValue(0)};
+    CompiledUnit* unit = vm.pack_compiled_unit(builder);
     Value function = vm.make_function(unit, 0);
     Thread* thread = vm.create_thread(function);
     {

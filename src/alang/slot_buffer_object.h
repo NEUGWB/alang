@@ -31,10 +31,6 @@ template <typename T> struct SlotBufferObject final : Object {
         return (capacity - 1) * sizeof(T);
     }
 
-    static void* operator new(std::size_t size, std::size_t extra_size) { return ::operator new(size + extra_size); }
-    static void operator delete(void* pointer) noexcept { ::operator delete(pointer); }
-    static void operator delete(void* pointer, std::size_t) noexcept { ::operator delete(pointer); }
-
     T* data() noexcept { return values; }
     const T* data() const noexcept { return values; }
 
