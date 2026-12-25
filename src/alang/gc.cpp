@@ -8,17 +8,35 @@
 
 namespace alang {
 
+namespace {
+
+int slot_count(std::size_t count) {
+    if (count > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        throw std::bad_array_new_length();
+    }
+    return static_cast<int>(count);
+}
+
+} // namespace
+
 GarbageCollector::RootGuard::RootGuard(GarbageCollector& collector, Object* object)
     : RootGuard(collector, &object, object != nullptr ? 1 : 0) {}
 
 GarbageCollector::RootGuard::RootGuard(GarbageCollector& collector, Object* const* objects, std::size_t count)
     : collector(collector), base(collector.temporary_roots.size()), count(count) {
     if (count != 0) {
-        collector.temporary_roots.insert(collector.temporary_roots.end(), objects, objects + count);
+        const std::size_t maximum = static_cast<std::size_t>(std::numeric_limits<int>::max());
+        if (count > maximum - base) {
+            throw std::bad_array_new_length();
+        }
+        collector.temporary_roots.reserve(static_cast<int>(base + count));
+        for (std::size_t index = 0; index < count; ++index) {
+            collector.temporary_roots.push_back(objects[index]);
+        }
         for (std::size_t index = base; index < base + count; ++index) {
             if (Object* object = collector.temporary_roots[index]) {
                 if (GCLinkedObject* linked = object->as_linked_object()) {
-                    ++linked->temporary_root_count;
+                    ++linked->root_count;
                 }
             }
         }
@@ -27,16 +45,16 @@ GarbageCollector::RootGuard::RootGuard(GarbageCollector& collector, Object* cons
 
 GarbageCollector::RootGuard::~RootGuard() {
     if (count != 0) {
-        assert(collector.temporary_roots.size() == base + count);
+        assert(static_cast<std::size_t>(collector.temporary_roots.size()) == base + count);
         for (std::size_t index = base; index < base + count; ++index) {
             if (Object* object = collector.temporary_roots[index]) {
                 if (GCLinkedObject* linked = object->as_linked_object()) {
-                    assert(linked->temporary_root_count != 0);
-                    --linked->temporary_root_count;
+                    assert(linked->root_count != 0);
+                    --linked->root_count;
                 }
             }
         }
-        collector.temporary_roots.resize(base);
+        collector.temporary_roots.truncate(static_cast<int>(base));
     }
 }
 
@@ -62,7 +80,7 @@ bool GarbageCollector::owns(const Object* object) const noexcept {
     if (object == nullptr) {
         return false;
     }
-    if (std::find(objects.begin(), objects.end(), object) != objects.end()) {
+    if (!objects.empty() && std::find(objects.begin(), objects.end(), object) != objects.end()) {
         return true;
     }
     for (const GCLinkedObject* linked = first_linked; linked != nullptr; linked = linked->gc_next) {
@@ -95,7 +113,7 @@ void GarbageCollector::unlink_object(GCLinkedObject* object) noexcept {
 }
 
 void GarbageCollector::release_linked(GCLinkedObject* object) noexcept {
-    if (object == nullptr || object->temporary_root_count != 0) {
+    if (object == nullptr || object->root_count != 0) {
         return;
     }
     assert(!is_collecting);
@@ -127,8 +145,8 @@ void GarbageCollector::collect() {
         return;
     }
 
-    gray.clear();
-    gray.reserve(object_count());
+    gray.truncate(0);
+    gray.reserve(slot_count(object_count()));
     is_collecting = true;
     try {
         trace_roots();
@@ -142,7 +160,7 @@ void GarbageCollector::collect() {
         for (GCLinkedObject* object = first_linked; object != nullptr; object = object->gc_next) {
             object->gc_marked = false;
         }
-        gray.clear();
+        gray.truncate(0);
         is_collecting = false;
         throw;
     }
@@ -219,8 +237,10 @@ void GarbageCollector::trace_roots() {
     for (const Value& value : vm.retained_host_values) {
         mark(value);
     }
-    for (Object* object : vm.call_result_roots) {
-        mark(object);
+    for (GCLinkedObject* object = first_linked; object != nullptr; object = object->gc_next) {
+        if (object->root_count != 0) {
+            mark(object);
+        }
     }
     for (Object* object : temporary_roots) {
         mark(object);
@@ -236,17 +256,19 @@ void GarbageCollector::trace_references() {
 }
 
 void GarbageCollector::sweep() {
-    const auto first_dead = std::remove_if(objects.begin(), objects.end(), [this](Object* object) {
-        if (object->gc_marked) {
-            object->gc_marked = false;
-            return false;
-        }
+    if (!objects.empty()) {
+        const auto first_dead = std::remove_if(objects.begin(), objects.end(), [this](Object* object) {
+            if (object->gc_marked) {
+                object->gc_marked = false;
+                return false;
+            }
 
-        allocated_byte_count -= object->gc_size;
-        destroy(object);
-        return true;
-    });
-    objects.erase(first_dead, objects.end());
+            allocated_byte_count -= object->gc_size;
+            destroy(object);
+            return true;
+        });
+        objects.truncate(static_cast<int>(first_dead - objects.begin()));
+    }
     for (GCLinkedObject* object = first_linked; object != nullptr;) {
         GCLinkedObject* next = object->gc_next;
         if (object->gc_marked) {

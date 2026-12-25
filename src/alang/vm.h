@@ -73,7 +73,6 @@ private:
     Thread* active_thread{nullptr};
     std::vector<const Value*> host_roots;
     std::vector<Value> retained_host_values;
-    std::vector<Object*> call_result_roots;
     // Successful imports retain their exports; loading paths detect cycles.
     std::unordered_map<std::string, Value> imported_modules;
     std::vector<std::string> loading_modules;

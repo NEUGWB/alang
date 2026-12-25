@@ -89,17 +89,17 @@ static void test_linked_temporary_roots() {
         Object* batch[] = {buffer, nullptr, buffer};
         {
             auto batch_root = vm.gc.root(batch, 3);
-            assert(buffer->temporary_root_count == 3);
+            assert(buffer->root_count == 3);
             vm.gc.release_linked(buffer);
             vm.gc.collect();
             assert(vm.gc.owns(buffer));
         }
-        assert(buffer->temporary_root_count == 1);
+        assert(buffer->root_count == 1);
         vm.gc.release_linked(buffer);
         assert(vm.gc.owns(buffer));
     }
 
-    assert(buffer->temporary_root_count == 0);
+    assert(buffer->root_count == 0);
     vm.gc.release_linked(buffer);
     assert(!vm.gc.owns(buffer));
 }

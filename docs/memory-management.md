@@ -26,7 +26,7 @@
 
 `SlotBufferObject<T>` 是固定 capacity、可变逻辑 size 的 GC 对象。`Value` 元素由缓冲区追踪，字节元素没有 GC 引用，`ErrorFrame` 则追踪其中的来源和函数名。对象创建时即进入 `GCLinkedObject` 双向链表；即使从不手动释放，它也会在不可达后被正常 GC 回收。
 
-需要替换缓冲区时，先分配并填好新缓冲区，再让 owner 指向它，最后调用 `release_linked` 摘除并释放旧缓冲区；若旧缓冲区仍有显式临时根，释放会留给 GC。每个 linked 对象记录自己的临时根数量，`release_linked` 直接检查计数，不扫描全部临时根；GC 标记时仍须遍历活动根。该接口只适用于已确认没有其他实际持有者的 linked 对象，不能当作通用的 `delete`。普通对象仍由 GC 的指针数组跟踪，不在双向链表内。
+需要替换缓冲区时，先分配并填好新缓冲区，再让 owner 指向它，最后调用 `release_linked` 摘除并释放旧缓冲区；若旧缓冲区仍有显式根，释放会留给 GC。每个 linked 对象记录自己的显式根数量，`release_linked` 直接检查计数；GC 标记时扫描 linked 链表，将根计数非零的对象标记为存活。临时 `RootGuard` 和宿主持有的 `CallResult` 都使用这一计数。该接口只适用于已确认没有其他实际持有者的 linked 对象，不能当作通用的 `delete`。普通对象仍由 GC 的指针数组跟踪，不在双向链表内。
 
 两个分配不一定值得合并：
 

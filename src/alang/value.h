@@ -104,9 +104,9 @@ struct Object {
 struct GCLinkedObject : Object {
     GCLinkedObject* gc_previous{nullptr};
     GCLinkedObject* gc_next{nullptr};
-    // Only linked objects can be released before a collection. Keep the
-    // temporary-root count here so release_linked need not scan all roots.
-    std::size_t temporary_root_count{0};
+    // Explicit roots (temporary guards or live CallResults) keep linked
+    // objects alive and prevent release_linked from freeing them early.
+    std::size_t root_count{0};
 
     GCLinkedObject* as_linked_object() noexcept override { return this; }
 };

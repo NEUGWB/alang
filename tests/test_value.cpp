@@ -1,4 +1,5 @@
 #include "alang/vm.h"
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <limits>
@@ -132,6 +133,35 @@ static void test_gc_allocation_lifetime() {
     assert(vm.gc.allocated_bytes() == initial_bytes);
 }
 
+static void test_gc_slot_buffers() {
+    VM vm;
+    vm.gc.collect();
+    const std::size_t initial_count = vm.gc.object_count();
+    std::array<Object*, 96> objects{};
+    for (Object*& object : objects) {
+        object = vm.allocate<PlainObject>();
+    }
+
+    {
+        auto roots = vm.gc.root(objects.data(), objects.size());
+        {
+            auto nested_roots = vm.gc.root(objects.data(), 24);
+            vm.gc.collect();
+        }
+        vm.gc.collect();
+        assert(vm.gc.object_count() == initial_count + objects.size());
+        for (Object* object : objects) {
+            assert(vm.gc.owns(object));
+        }
+    }
+
+    vm.gc.collect();
+    assert(vm.gc.object_count() == initial_count);
+    for (Object* object : objects) {
+        assert(!vm.gc.owns(object));
+    }
+}
+
 static void print_layout() {
     printf("sizeof(void*) = %zu, sizeof(size_t) = %zu, sizeof(CFunction) = %zu\n", sizeof(void*), sizeof(std::size_t),
         sizeof(CFunction));
@@ -192,6 +222,7 @@ int main() {
     test_value_type_flags();
     test_pointer_width_storage();
     test_gc_allocation_lifetime();
+    test_gc_slot_buffers();
 
     VM vm;
     // ---- 基本值；Function 指向 GC 管理的闭包对象 ----

@@ -33,7 +33,6 @@ P0 是长期运行宿主的正确性，P1 是直接改善书写及接入体验�
 ```cpp
 struct CallResultObject final : GCLinkedObject {
     std::size_t count;
-    std::size_t root_index;
     Object* objects[1];
 
     void trace(GarbageCollector& gc) override {
@@ -51,7 +50,7 @@ struct CallResultObject final : GCLinkedObject {
 根关系如下：
 
 ```text
-VM 的活动结果根集合
+GC linked 链表（root_count > 0 表示宿主结果仍存活）
     └── CallResultObject
             └── Object* 数组 → Object / Closure / String / Error / ...
 

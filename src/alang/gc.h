@@ -1,5 +1,6 @@
 #pragma once
 
+#include "alang/slot_buffer.h"
 #include "alang/value.h"
 
 #include <cstddef>
@@ -7,7 +8,6 @@
 #include <new>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
 namespace alang {
 
@@ -119,11 +119,11 @@ private:
     void trace_references();
     void sweep();
     VM& vm;
-    std::vector<Object*> objects;
+    SlotBuffer<Object*, 64> objects;
     GCLinkedObject* first_linked{nullptr};
     std::size_t linked_count{0};
-    std::vector<Object*> gray;
-    std::vector<Object*> temporary_roots;
+    SlotBuffer<Object*, 64> gray;
+    SlotBuffer<Object*, 16> temporary_roots;
     std::size_t allocated_byte_count{0};
     std::size_t collection_threshold{INITIAL_THRESHOLD};
     bool is_collecting{false};

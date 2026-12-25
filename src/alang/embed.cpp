@@ -18,7 +18,6 @@ namespace alang {
 // belong to CallResult and are never scanned by GC.
 struct CallResultObject final : GCLinkedObject {
     std::size_t count;
-    std::size_t root_index{0};
     Object* objects[1];
 
     explicit CallResultObject(std::size_t count) : count(count), objects{} { assert(count != 0); }
@@ -136,13 +135,7 @@ CallResult::CallResult(VM& machine, bool success, std::vector<Value> values, Val
     for (std::size_t index = 0; index < objects.size(); ++index) {
         ::new (static_cast<void*>(object->objects + index)) Object*(objects[index]);
     }
-    object->root_index = machine.call_result_roots.size();
-    try {
-        machine.call_result_roots.push_back(object);
-    } catch (...) {
-        machine.gc.release_linked(object);
-        throw;
-    }
+    ++object->root_count;
     owner = &machine;
     result_root = object;
 }
@@ -158,14 +151,8 @@ CallResult::CallResult(CallResult&& other) noexcept
 
 void CallResult::release_root() noexcept {
     if (result_root != nullptr) {
-        auto& roots = owner->call_result_roots;
-        const std::size_t index = result_root->root_index;
-        assert(index < roots.size() && roots[index] == result_root);
-        roots[index] = roots.back();
-        roots.pop_back();
-        if (index < roots.size()) {
-            static_cast<CallResultObject*>(roots[index])->root_index = index;
-        }
+        assert(result_root->root_count != 0);
+        --result_root->root_count;
         owner->gc.release_linked(result_root);
         result_root = nullptr;
         owner = nullptr;
