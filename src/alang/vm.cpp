@@ -623,6 +623,9 @@ int VM::loadfile(std::string_view filename) {
     if (filename.find('\0') != std::string_view::npos) {
         throw std::runtime_error("file name contains a null byte");
     }
+    if (std::filesystem::path(filename).extension() == ".alc") {
+        return load_bytecode_file(filename);
+    }
     // Keep a stable, file-backed source name for relative imports even if the
     // embedding host changes its working directory after loading this chunk.
     const std::string path =

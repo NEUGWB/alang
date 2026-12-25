@@ -1,6 +1,8 @@
 #include "subprocess.h"
 
 #include <cassert>
+#include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -59,6 +61,77 @@ void test_disassembly(const std::filesystem::path& executable) {
     assert(result.exit_code == 0);
     assert(result.output.find("=== P0 bytecode") != std::string::npos);
     assert(result.output.find("file mode\n") == std::string::npos);
+}
+
+void test_bytecode_file(const std::filesystem::path& executable) {
+    const std::filesystem::path source = script_path("bytecode.al");
+    const std::filesystem::path output =
+        std::filesystem::temp_directory_path() /
+        ("alang-bytecode-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".alc");
+    const ProcessResult compiled = run_process(executable, {"-o", output.string(), source.string()}, true);
+    assert(compiled.exit_code == 0 && compiled.output.empty());
+    assert(std::filesystem::is_regular_file(output));
+    const ProcessResult source_run = run_process(executable, {source.string(), "roundtrip"}, true);
+    const ProcessResult binary_run = run_process(executable, {output.string(), "roundtrip"}, true);
+    assert(source_run.exit_code == 0 && binary_run.exit_code == 0);
+    assert(source_run.output == binary_run.output);
+    assert(binary_run.output.find("42\nroundtrip\n") != std::string::npos);
+
+    const ProcessResult listing = run_process(executable, {"-s", output.string()}, true);
+    assert(listing.exit_code == 0);
+    assert(listing.output.find("=== function prototypes") != std::string::npos);
+    assert(listing.output.find(source.string()) != std::string::npos);
+
+    const std::filesystem::path error_source = script_path("runtime_error.al");
+    assert(run_process(executable, {"-o", output.string(), error_source.string()}, true).exit_code == 0);
+    const ProcessResult error_run = run_process(executable, {output.string()}, true);
+    assert(error_run.exit_code != 0);
+    assert(error_run.output.find(error_source.string() + ":2: division by zero") != std::string::npos);
+
+    const ProcessResult rejected_output = run_process(executable, {"-o", output.string(), output.string()}, true);
+    assert(rejected_output.exit_code != 0);
+    assert(rejected_output.output.find("requires a source file") != std::string::npos);
+
+    const ProcessResult string_compiled =
+        run_process(executable, {"-o", output.string(), "-c", "print('binary only')"}, true);
+    assert(string_compiled.exit_code == 0 && string_compiled.output.empty());
+    const ProcessResult string_run = run_process(executable, {output.string()}, true);
+    assert(string_run.exit_code == 0 && string_run.output == "binary only\n");
+
+    assert(run_process(executable, {"-o", output.string(), "-c", "return 42"}, true).exit_code == 0);
+    const std::string import_code = "print(import('" + output.generic_string() + "'))";
+    const ProcessResult imported = run_process(executable, {"-c", import_code}, true);
+    assert(imported.exit_code == 0 && imported.output == "42\n");
+
+    assert(run_process(executable, {"-o", output.string(), "-c", "print('binary only')"}, true).exit_code == 0);
+
+    std::FILE* file = std::fopen(output.string().c_str(), "r+b");
+    assert(file != nullptr);
+    assert(std::fseek(file, 20, SEEK_SET) == 0);
+    assert(std::fputc('?', file) != EOF);
+    assert(std::fclose(file) == 0);
+    const ProcessResult corrupted = run_process(executable, {output.string()}, true);
+    assert(corrupted.exit_code != 0);
+    assert(corrupted.output.find("checksum mismatch") != std::string::npos);
+
+    assert(run_process(executable, {"-o", output.string(), "-c", "print('binary only')"}, true).exit_code == 0);
+    file = std::fopen(output.string().c_str(), "r+b");
+    assert(file != nullptr);
+    assert(std::fseek(file, 8, SEEK_SET) == 0);
+    assert(std::fputc(127, file) != EOF);
+    assert(std::fclose(file) == 0);
+    const ProcessResult incompatible = run_process(executable, {output.string()}, true);
+    assert(incompatible.exit_code != 0);
+    assert(incompatible.output.find("unsupported version") != std::string::npos);
+
+    file = std::fopen(output.string().c_str(), "wb");
+    assert(file != nullptr);
+    assert(std::fputc('X', file) != EOF);
+    assert(std::fclose(file) == 0);
+    const ProcessResult broken = run_process(executable, {output.string()}, true);
+    assert(broken.exit_code != 0);
+    assert(broken.output.find("invalid alang bytecode") != std::string::npos);
+    std::filesystem::remove(output);
 }
 
 void test_usage_errors(const std::filesystem::path& executable) {
@@ -255,6 +328,7 @@ int main(int argc, char* argv[]) {
     test_import(executable);
     test_command(executable);
     test_disassembly(executable);
+    test_bytecode_file(executable);
     test_usage_errors(executable);
     test_repl(executable);
     test_debugger(executable);

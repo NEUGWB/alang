@@ -29,6 +29,9 @@ alang 是一个使用 C++17 实现的实验性动态脚本语言。目前包含�
 .\build\alang.exe -s path\to\program.al
 .\build\alang.exe -s -c "print('compiled but not executed')"
 .\build\alang.exe -d path\to\program.al
+.\build\alang.exe -o path\to\program.alc path\to\program.al
+.\build\alang.exe path\to\program.alc arg1 arg2
+.\build\alang.exe -s path\to\program.alc
 ```
 
 不带参数时进入 REPL。顶层声明会跨输入保留，裸表达式会自动输出结果；函数、Class 和多行代码块可以在续行提示符中输入。向非终端 stdin 传入代码时不输出 banner 和提示符，便于管道调用。
@@ -50,6 +53,7 @@ alang 是一个使用 C++17 实现的实验性动态脚本语言。目前包含�
 - [模块与 chunk 加载（import）](docs/module-design.md)
 - [标准库结构与实现优先级](docs/standard-library.md)
 - [CFunction 扩展指南](docs/cfunction-extension.md)
+- [字节码文件与加载](docs/bytecode-file.md)
 - [在 C++ 中嵌入 alang](docs/embedding.md)
 - [pvztoolkit 从 Lua 迁移到 alang 的方案](docs/pvztoolkit-migration.md)
 - [VS Code 语法高亮](editors/vscode/README.md)

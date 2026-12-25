@@ -59,6 +59,7 @@ $librarySources = @(
     "alang\parser.cpp",
     "alang\compiler.cpp",
     "alang\bytecode.cpp",
+    "alang\bytecode_file.cpp",
     "alang\compiled_unit.cpp",
     "alang\debug.cpp",
     "alang\value.cpp",

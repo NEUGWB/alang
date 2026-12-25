@@ -165,6 +165,10 @@ public:
 
     int loadfile(std::string_view filename);
 
+    // Save a compiled chunk closure, or load one without executing it.
+    void save_bytecode_file(int chunk_slot, std::string_view filename);
+    int load_bytecode_file(std::string_view filename);
+
     // Relative import names search the caller's file directory, these host
     // directories in insertion order, then the standard module directory.
     // Paths are captured as absolute paths when configured.

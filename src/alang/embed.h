@@ -106,6 +106,8 @@ public:
 
     Value compile(std::string_view source, std::string_view source_name = {});
     Value loadfile(std::string_view filename);
+    void save_bytecode_file(const Value& chunk, std::string_view filename);
+    Value load_bytecode_file(std::string_view filename);
     CallResult call(const Value& function, const std::vector<Value>& arguments = {});
     // Same dispatch as receiver.name(...): fields/methods, then __get;
     // callable objects are supported and only declared method slots inject receiver.

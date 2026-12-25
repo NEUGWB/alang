@@ -6,13 +6,19 @@
 #include "stdlib/stdlib.h"
 
 #include <cstdio>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 
 namespace {
 
-int run_chunk(alang::VM& vm, int chunk, int argument_count, char* arguments[], bool show_bytecode, bool debug_enabled) {
+int run_chunk(alang::VM& vm, int chunk, int argument_count, char* arguments[], bool show_bytecode, bool debug_enabled,
+    std::string_view output_file) {
+    if (!output_file.empty()) {
+        vm.save_bytecode_file(chunk, output_file);
+        return 0;
+    }
     if (show_bytecode) {
         alang::dump_bytecode(*vm.current_thread()->stack.at(chunk).as_closure()->unit);
         return 0;
@@ -32,22 +38,36 @@ int run_chunk(alang::VM& vm, int chunk, int argument_count, char* arguments[], b
     return 0;
 }
 
-int run_string(std::string_view source, int argument_count, char* arguments[], bool show_bytecode, bool debug_enabled) {
+int run_string(std::string_view source, int argument_count, char* arguments[], bool show_bytecode, bool debug_enabled,
+    std::string_view output_file) {
     alang::VM vm;
     alang::register_standard_library(vm);
-    return run_chunk(vm, vm.loadstring(source), argument_count, arguments, show_bytecode, debug_enabled);
+    return run_chunk(vm, vm.loadstring(source), argument_count, arguments, show_bytecode, debug_enabled, output_file);
 }
 
-int run_file(std::string_view filename, int argument_count, char* arguments[], bool show_bytecode, bool debug_enabled) {
+int run_file(std::string_view filename, int argument_count, char* arguments[], bool show_bytecode, bool debug_enabled,
+    std::string_view output_file) {
     alang::VM vm;
     alang::register_standard_library(vm);
-    return run_chunk(vm, vm.loadfile(filename), argument_count, arguments, show_bytecode, debug_enabled);
+    const bool bytecode = std::filesystem::path(std::string(filename)).extension() == ".alc";
+    if (bytecode && !output_file.empty()) {
+        throw std::invalid_argument("-o requires a source file, not a bytecode file");
+    }
+    if (!output_file.empty() &&
+        std::filesystem::weakly_canonical(std::filesystem::absolute(std::filesystem::path(filename))) ==
+            std::filesystem::weakly_canonical(std::filesystem::absolute(std::filesystem::path(output_file)))) {
+        throw std::invalid_argument("bytecode output must not overwrite the source file");
+    }
+    const int chunk = vm.loadfile(filename);
+    return run_chunk(vm, chunk, argument_count, arguments, show_bytecode, debug_enabled, output_file);
 }
 
 void print_usage() {
     std::fputs("usage: alang\n"
                "       alang [-d | -s] <file> [arguments...]\n"
-               "       alang [-d | -s] -c <code> [arguments...]\n",
+               "       alang [-d | -s] -c <code> [arguments...]\n"
+               "       alang -o <output.alc> <source.al>\n"
+               "       alang -o <output.alc> -c <code>\n",
         stderr);
 }
 
@@ -61,18 +81,26 @@ int main(int argc, char* argv[]) {
         int source_index = 1;
         bool show_bytecode = false;
         bool debug_enabled = false;
+        std::string_view output_file;
         while (source_index < argc) {
             const std::string_view option(argv[source_index]);
             if (option == "-s") {
                 show_bytecode = true;
             } else if (option == "-d") {
                 debug_enabled = true;
+            } else if (option == "-o") {
+                if (!output_file.empty() || ++source_index >= argc || argv[source_index][0] == '\0') {
+                    print_usage();
+                    return 2;
+                }
+                output_file = argv[source_index];
             } else {
                 break;
             }
             ++source_index;
         }
-        if (source_index >= argc || (show_bytecode && debug_enabled)) {
+        if (source_index >= argc || (show_bytecode && debug_enabled) ||
+            (!output_file.empty() && (show_bytecode || debug_enabled))) {
             print_usage();
             return 2;
         }
@@ -81,9 +109,9 @@ int main(int argc, char* argv[]) {
                 print_usage();
                 return 2;
             }
-            return run_string(argv[source_index + 1], argc, argv, show_bytecode, debug_enabled);
+            return run_string(argv[source_index + 1], argc, argv, show_bytecode, debug_enabled, output_file);
         }
-        return run_file(argv[source_index], argc, argv, show_bytecode, debug_enabled);
+        return run_file(argv[source_index], argc, argv, show_bytecode, debug_enabled, output_file);
     } catch (const alang::ParseError& error) {
         std::fprintf(stderr, "alang: parse error: %s\n", error.what());
     } catch (const alang::CompileError& error) {

@@ -270,6 +270,42 @@ Value Runtime::loadfile(std::string_view filename) {
     }
 }
 
+void Runtime::save_bytecode_file(const Value& chunk, std::string_view filename) {
+    if (!idle()) {
+        throw std::logic_error("runtime is already executing a call");
+    }
+    if (!owns(chunk)) {
+        throw std::invalid_argument("chunk is not owned by this runtime");
+    }
+    Thread& thread = *machine.current_thread();
+    const int stack_size = thread.stack.size();
+    try {
+        thread.stack.push(chunk);
+        machine.save_bytecode_file(stack_size, filename);
+        thread.stack.truncate(stack_size);
+    } catch (...) {
+        thread.stack.truncate(stack_size);
+        throw;
+    }
+}
+
+Value Runtime::load_bytecode_file(std::string_view filename) {
+    Thread& thread = *machine.current_thread();
+    if (!idle()) {
+        throw std::logic_error("runtime is already executing a call");
+    }
+    const int stack_size = thread.stack.size();
+    try {
+        const int slot = machine.load_bytecode_file(filename);
+        Value result = export_value(thread.stack.at(slot));
+        thread.stack.truncate(stack_size);
+        return result;
+    } catch (...) {
+        thread.stack.truncate(stack_size);
+        throw;
+    }
+}
+
 CallResult Runtime::failure(std::string_view message) {
     return CallResult(machine, false, {}, Value::from_instance(machine.make_error(message)));
 }

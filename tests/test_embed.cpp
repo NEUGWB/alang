@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cassert>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <optional>
@@ -20,6 +21,56 @@
 using namespace alang;
 
 namespace {
+
+void test_bytecode_host_api() {
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() /
+        ("alang-embed-bytecode-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+            ".alc");
+    {
+        VM machine;
+        Runtime runtime(machine);
+        Value chunk = runtime.compile("fun make(offset) { return fun(value) { return value + offset } }\n"
+                                      "return make(40)(2), 'a\\0b', -1234567890123456789, 1.5",
+            "<bytecode-host-test>");
+        runtime.save_bytecode_file(chunk, path.string());
+    }
+    {
+        VM machine;
+        Runtime runtime(machine);
+        Value chunk = runtime.load_bytecode_file(path.string());
+        runtime.collect_garbage();
+        CallResult result = runtime.call(chunk);
+        assert(result && result.values().size() == 4);
+        assert(result.values()[0].is_int() && result.values()[0].as_int() == 42);
+        assert(result.values()[1].is_string() && result.values()[1].as_string_view() == std::string_view("a\0b", 3));
+        assert(result.values()[2].is_int() && result.values()[2].as_int() == -1234567890123456789LL);
+        assert(result.values()[3].is_float() && result.values()[3].as_float() == 1.5);
+        assert(std::string_view(chunk.as_closure()->unit->source_name) == "<bytecode-host-test>");
+    }
+    std::filesystem::remove(path);
+
+    {
+        VM machine;
+        CompiledUnitBuilder builder;
+        FunctionPrototype& function = builder.function_prototypes.front();
+        function.stack_size = 1;
+        function.code = {iLoadInt(0, 42), iReturnValue(0)};
+        CompiledUnit* unit = machine.pack_compiled_unit(builder);
+        auto root = machine.gc.root(unit);
+        Thread* thread = machine.current_thread();
+        const int slot = thread->stack.size();
+        thread->stack.push(machine.make_function(unit, 0));
+        machine.save_bytecode_file(slot, path.string());
+    }
+    {
+        VM machine;
+        Runtime runtime(machine);
+        CallResult result = runtime.call(runtime.load_bytecode_file(path.string()));
+        assert(result && result.values().size() == 1 && result.values()[0].as_int() == 42);
+    }
+    std::filesystem::remove(path);
+}
 
 class TemporaryFile {
 public:
@@ -1259,6 +1310,7 @@ void test_host_threads_and_iterators() {
 } // namespace
 
 int main() {
+    test_bytecode_host_api();
     test_native_helpers();
     test_array_and_object_api();
     test_runtime_gc_roots();
