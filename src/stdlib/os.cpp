@@ -1,6 +1,7 @@
 #include "stdlib/os.h"
 
 #include "alang/native.h"
+#include "alang/slot_buffer_object.h"
 #include "alang/vm.h"
 
 #include <algorithm>
@@ -9,10 +10,11 @@
 #include <cstdlib>
 #include <filesystem>
 #include <limits>
+#include <new>
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <vector>
+#include <utility>
 
 #ifndef _WIN32
 #include <sys/wait.h>
@@ -22,15 +24,36 @@ namespace alang {
 namespace {
 
 struct DirectoryEntriesObject final : ObjectInstance {
-    std::vector<StringValue> entries;
+    SlotBufferObject<Value>* entries{nullptr};
 
     explicit DirectoryEntriesObject(ClassObject* source) : ObjectInstance(source) {}
 
     void trace(GarbageCollector& collector) override {
         ObjectInstance::trace(collector);
-        for (const StringValue& entry : entries) {
-            collector.mark(entry);
+        collector.mark(entries);
+    }
+
+    void append(VM& vm, StringValue entry) {
+        auto owner_root = vm.gc.root(this);
+        auto entry_root = vm.gc.root(entry.as_value());
+        if (entries == nullptr || entries->size == entries->capacity) {
+            const std::size_t previous_capacity = entries == nullptr ? 0 : entries->capacity;
+            const std::size_t next_capacity = previous_capacity == 0 ? 16 : previous_capacity * 2;
+            if (next_capacity <= previous_capacity) {
+                throw std::bad_array_new_length();
+            }
+            auto* replacement = vm.allocate_extra<SlotBufferObject<Value>>(
+                SlotBufferObject<Value>::extra_size(next_capacity), next_capacity);
+            if (entries != nullptr) {
+                for (std::size_t index = 0; index < entries->size; ++index) {
+                    replacement->push_back(entries->data()[index]);
+                }
+            }
+            SlotBufferObject<Value>* previous = entries;
+            entries = replacement;
+            vm.gc.release_linked(previous);
         }
+        entries->push_back(entry.as_value());
     }
 };
 
@@ -257,11 +280,12 @@ int builtin_os_listdir_next(VM& vm) {
     }
 
     const std::uint64_t index = static_cast<std::uint64_t>(index_value.as_int());
-    if (index >= entries->entries.size()) {
+    if (entries->entries == nullptr || index >= entries->entries->size) {
+        vm.gc.release_linked(std::exchange(entries->entries, nullptr));
         return 0;
     }
     vm.write_upvalue(*closure->upvalues[1], Value(static_cast<std::int64_t>(index + 1)));
-    thread.stack.set_local(0, entries->entries[static_cast<std::size_t>(index)].as_value());
+    thread.stack.set_local(0, entries->entries->data()[static_cast<std::size_t>(index)]);
     return 1;
 }
 
@@ -285,15 +309,18 @@ int builtin_os_listdir(VM& vm) {
         return 0;
     }
     while (iterator != end) {
-        entries.entries.push_back(vm.make_string_value(iterator->path().filename().u8string()));
+        entries.append(vm, vm.make_string_value(iterator->path().filename().u8string()));
         iterator.increment(error);
         if (error) {
             filesystem_error(vm, "listdir", "cannot list directory", error);
             return 0;
         }
     }
-    std::sort(entries.entries.begin(), entries.entries.end(),
-        [](const StringValue& left, const StringValue& right) { return left.view() < right.view(); });
+    if (entries.entries != nullptr) {
+        Value* first = entries.entries->data();
+        std::sort(first, first + entries.entries->size,
+            [](const Value& left, const Value& right) { return left.as_string_view() < right.as_string_view(); });
+    }
 
     const Value captures[] = {entries_value, Value(static_cast<std::int64_t>(0))};
     vm.current_thread()->stack.set_local(0, vm.make_c_function(builtin_os_listdir_next, 0, captures, 2));

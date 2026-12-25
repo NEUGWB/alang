@@ -49,19 +49,29 @@ const Value& ArrayElements::back() const noexcept {
     return (*this)[size() - 1];
 }
 
-void ArrayElements::reserve(std::size_t required) {
-    if (required <= capacity()) {
+void ArrayElements::replace_buffer(std::size_t requested_capacity, std::size_t copy_count) {
+    assert(requested_capacity >= copy_count);
+    if (requested_capacity == 0) {
+        SlotBufferObject<Value>* previous = std::exchange(buffer, nullptr);
+        vm.gc.release_linked(previous);
         return;
     }
     auto owner_root = vm.gc.root(owner);
     SlotBufferObject<Value>* replacement = vm.allocate_extra<SlotBufferObject<Value>>(
-        SlotBufferObject<Value>::extra_size(required), required);
-    const std::size_t count = size();
-    for (std::size_t index = 0; index < count; ++index) {
+        SlotBufferObject<Value>::extra_size(requested_capacity), requested_capacity);
+    for (std::size_t index = 0; index < copy_count; ++index) {
         ::new (static_cast<void*>(replacement->data() + index)) Value((*this)[index]);
     }
-    replacement->size = count;
+    replacement->size = copy_count;
+    SlotBufferObject<Value>* previous = buffer;
     buffer = replacement;
+    vm.gc.release_linked(previous);
+}
+
+void ArrayElements::reserve(std::size_t required) {
+    if (required > capacity()) {
+        replace_buffer(required, size());
+    }
 }
 
 void ArrayElements::push_back(Value value) {
@@ -83,9 +93,24 @@ void ArrayElements::push_back(Value value) {
 void ArrayElements::pop_back() noexcept {
     assert(!empty());
     --buffer->size;
+    if (buffer->size == 0) {
+        clear();
+    }
 }
 
 void ArrayElements::resize(std::size_t requested, Value fill) {
+    if (requested == 0) {
+        clear();
+        return;
+    }
+    if (requested < size()) {
+        if (requested <= capacity() / 4) {
+            replace_buffer(requested * 2, requested);
+        } else {
+            buffer->size = requested;
+        }
+        return;
+    }
     if (requested > capacity()) {
         auto fill_root = vm.gc.root(fill);
         reserve(requested);
@@ -101,9 +126,7 @@ void ArrayElements::resize(std::size_t requested, Value fill) {
 }
 
 void ArrayElements::clear() noexcept {
-    if (buffer != nullptr) {
-        buffer->size = 0;
-    }
+    vm.gc.release_linked(std::exchange(buffer, nullptr));
 }
 
 void ArrayElements::insert(std::size_t index, Value value) {
@@ -124,6 +147,9 @@ void ArrayElements::erase(std::size_t first, std::size_t last) noexcept {
     }
     std::memmove(buffer->data() + first, buffer->data() + last, (size() - last) * sizeof(Value));
     buffer->size -= last - first;
+    if (buffer->size == 0) {
+        clear();
+    }
 }
 
 void ArrayElements::assign(const ArrayElements& source) {
@@ -132,7 +158,7 @@ void ArrayElements::assign(const ArrayElements& source) {
         return;
     }
     if (source.empty()) {
-        buffer = nullptr;
+        clear();
         return;
     }
     auto owner_root = vm.gc.root(owner);
@@ -143,7 +169,9 @@ void ArrayElements::assign(const ArrayElements& source) {
         ::new (static_cast<void*>(replacement->data() + index)) Value(source[index]);
     }
     replacement->size = source.size();
+    SlotBufferObject<Value>* previous = buffer;
     buffer = replacement;
+    vm.gc.release_linked(previous);
 }
 
 void ArrayElements::swap(ArrayElements& other) noexcept {
@@ -962,9 +990,11 @@ int builtin_array_sort(VM& vm) {
                 });
         }
     } catch (const ArraySortError&) {
+        sorted->elements.clear();
         return 0;
     }
     array->elements.swap(sorted->elements);
+    sorted->elements.clear();
     return 0;
 }
 
@@ -1028,6 +1058,9 @@ int builtin_array_sort_by(VM& vm) {
         sorted->elements.push_back(values->elements[index]);
     }
     array->elements.swap(sorted->elements);
+    sorted->elements.clear();
+    values->elements.clear();
+    keys->elements.clear();
     return 0;
 }
 

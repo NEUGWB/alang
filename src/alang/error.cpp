@@ -13,10 +13,7 @@ namespace alang {
 void ErrorObject::trace(GarbageCollector& collector) {
     ObjectInstance::trace(collector);
     collector.mark(original_message);
-    for (const ErrorFrame& frame : frames) {
-        collector.mark(frame.source);
-        collector.mark(frame.function);
-    }
+    collector.mark(frames);
 }
 
 std::string_view ErrorObject::message() const noexcept {
@@ -26,7 +23,8 @@ std::string_view ErrorObject::message() const noexcept {
 
 std::string ErrorObject::trace_text() const {
     const ErrorFrame* first_source = nullptr;
-    for (const ErrorFrame& frame : frames) {
+    for (std::size_t index = 0; index < frame_count(); ++index) {
+        const ErrorFrame& frame = frames->data()[index];
         if (frame.kind != ErrorFrameKind::CFunction) {
             first_source = &frame;
             break;
@@ -46,7 +44,8 @@ std::string ErrorObject::trace_text() const {
     }
 
     result += "\nstack traceback:";
-    for (const ErrorFrame& frame : frames) {
+    for (std::size_t index = 0; index < frame_count(); ++index) {
+        const ErrorFrame& frame = frames->data()[index];
         result += "\n    ";
         if (frame.kind == ErrorFrameKind::CFunction) {
             char buffer[64];

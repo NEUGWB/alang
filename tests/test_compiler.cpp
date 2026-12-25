@@ -1745,11 +1745,13 @@ static void test_array_gc_backed_storage() {
         assert(array != nullptr && array->elements.storage() == nullptr);
 
         const std::size_t bytes_before_buffer = vm.gc.allocated_bytes();
+        const std::size_t objects_before_buffer = vm.gc.object_count();
         array->push(Value(1));
         SlotBufferObject<Value>* first_buffer = array->elements.storage();
         assert(first_buffer != nullptr && first_buffer->capacity == 4);
         assert(first_buffer->gc_size == sizeof(SlotBufferObject<Value>) + 3 * sizeof(Value));
         assert(vm.gc.allocated_bytes() == bytes_before_buffer + first_buffer->gc_size);
+        assert(vm.gc.object_count() == objects_before_buffer + 1);
         assert(vm.gc.owns(first_buffer));
 
         vm.gc.set_next_collection(0);
@@ -1760,22 +1762,46 @@ static void test_array_gc_backed_storage() {
         final_buffer = array->elements.storage();
         assert(final_buffer != first_buffer && final_buffer->capacity == 8);
         assert(final_buffer->gc_size == sizeof(SlotBufferObject<Value>) + 7 * sizeof(Value));
-        vm.gc.collect();
         assert(!vm.gc.owns(first_buffer));
+        vm.gc.collect();
         assert(array->elements[1].as_string_view() == "a live string inside the array");
         assert(array->elements[4].as_string_view() == "a removable string inside the array");
 
         Object* removed = array->elements[4].as_object();
         array->resize(2);
+        SlotBufferObject<Value>* smaller_buffer = array->elements.storage();
+        assert(smaller_buffer != final_buffer && smaller_buffer->capacity == 4);
+        assert(!vm.gc.owns(final_buffer));
         vm.gc.collect();
         assert(!vm.gc.owns(removed));
         Object* live = array->elements[1].as_object();
         array->clear();
+        assert(array->elements.storage() == nullptr);
+        assert(!vm.gc.owns(smaller_buffer));
         vm.gc.collect();
         assert(!vm.gc.owns(live));
-        assert(vm.gc.owns(final_buffer));
         array->push(Value(9));
         assert(array->elements[0].as_int() == 9);
+
+        vm.gc.set_next_collection(std::numeric_limits<std::size_t>::max());
+        SlotBufferObject<Value>* unrooted_buffer = array->elements.storage();
+        const std::size_t unrooted_buffer_bytes = unrooted_buffer->gc_size;
+        const std::size_t bytes_before_growth = vm.gc.allocated_bytes();
+        const std::size_t objects_before_growth = vm.gc.object_count();
+        array->elements.reserve(8);
+        assert(vm.gc.allocated_bytes() ==
+               bytes_before_growth - unrooted_buffer_bytes + array->elements.storage()->gc_size);
+        assert(vm.gc.object_count() == objects_before_growth);
+        assert(!vm.gc.owns(unrooted_buffer));
+
+        SlotBufferObject<Value>* rooted_buffer = array->elements.storage();
+        {
+            auto buffer_root = vm.gc.root(rooted_buffer);
+            array->elements.reserve(16);
+            assert(vm.gc.owns(rooted_buffer));
+        }
+        vm.gc.collect();
+        assert(!vm.gc.owns(rooted_buffer));
     }
     vm.gc.collect();
     assert(!vm.gc.owns(array));
@@ -1879,6 +1905,7 @@ static void test_bytes_gc_backed_storage() {
         bytes->data.resize(9);
         final_buffer = bytes->data.storage();
         assert(final_buffer != first_buffer && final_buffer->capacity == 9);
+        assert(!vm.gc.owns(first_buffer));
         assert(bytes->data[0] == 42 && bytes->data[2] == 99);
         for (std::size_t index = 3; index < 9; ++index) {
             assert(bytes->data[index] == 0);
@@ -1888,11 +1915,18 @@ static void test_bytes_gc_backed_storage() {
         assert(vm.gc.owns(final_buffer));
 
         bytes->data.resize(1);
+        SlotBufferObject<std::uint8_t>* smaller_buffer = bytes->data.storage();
+        assert(smaller_buffer != final_buffer && smaller_buffer->capacity == 2);
+        assert(!vm.gc.owns(final_buffer));
         bytes->data.resize(4);
+        assert(!vm.gc.owns(smaller_buffer));
         assert(bytes->data[0] == 42);
         assert(bytes->data[1] == 0 && bytes->data[2] == 0 && bytes->data[3] == 0);
+        SlotBufferObject<std::uint8_t>* current_buffer = bytes->data.storage();
         bytes->data.clear();
         assert(bytes->data.empty());
+        assert(bytes->data.storage() == nullptr);
+        assert(!vm.gc.owns(current_buffer));
     }
     vm.gc.collect();
     assert(!vm.gc.owns(bytes));
@@ -2894,7 +2928,7 @@ leaf()
     assert(raised->frozen);
     assert(raised->class_value == error_vm.error_class);
     assert(raised->message() == "explicit failure");
-    assert(raised->frames.size() == 3);
+    assert(raised->frame_count() == 3);
     const std::string trace = raised->trace_text();
     assert(trace.find("raise_test.al:3: explicit failure") == 0);
     assert(trace.find("raise_test.al:3: in function 'leaf'") != std::string::npos);

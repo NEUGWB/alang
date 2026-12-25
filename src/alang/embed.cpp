@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cassert>
 #include <limits>
+#include <new>
 #include <stdexcept>
 #include <utility>
 
@@ -15,16 +16,25 @@ namespace alang {
 
 // Only pointers are retained here. Scalar values and the full result payload
 // belong to CallResult and are never scanned by GC.
-struct CallResultObject final : Object {
-    explicit CallResultObject(std::vector<Object*> objects) : objects(std::move(objects)) {}
+struct CallResultObject final : GCLinkedObject {
+    std::size_t count;
+    std::size_t root_index{0};
+    Object* objects[1];
 
-    void trace(GarbageCollector& gc) override {
-        for (Object* object : objects) {
-            gc.mark(object);
+    explicit CallResultObject(std::size_t count) : count(count), objects{} { assert(count != 0); }
+
+    static std::size_t extra_size(std::size_t count) {
+        if (count == 0 || count - 1 > std::numeric_limits<std::size_t>::max() / sizeof(Object*)) {
+            throw std::bad_array_new_length();
         }
+        return (count - 1) * sizeof(Object*);
     }
 
-    std::vector<Object*> objects;
+    void trace(GarbageCollector& gc) override {
+        for (std::size_t index = 0; index < count; ++index) {
+            gc.mark(objects[index]);
+        }
+    }
 };
 
 namespace {
@@ -119,10 +129,20 @@ CallResult::CallResult(VM& machine, bool success, std::vector<Value> values, Val
 
     // Helpers may return an otherwise unrooted Value. Protect the filtered
     // pointers BEFORE allocating the result object, since allocation can GC.
-    // RootGuard copies the pointers, so moving the vector below is safe.
+    // RootGuard copies the pointers, so allocating the packed root is safe.
     auto roots = machine.gc.root(objects.data(), objects.size());
-    CallResultObject* object = machine.allocate<CallResultObject>(std::move(objects));
-    machine.call_result_roots.push_back(object);
+    CallResultObject* object = machine.allocate_extra<CallResultObject>(
+        CallResultObject::extra_size(objects.size()), objects.size());
+    for (std::size_t index = 0; index < objects.size(); ++index) {
+        ::new (static_cast<void*>(object->objects + index)) Object*(objects[index]);
+    }
+    object->root_index = machine.call_result_roots.size();
+    try {
+        machine.call_result_roots.push_back(object);
+    } catch (...) {
+        machine.gc.release_linked(object);
+        throw;
+    }
     owner = &machine;
     result_root = object;
 }
@@ -139,10 +159,14 @@ CallResult::CallResult(CallResult&& other) noexcept
 void CallResult::release_root() noexcept {
     if (result_root != nullptr) {
         auto& roots = owner->call_result_roots;
-        const auto found = std::find(roots.begin(), roots.end(), result_root);
-        assert(found != roots.end());
-        *found = roots.back();
+        const std::size_t index = result_root->root_index;
+        assert(index < roots.size() && roots[index] == result_root);
+        roots[index] = roots.back();
         roots.pop_back();
+        if (index < roots.size()) {
+            static_cast<CallResultObject*>(roots[index])->root_index = index;
+        }
+        owner->gc.release_linked(result_root);
         result_root = nullptr;
         owner = nullptr;
     }

@@ -28,15 +28,17 @@ P0 是长期运行宿主的正确性，P1 是直接改善书写及接入体验�
 
 原实现把调用结果逐个加入按对象身份去重的 `retained_host_values`，临时结果与宿主持久值共用根；释放其中一个结果可能解除其他持有者依赖的根。
 
-现在 `CallResult` 自己保存返回值和 Error Value（无错误时为 `Value::null()`），通过只读的 `values()`、`error()` 访问。构造时只筛选一次其中的 GC 对象，独立的 `CallResultObject` 仅保存 `std::vector<Object*>`：
+现在 `CallResult` 自己保存返回值和 Error Value（无错误时为 `Value::null()`），通过只读的 `values()`、`error()` 访问。构造时只筛选一次其中的 GC 对象，独立的 `CallResultObject` 在同一块 GC 分配的尾部保存 `Object*` 数组，详细布局见[内存与 GC 分配方式](memory-management.md)：
 
 ```cpp
-struct CallResultObject final : Object {
-    std::vector<Object*> objects;
+struct CallResultObject final : GCLinkedObject {
+    std::size_t count;
+    std::size_t root_index;
+    Object* objects[1];
 
     void trace(GarbageCollector& gc) override {
-        for (Object* object : objects) {
-            gc.mark(object);
+        for (std::size_t index = 0; index < count; ++index) {
+            gc.mark(objects[index]);
         }
     }
 };
@@ -60,7 +62,7 @@ VM 的宿主持久根集合
 ### 生命周期与异常安全
 
 - `CallResult` 可移动构造、不可复制或赋值；移动构造转移同一条根，不复制根，移出对象变为空结果。
-- 析构只解除自己的结果根，不立即 delete 或触发 GC。结果之间可以任意顺序销毁，不依赖临时根的 LIFO 顺序。
+- 析构解除自己的结果根并立即释放 linked `CallResultObject`，不会逐个删除它引用的脚本对象，也不触发 GC。结果之间可以任意顺序销毁，不依赖临时根的 LIFO 顺序。
 - `release(value)` / `release_all()` 只影响宿主持久根，不影响活动结果；结果析构也不会移除持久根。
 - VM 必须晚于所有 CallResult 析构；Runtime 包装器可以提前析构。与其他 VM 操作一样，不允许并发从多个 OS 线程修改。
 - 零返回值或完全由基本值组成的结果不分配 CallResultObject，也不登记根；返回一个 null 与零返回值仍有区别。

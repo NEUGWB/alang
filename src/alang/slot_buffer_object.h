@@ -2,6 +2,7 @@
 
 #include "alang/gc.h"
 
+#include <cassert>
 #include <cstddef>
 #include <limits>
 #include <new>
@@ -9,13 +10,26 @@
 
 namespace alang {
 
+template <typename T> struct SlotBufferTrace {
+    static constexpr bool supported = std::is_arithmetic<T>::value || std::is_enum<T>::value;
+
+    static void mark(GarbageCollector&, const T&) noexcept {}
+};
+
+template <> struct SlotBufferTrace<Value> {
+    static constexpr bool supported = true;
+
+    static void mark(GarbageCollector& collector, const Value& value) { collector.mark(value); }
+};
+
 // A fixed-capacity buffer whose entire allocation is charged to GC. Owners
-// replace this object on growth; only elements below size are live. Value
-// buffers trace their elements, while plain byte buffers have no references.
-template <typename T> struct SlotBufferObject final : Object {
+// replace it on growth or shrink and release the old buffer immediately;
+// only elements below size are live. Value buffers trace their elements,
+// while plain byte buffers have no references.
+template <typename T> struct SlotBufferObject final : GCLinkedObject {
     static_assert(std::is_trivially_copyable<T>::value, "GC slot buffers require byte-movable elements");
     static_assert(std::is_trivially_destructible<T>::value, "GC slot buffers require trivial element destruction");
-    static_assert(std::is_same<T, Value>::value || std::is_arithmetic<T>::value || std::is_enum<T>::value,
+    static_assert(SlotBufferTrace<T>::supported,
         "GC slot buffers need an explicit trace policy for reference-bearing elements");
 
     std::size_t size{0};
@@ -34,11 +48,19 @@ template <typename T> struct SlotBufferObject final : Object {
     T* data() noexcept { return values; }
     const T* data() const noexcept { return values; }
 
+    void push_back(const T& value) {
+        assert(size < capacity);
+        if (size == 0) {
+            values[0] = value;
+        } else {
+            ::new (static_cast<void*>(values + size)) T(value);
+        }
+        ++size;
+    }
+
     void trace(GarbageCollector& collector) override {
-        if constexpr (std::is_same<T, Value>::value) {
-            for (std::size_t index = 0; index < size; ++index) {
-                collector.mark(values[index]);
-            }
+        for (std::size_t index = 0; index < size; ++index) {
+            SlotBufferTrace<T>::mark(collector, values[index]);
         }
     }
 };

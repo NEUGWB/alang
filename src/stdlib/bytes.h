@@ -18,8 +18,8 @@ ByteOrder native_byte_order() noexcept;
 
 struct BytesObject;
 
-// Vector-like view over GC-owned byte storage. Growth replaces the backing
-// object, so the old allocation can be reclaimed at the next collection.
+// Vector-like view over GC-owned byte storage. Replacing the backing object
+// releases the previous allocation immediately.
 class ByteElements {
 public:
     ByteElements(VM& vm, BytesObject* owner) noexcept : vm(vm), owner(owner) {}
@@ -39,11 +39,7 @@ public:
     const std::uint8_t& operator[](std::size_t index) const noexcept { return data()[index]; }
 
     void resize(std::size_t size);
-    void clear() noexcept {
-        if (buffer != nullptr) {
-            buffer->size = 0;
-        }
-    }
+    void clear() noexcept;
     SlotBufferObject<std::uint8_t>* storage() const noexcept { return buffer; }
 
 private:

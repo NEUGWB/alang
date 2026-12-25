@@ -10,23 +10,34 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace alang {
 void ByteElements::resize(std::size_t requested) {
     const std::size_t previous_size = size();
-    if (requested > capacity()) {
+    if (requested == 0) {
+        clear();
+        return;
+    }
+    const bool growing = requested > capacity();
+    const bool shrinking = requested < previous_size && requested <= capacity() / 4;
+    if (growing || shrinking) {
         auto owner_root = vm.gc.root(owner);
         const std::size_t old_capacity = capacity();
-        const std::size_t max_capacity = std::numeric_limits<std::size_t>::max();
-        const std::size_t doubled = old_capacity > max_capacity / 2 ? max_capacity : old_capacity * 2;
-        const std::size_t next_capacity = std::max(requested, doubled);
+        const std::size_t doubled = old_capacity > std::numeric_limits<std::size_t>::max() / 2
+                                        ? std::numeric_limits<std::size_t>::max()
+                                        : old_capacity * 2;
+        const std::size_t next_capacity = growing ? std::max(requested, doubled) : requested * 2;
         SlotBufferObject<std::uint8_t>* replacement = vm.allocate_extra<SlotBufferObject<std::uint8_t>>(
             SlotBufferObject<std::uint8_t>::extra_size(next_capacity), next_capacity);
-        if (previous_size != 0) {
-            std::memcpy(replacement->data(), data(), previous_size);
+        const std::size_t copy_count = std::min(previous_size, requested);
+        if (copy_count != 0) {
+            std::memcpy(replacement->data(), data(), copy_count);
         }
-        replacement->size = previous_size;
+        replacement->size = copy_count;
+        SlotBufferObject<std::uint8_t>* previous = buffer;
         buffer = replacement;
+        vm.gc.release_linked(previous);
     }
     if (requested > previous_size) {
         std::memset(data() + previous_size, 0, requested - previous_size);
@@ -35,6 +46,8 @@ void ByteElements::resize(std::size_t requested) {
         buffer->size = requested;
     }
 }
+
+void ByteElements::clear() noexcept { vm.gc.release_linked(std::exchange(buffer, nullptr)); }
 
 void BytesObject::trace(GarbageCollector& collector) {
     ObjectInstance::trace(collector);

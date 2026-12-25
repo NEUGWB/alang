@@ -16,6 +16,7 @@ namespace alang {
 struct VM;
 struct CompiledUnit;
 struct Thread;
+struct GCLinkedObject;
 class GarbageCollector;
 struct ClosureObject;
 struct UpvalueObject;
@@ -95,6 +96,19 @@ struct Object {
     Object& operator=(const Object&) = delete;
 
     virtual void trace(GarbageCollector&) {}
+    virtual GCLinkedObject* as_linked_object() noexcept { return nullptr; }
+};
+
+// Intrusive GC list node for objects that can be released before a collection.
+// Other objects keep their compact Object header and remain in the pointer array.
+struct GCLinkedObject : Object {
+    GCLinkedObject* gc_previous{nullptr};
+    GCLinkedObject* gc_next{nullptr};
+    // Only linked objects can be released before a collection. Keep the
+    // temporary-root count here so release_linked need not scan all roots.
+    std::size_t temporary_root_count{0};
+
+    GCLinkedObject* as_linked_object() noexcept override { return this; }
 };
 
 // Long strings are immutable, so their bytes live in the same allocation as

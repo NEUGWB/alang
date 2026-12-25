@@ -184,9 +184,9 @@ std::optional<alang::Value> name = runtime.member(record, "name");
 
 嵌入 API 直接收发 16 字节的 `Value`，没有 per-Value 持有包装、shared_ptr 或引用计数。VM 由宿主创建并拥有，`Runtime(VM&)` 只借用它，而且不可复制、不可移动。VM 必须比 Runtime、所有 CallResult 及仍在使用的 Value 活得更久；通常先声明 VM，再声明 Runtime。CallResult 不依赖 Runtime 包装器的存活。
 
-`CallResult` 自己保存返回值和一个 Error Value；无错误时 Error Value 为 `null`。构造时从中筛出 GC 对象指针，放入独立的 `CallResultObject::objects` 数组。GC 只遍历这个 `std::vector<Object*>`，不再逐次判断 Value 类型。纯 Int、Float、Bool、Null、内联短字符串或零返回值不分配结果 GC 对象。结果容器分配前会先临时保护筛选出的对象，避免分配触发 GC 时提前回收。
+`CallResult` 自己保存返回值和一个 Error Value；无错误时 Error Value 为 `null`。构造时从中筛出 GC 对象指针，放入独立 `CallResultObject` 的尾随指针数组。GC 只遍历这些指针，不再逐次判断 Value 类型。纯 Int、Float、Bool、Null、内联短字符串或零返回值不分配结果 GC 对象。结果对象分配前会先临时保护筛选出的对象，避免分配触发 GC 时提前回收。详细布局与计量边界见[内存与 GC 分配方式](memory-management.md)。
 
-每个 CallResult 拥有独立的结果根，析构时自动移除，无须逐值 `release`。结果可移动构造，但不可复制或赋值，支持任意销毁顺序；多个结果引用同一个对象时互不影响。`values()`、`error()` 是只读访问器，不能替换其中的值，以免与指针数组脱节；值所引用的脚本对象仍按原有规则读写。
+每个 CallResult 拥有独立的结果根，析构时自动摘根并释放 `CallResultObject`，无须逐值 `release`。结果可移动构造，但不可复制或赋值，支持任意销毁顺序；多个结果引用同一个对象时互不影响。`values()`、`error()` 是只读访问器，不能替换其中的值，以免与指针数组脱节；值所引用的脚本对象仍按原有规则读写。
 
 复制裸 Value 不会保活对象。如果需要在 CallResult 析构后继续保存其中的 closure、Class、Object 或长字符串，应趁结果仍存活时调用 `root_value`，或写入其他可达对象/global：
 

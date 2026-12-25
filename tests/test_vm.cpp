@@ -1,4 +1,5 @@
 #include "alang/vm.h"
+#include "alang/slot_buffer_object.h"
 
 #include <algorithm>
 #include <cassert>
@@ -76,6 +77,31 @@ static void test_gc_large_allocation_threshold() {
     // again despite no objects becoming unreachable in between.
     vm.allocate<PlainObject>();
     assert(vm.gc.next_collection() == threshold);
+}
+
+static void test_linked_temporary_roots() {
+    VM vm;
+    auto* buffer = vm.allocate_extra<SlotBufferObject<Value>>(SlotBufferObject<Value>::extra_size(1), 1);
+    buffer->push_back(Value(42));
+
+    {
+        auto root = vm.gc.root(buffer);
+        Object* batch[] = {buffer, nullptr, buffer};
+        {
+            auto batch_root = vm.gc.root(batch, 3);
+            assert(buffer->temporary_root_count == 3);
+            vm.gc.release_linked(buffer);
+            vm.gc.collect();
+            assert(vm.gc.owns(buffer));
+        }
+        assert(buffer->temporary_root_count == 1);
+        vm.gc.release_linked(buffer);
+        assert(vm.gc.owns(buffer));
+    }
+
+    assert(buffer->temporary_root_count == 0);
+    vm.gc.release_linked(buffer);
+    assert(!vm.gc.owns(buffer));
 }
 
 static void test_slot_buffer_storage() {
@@ -781,6 +807,7 @@ static void test_unreachable_suspended_thread_cycle_is_collected() {
 int main() {
     test_gc_threshold_and_global();
     test_gc_large_allocation_threshold();
+    test_linked_temporary_roots();
     test_slot_buffer_storage();
     test_stack_storage();
     test_instruction_layout();

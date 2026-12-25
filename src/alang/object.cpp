@@ -1,41 +1,44 @@
 #include "alang/object.h"
 
 #include "alang/native.h"
+#include "alang/slot_buffer_object.h"
 #include "alang/vm.h"
 
+#include <limits>
+#include <new>
 #include <stdexcept>
 #include <utility>
-#include <vector>
 
 namespace alang {
 namespace {
 
 struct FieldIterator final : ObjectInstance {
-    std::vector<std::pair<Value, Value>> entries;
+    std::size_t count{0};
+    SlotBufferObject<Value>* entries{nullptr};
     std::size_t next{0};
 
     explicit FieldIterator(ClassObject* type) : ObjectInstance(type) {}
 
     void trace(GarbageCollector& collector) override {
         ObjectInstance::trace(collector);
-        for (const auto& entry : entries) {
-            collector.mark(entry.first);
-            collector.mark(entry.second);
-        }
+        collector.mark(entries);
     }
 };
 
 template <bool Items> int field_next(VM& vm) {
     NativeCall call(vm, Items ? "object.items iterator" : "object.keys iterator");
     FieldIterator& state = *static_cast<FieldIterator*>(call.capture(0).as_instance());
-    if (state.next == state.entries.size()) {
+    if (state.next == state.count) {
+        // The iterator may be called again after exhaustion; keep its end state.
+        vm.gc.release_linked(std::exchange(state.entries, nullptr));
         return 0;
     }
-    const auto& entry = state.entries[state.next++];
+    const std::size_t index = state.next++ * 2;
+    const Value key = state.entries->data()[index];
     if constexpr (Items) {
-        return call.return_values({entry.first, entry.second});
+        return call.return_values({key, state.entries->data()[index + 1]});
     } else {
-        return call.return_value(entry.first);
+        return call.return_value(key);
     }
 }
 
@@ -47,9 +50,19 @@ template <bool Items> Value make_field_iterator(VM& vm, const Value& value) {
     auto* state = vm.allocate<FieldIterator>(vm.object_class);
     auto state_root = vm.gc.root(state);
     const auto& fields = value.as_field_object()->fields;
-    state->entries.reserve(fields.size());
-    for (const auto& entry : fields) {
-        state->entries.emplace_back(entry.first, Items ? entry.second : Value::null());
+    if (!fields.empty()) {
+        if (fields.size() > std::numeric_limits<std::size_t>::max() / 2) {
+            throw std::bad_array_new_length();
+        }
+        const std::size_t capacity = fields.size() * 2;
+        auto* entries = vm.allocate_extra<SlotBufferObject<Value>>(
+            SlotBufferObject<Value>::extra_size(capacity), capacity);
+        state->entries = entries;
+        for (const auto& entry : fields) {
+            entries->push_back(entry.first);
+            entries->push_back(Items ? entry.second : Value::null());
+        }
+        state->count = fields.size();
     }
     const Value capture = Value::from_instance(state);
     return vm.make_c_function(field_next<Items>, 0, &capture, 1);

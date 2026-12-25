@@ -11,7 +11,7 @@ inline constexpr char ARRAY_GLOBAL_NAME[] = "array";
 struct ArrayObject;
 
 // Vector-like view over a GC-owned, fixed-capacity buffer. This view itself
-// does not own memory; replacing its buffer makes the old one collectible.
+// does not own memory; replacing its buffer releases the old allocation.
 class ArrayElements {
 public:
     ArrayElements(VM& vm, ArrayObject* owner) noexcept : vm(vm), owner(owner) {}
@@ -47,6 +47,8 @@ public:
     SlotBufferObject<Value>* storage() const noexcept { return buffer; }
 
 private:
+    void replace_buffer(std::size_t capacity, std::size_t copy_count);
+
     VM& vm;
     ArrayObject* owner;
     SlotBufferObject<Value>* buffer{nullptr};

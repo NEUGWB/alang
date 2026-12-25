@@ -69,10 +69,14 @@ public:
     void mark(const ValueFields& fields);
 
     std::size_t allocated_bytes() const noexcept { return allocated_byte_count; }
-    std::size_t object_count() const noexcept { return objects.size(); }
+    std::size_t object_count() const noexcept { return objects.size() + linked_count; }
     std::size_t next_collection() const noexcept { return collection_threshold; }
     void set_next_collection(std::size_t bytes) noexcept { collection_threshold = bytes; }
     bool owns(const Object* object) const noexcept;
+
+    // Linked objects may be released when their owner no longer references them.
+    // An explicit temporary root defers release to GC.
+    void release_linked(GCLinkedObject* object) noexcept;
 
 private:
     friend class RootGuard;
@@ -81,6 +85,8 @@ private:
 
     void collect_if_needed(std::size_t allocation_size);
     static void destroy(Object* object) noexcept;
+    void link_object(GCLinkedObject* object) noexcept;
+    void unlink_object(GCLinkedObject* object) noexcept;
 
     template <typename T, typename... Args> static T* construct(std::size_t allocation_size, Args&&... args) {
         static_assert(alignof(T) <= alignof(std::max_align_t), "GC allocation requires fundamental alignment");
@@ -95,11 +101,15 @@ private:
 
     template <typename T> T* track(T* object, std::size_t allocation_size) {
         object->gc_size = allocation_size;
-        try {
-            objects.push_back(object);
-        } catch (...) {
-            destroy(object);
-            throw;
+        if constexpr (std::is_base_of<GCLinkedObject, T>::value) {
+            link_object(object);
+        } else {
+            try {
+                objects.push_back(object);
+            } catch (...) {
+                destroy(object);
+                throw;
+            }
         }
         allocated_byte_count += allocation_size;
         return object;
@@ -110,6 +120,8 @@ private:
     void sweep();
     VM& vm;
     std::vector<Object*> objects;
+    GCLinkedObject* first_linked{nullptr};
+    std::size_t linked_count{0};
     std::vector<Object*> gray;
     std::vector<Object*> temporary_roots;
     std::size_t allocated_byte_count{0};

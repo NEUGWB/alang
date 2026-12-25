@@ -1,10 +1,9 @@
 #pragma once
 
-#include "alang/value.h"
+#include "alang/slot_buffer_object.h"
 
 #include <cstdint>
 #include <string>
-#include <vector>
 
 namespace alang {
 
@@ -28,9 +27,18 @@ struct ErrorFrame {
     std::uintptr_t c_function{0};
 };
 
+template <> struct SlotBufferTrace<ErrorFrame> {
+    static constexpr bool supported = true;
+
+    static void mark(GarbageCollector& collector, const ErrorFrame& frame) {
+        collector.mark(frame.source);
+        collector.mark(frame.function);
+    }
+};
+
 struct ErrorObject final : ObjectInstance {
     StringValue original_message;
-    std::vector<ErrorFrame> frames;
+    SlotBufferObject<ErrorFrame>* frames{nullptr};
 
     ErrorObject(ClassObject* class_value, StringValue message)
         : ObjectInstance(class_value), original_message(message) {}
@@ -38,6 +46,13 @@ struct ErrorObject final : ObjectInstance {
     void trace(GarbageCollector& collector) override;
 
     std::string_view message() const noexcept;
+
+    std::size_t frame_count() const noexcept { return frames == nullptr ? 0 : frames->size; }
+
+    void append_frame(const ErrorFrame& frame) {
+        assert(frames != nullptr);
+        frames->push_back(frame);
+    }
 
     // Includes the source location, message, and formatted stack traceback.
     // The structured frames remain available to hosts through `frames`.

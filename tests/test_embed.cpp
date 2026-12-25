@@ -381,10 +381,14 @@ void test_array_and_object_api() {
         }
     }
     assert(found_null && found_object_key);
+    const std::size_t before_items_end = machine.gc.object_count();
     assert(runtime.iterator_next(prepared.values()[0], prepared.values()[1]).values().empty());
+    assert(machine.gc.object_count() == before_items_end - 1);
     assert(runtime.call(keys).values().size() == 1);
     assert(runtime.call(keys).values().size() == 1);
+    const std::size_t before_keys_end = machine.gc.object_count();
     assert(runtime.call(keys).values().empty());
+    assert(machine.gc.object_count() == before_keys_end - 1);
 
     const Value base = runtime.create_class("FieldBase");
     const Value child = runtime.create_class("FieldChild", base);
@@ -531,12 +535,18 @@ void test_call_result_roots() {
     std::optional<CallResult> first(runtime.call(echo, {shared, shared, Value(1)}));
     std::optional<CallResult> second(runtime.call(echo, {shared}));
     runtime.release(shared);
+    const std::size_t before_first_release = machine.gc.object_count();
+    const std::size_t bytes_before_first_release = machine.gc.allocated_bytes();
     first.reset(); // Remove an older root before the newer root.
+    assert(machine.gc.object_count() == before_first_release - 1);
+    assert(machine.gc.allocated_bytes() < bytes_before_first_release);
     runtime.release_all();
     runtime.collect_garbage();
     assert(machine.gc.owns(shared_pointer));
     assert(second->values()[0].as_object() == shared_pointer);
+    const std::size_t before_second_release = machine.gc.object_count();
     second.reset();
+    assert(machine.gc.object_count() == before_second_release - 1);
     runtime.collect_garbage();
     assert(!machine.gc.owns(shared_pointer));
 
@@ -609,7 +619,9 @@ void test_call_result_roots() {
         runtime.release(value);
     }
     Object* erased = results[5]->values()[0].as_object();
+    const std::size_t before_middle_release = machine.gc.object_count();
     results[5].reset();
+    assert(machine.gc.object_count() == before_middle_release - 1);
     runtime.collect_garbage();
     assert(!machine.gc.owns(erased));
     for (const std::optional<CallResult>& result : results) {

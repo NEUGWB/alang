@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 #define ALANG_STRINGIFY_DETAIL(value) #value
 #define ALANG_STRINGIFY(value) ALANG_STRINGIFY_DETAIL(value)
@@ -83,7 +84,7 @@ bool append_error_source_frame(
     frame.function = vm.make_string_value(unit->function_prototypes[function].name);
     frame.line = location.line;
     frame.function_index = static_cast<std::uint32_t>(function);
-    error.frames.push_back(frame);
+    error.append_frame(frame);
     return true;
 }
 
@@ -94,7 +95,7 @@ void append_error_c_function_frame(ErrorObject& error, const ClosureObject* clos
     ErrorFrame frame;
     frame.kind = ErrorFrameKind::CFunction;
     frame.c_function = reinterpret_cast<std::uintptr_t>(closure->c_function);
-    error.frames.push_back(frame);
+    error.append_frame(frame);
 }
 
 bool append_error_source_frame(VM& vm, ErrorObject& error, const ClosureObject* closure, int instruction) {
@@ -694,10 +695,17 @@ ErrorObject* VM::make_error(const Thread& thread, std::string_view message) {
 }
 
 void VM::attach_error_trace(ErrorObject& error, const Thread& thread, int instruction) {
-    if (!error.frames.empty()) {
+    if (error.frame_count() != 0) {
         return;
     }
     if (!thread.call_stack.empty()) {
+        auto error_root = gc.root(&error);
+        if (error.frames != nullptr) {
+            gc.release_linked(std::exchange(error.frames, nullptr));
+        }
+        const std::size_t capacity = static_cast<std::size_t>(thread.call_stack.size());
+        error.frames = allocate_extra<SlotBufferObject<ErrorFrame>>(
+            SlotBufferObject<ErrorFrame>::extra_size(capacity), capacity);
         const FrameInfo& current = thread.call_stack.back();
         append_error_c_function_frame(error, current.closure);
         if (current.closure != nullptr && current.closure->is_bytecode()) {
