@@ -77,7 +77,7 @@ private:
     std::vector<Value> retained_host_values;
     // Successful imports retain all results; nullptr means zero results.
     std::unordered_map<std::string, SlotBufferObject<Value>*> imported_modules;
-    std::vector<std::string> import_directories;
+    SlotBuffer<StringValue, 4> import_directories;
     std::string standard_module_directory;
     std::size_t next_string_source{1};
     std::FILE* input_file{stdin};

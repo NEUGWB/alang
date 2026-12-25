@@ -217,6 +217,9 @@ void GarbageCollector::trace_roots() {
     for (const auto& module : vm.imported_modules) {
         mark(module.second);
     }
+    for (const StringValue& directory : vm.import_directories) {
+        mark(directory);
+    }
     mark(vm.null_class);
     mark(vm.bool_class);
     mark(vm.int_class);

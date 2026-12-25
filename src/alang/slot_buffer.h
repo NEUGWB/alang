@@ -95,6 +95,8 @@ public:
         --top;
     }
 
+    void clear() noexcept { top = 0; }
+
     void truncate(int size) {
         if (size < 0 || size > top) {
             throw std::out_of_range("invalid slot buffer size");

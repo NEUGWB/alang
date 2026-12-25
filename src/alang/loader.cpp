@@ -12,7 +12,6 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <utility>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -170,9 +169,12 @@ void register_loaders(VM& vm) {
 
 void VM::add_import_directory(std::string_view directory) {
     std::string normalized = normalized_directory(directory);
-    if (std::find(import_directories.begin(), import_directories.end(), normalized) == import_directories.end()) {
-        import_directories.push_back(std::move(normalized));
+    for (const StringValue& existing : import_directories) {
+        if (existing.view() == normalized) {
+            return;
+        }
     }
+    import_directories.push_back(make_string_value(normalized));
 }
 
 void VM::set_standard_module_directory(std::string_view directory) {
@@ -238,11 +240,11 @@ bool VM::import_module(std::string_view request, int& result_count) {
                 return true;
             };
             bool found = try_directory(caller_directory);
-            for (const std::string& directory : import_directories) {
+            for (const StringValue& directory : import_directories) {
                 if (found) {
                     break;
                 }
-                found = try_directory(directory);
+                found = try_directory(std::filesystem::path(directory.view()));
             }
             if (!found) {
                 found = try_directory(standard_module_directory);

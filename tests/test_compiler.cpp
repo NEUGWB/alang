@@ -2670,6 +2670,7 @@ static void test_import_directories() {
     vm.add_import_directory(user_one.string());
     vm.add_import_directory(user_two.string());
     vm.set_standard_module_directory(standard.string());
+    vm.gc.collect(); // Configured directory strings must survive collection.
     assert(dofile(vm, "compiler/import_dirs/caller/main.al"));
     const Value* origin =
         find_value_field(vm.current_thread()->stack.at(0).as_plain_object()->fields, std::string_view("origin"));
