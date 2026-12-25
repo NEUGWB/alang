@@ -38,7 +38,7 @@ void test_bytecode_host_api() {
     {
         VM machine;
         Runtime runtime(machine);
-        Value chunk = runtime.load_bytecode_file(path.string());
+        Value chunk = runtime.loadfile(path.string());
         runtime.collect_garbage();
         CallResult result = runtime.call(chunk);
         assert(result && result.values().size() == 4);

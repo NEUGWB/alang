@@ -1,6 +1,7 @@
 #include "al/repl.h"
 
 #include "alang/compiler.h"
+#include "alang/bytecode_file.h"
 #include "alang/debug.h"
 #include "alang/vm.h"
 #include "stdlib/stdlib.h"
@@ -50,7 +51,7 @@ int run_file(std::string_view filename, int argument_count, char* arguments[], b
     bool include_debug_info, std::string_view output_file) {
     alang::VM vm;
     alang::register_standard_library(vm);
-    const bool bytecode = std::filesystem::path(std::string(filename)).extension() == ".alc";
+    const bool bytecode = alang::is_bytecode_file(filename);
     if (bytecode && !output_file.empty()) {
         throw std::invalid_argument("-o requires a source file, not a bytecode file");
     }

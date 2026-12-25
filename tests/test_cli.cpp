@@ -67,10 +67,32 @@ void test_bytecode_file(const std::filesystem::path& executable) {
     const std::filesystem::path source = script_path("bytecode.al");
     const std::filesystem::path output =
         std::filesystem::temp_directory_path() /
-        ("alang-bytecode-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".alc");
+        ("alang-bytecode-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const std::filesystem::path source_without_extension = output.string() + "-source";
+    const std::filesystem::path source_with_bytecode_extension = output.string() + "-source.alc";
+    std::filesystem::copy_file(script_path("file.al"), source_without_extension);
+    std::filesystem::copy_file(script_path("file.al"), source_with_bytecode_extension);
+    assert(run_process(executable, {source_without_extension.string(), "roundtrip"}, true).exit_code == 0);
+    assert(run_process(executable, {source_with_bytecode_extension.string(), "roundtrip"}, true).exit_code == 0);
+    assert(run_process(executable, {"-o", output.string(), source_with_bytecode_extension.string()}, true).exit_code == 0);
+    std::filesystem::remove(output);
     const ProcessResult compiled = run_process(executable, {"-o", output.string(), source.string()}, true);
     assert(compiled.exit_code == 0 && compiled.output.empty());
     assert(std::filesystem::is_regular_file(output));
+    {
+        std::FILE* file = std::fopen(output.string().c_str(), "rb");
+        assert(file != nullptr);
+        assert(std::fgetc(file) == 0xFF);
+        assert(std::fgetc(file) == 0xFE);
+        assert(std::fgetc(file) == 0xFD);
+        assert(std::fgetc(file) == 0xFC);
+        assert(std::fseek(file, 12, SEEK_SET) == 0);
+        assert(std::fgetc(file) == 2);
+        assert(std::fgetc(file) == 0);
+        assert(std::fgetc(file) == 0);
+        assert(std::fgetc(file) == 0);
+        assert(std::fclose(file) == 0);
+    }
     const ProcessResult source_run = run_process(executable, {source.string(), "roundtrip"}, true);
     const ProcessResult binary_run = run_process(executable, {output.string(), "roundtrip"}, true);
     assert(source_run.exit_code == 0 && binary_run.exit_code == 0);
@@ -107,7 +129,7 @@ void test_bytecode_file(const std::filesystem::path& executable) {
 
     std::FILE* file = std::fopen(output.string().c_str(), "r+b");
     assert(file != nullptr);
-    assert(std::fseek(file, 20, SEEK_SET) == 0);
+    assert(std::fseek(file, 24, SEEK_SET) == 0);
     assert(std::fputc('?', file) != EOF);
     assert(std::fclose(file) == 0);
     const ProcessResult corrupted = run_process(executable, {output.string()}, true);
@@ -117,21 +139,33 @@ void test_bytecode_file(const std::filesystem::path& executable) {
     assert(run_process(executable, {"-o", output.string(), "-c", "print('binary only')"}, true).exit_code == 0);
     file = std::fopen(output.string().c_str(), "r+b");
     assert(file != nullptr);
-    assert(std::fseek(file, 8, SEEK_SET) == 0);
+    assert(std::fseek(file, 12, SEEK_SET) == 0);
     assert(std::fputc(127, file) != EOF);
     assert(std::fclose(file) == 0);
     const ProcessResult incompatible = run_process(executable, {output.string()}, true);
     assert(incompatible.exit_code != 0);
     assert(incompatible.output.find("unsupported version") != std::string::npos);
 
+    assert(run_process(executable, {"-o", output.string(), "-c", "print('binary only')"}, true).exit_code == 0);
+    file = std::fopen(output.string().c_str(), "r+b");
+    assert(file != nullptr);
+    assert(std::fseek(file, 1, SEEK_SET) == 0);
+    assert(std::fputc('X', file) != EOF);
+    assert(std::fclose(file) == 0);
+    const ProcessResult wrong_magic = run_process(executable, {output.string()}, true);
+    assert(wrong_magic.exit_code != 0);
+    assert(wrong_magic.output.find("wrong magic") != std::string::npos);
+
     file = std::fopen(output.string().c_str(), "wb");
     assert(file != nullptr);
-    assert(std::fputc('X', file) != EOF);
+    assert(std::fputc(0xFF, file) != EOF);
     assert(std::fclose(file) == 0);
     const ProcessResult broken = run_process(executable, {output.string()}, true);
     assert(broken.exit_code != 0);
     assert(broken.output.find("invalid alang bytecode") != std::string::npos);
     std::filesystem::remove(output);
+    std::filesystem::remove(source_without_extension);
+    std::filesystem::remove(source_with_bytecode_extension);
 }
 
 void test_no_debug_info(const std::filesystem::path& executable) {

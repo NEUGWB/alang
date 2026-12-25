@@ -1,3 +1,4 @@
+#include "alang/bytecode_file.h"
 #include "alang/vm.h"
 
 #include "alang/compiler.h"
@@ -622,7 +623,7 @@ int VM::loadfile(std::string_view filename, bool include_debug_info) {
     if (filename.find('\0') != std::string_view::npos) {
         throw std::runtime_error("file name contains a null byte");
     }
-    if (std::filesystem::path(filename).extension() == ".alc") {
+    if (is_bytecode_file(filename)) {
         return load_bytecode_file(filename);
     }
     // Keep a stable, file-backed source name for relative imports even if the

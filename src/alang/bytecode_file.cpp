@@ -1,3 +1,4 @@
+#include "alang/bytecode_file.h"
 #include "alang/vm.h"
 
 #include <array>
@@ -10,8 +11,9 @@
 namespace alang {
 namespace {
 
-constexpr char MAGIC[] = {'A', 'L', 'A', 'N', 'G', 'B', 'C', '\0'};
-constexpr std::uint32_t FORMAT_VERSION = 1;
+constexpr char MAGIC[] = {static_cast<char>(0xFF), static_cast<char>(0xFE), static_cast<char>(0xFD),
+    static_cast<char>(0xFC), 'A', 'L', 'A', 'N', 'G', 'B', 'C', '\0'};
+constexpr std::uint32_t FORMAT_VERSION = 2;
 constexpr std::size_t MAX_FILE_SIZE = 256 * 1024 * 1024;
 static_assert(sizeof(double) == sizeof(std::uint64_t) && std::numeric_limits<double>::is_iec559,
     "bytecode files require IEEE 754 binary64 doubles");
@@ -571,6 +573,22 @@ void validate_unit(const CompiledUnitBuilder& unit) {
 }
 
 } // namespace
+
+bool is_bytecode_file(std::string_view filename) {
+    check_filename(filename);
+    const std::string path(filename);
+    std::FILE* file = std::fopen(path.c_str(), "rb");
+    if (file == nullptr) {
+        throw std::runtime_error("cannot open file '" + path + "'");
+    }
+    const int first = std::fgetc(file);
+    const bool failed = std::ferror(file) != 0;
+    const bool closed = std::fclose(file) == 0;
+    if (failed || !closed) {
+        throw std::runtime_error("cannot read file '" + path + "'");
+    }
+    return first == 0xFF;
+}
 
 void VM::save_bytecode_file(int chunk_slot, std::string_view filename) {
     const Value& value = current_thread()->stack.at(chunk_slot);
