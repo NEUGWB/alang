@@ -33,6 +33,36 @@
 
 该 benchmark 很适合观察解释器分派、调用和整数运算，但覆盖面很窄。今后的性能结论需要逐步加入更多工作负载，避免只针对 Fibonacci 过拟合。
 
+新增的 `benchmarks/benchmark_workloads.cpp` 提供五项独立工作负载：整数循环与分支、普通函数调用、闭包 upvalue、对象方法与动态字段、数组 `push/get`。脚本位于 `benchmarks/scripts/`，每项都有固定返回值校验。运行器先编译、预热一次，再计时五次 `vm.call()`，输出中位数、最小值和最大值；编译、标准库注册、结果校验不计入耗时。每项使用独立 VM，但同一项的五个样本复用 VM 和已编译的 chunk。运行命令：
+
+```powershell
+.\build.ps1 -Target benchmark-workloads
+.\build\benchmark_workloads.exe
+```
+
+这组基准衡量的是脚本整体执行，不是单条 opcode 的隔离成本。需要比较改动时，请固定脚本、构建参数和机器环境，并重复运行整个进程；不同工作负载之间的绝对耗时不应直接当作单项操作的性能比值。
+
+### Lua 5.5.1 对照（2026-12-26）
+
+对照脚本为 `benchmarks/benchmark_workloads.lua`，使用 `D:\code\lua-5.5.1\build-msvc\lua.exe` 运行。两边均预热一次、计时五次，每项的返回值相同；下表取连续三个进程各自中位数的中位数，单位为毫秒。
+
+| 工作负载 | alang | Lua 5.5.1 | alang / Lua |
+| --- | ---: | ---: | ---: |
+| 整数循环与分支 | 129.9 | 22 | 约 5.9× |
+| 普通函数调用 | 83.1 | 20 | 约 4.2× |
+| 闭包 upvalue | 82.5 | 19 | 约 4.3× |
+| 对象方法与字段 | 94.3 | 17 | 约 5.5× |
+| 数组追加与读取 | 82.7 | 24 | 约 3.4× |
+
+复现命令：
+
+```powershell
+& 'D:\code\lua-5.5.1\build-msvc\lua.exe' .\benchmarks\benchmark_workloads.lua
+.\build\benchmark_workloads.exe
+```
+
+这只是当前本机二进制的工作负载对照，不是解释器单项操作的严格归因。Lua 用 `os.clock()` 计 CPU 时间，在这里精度约为 1 ms；alang 用 `steady_clock` 计墙钟时间。Lua 的对象测试使用 table/metatable，数组测试用 `table.insert` 和 1 基下标直接读取；alang 对应的是 Class/Object 和 `array.push/get`，两者语义相近但执行路径不同。Lua 可执行文件的具体编译参数未核实，因此不要把比值当作跨构建配置的结论。
+
 ## 已完成的优化
 
 ### 编译期槽位与代码生成
