@@ -48,7 +48,7 @@ enum class ThreadState : std::uint8_t {
 };
 
 // Thread owns all mutable execution state. VM owns shared state such as the
-// garbage collector, globals and the handwritten bytecode unit.
+// garbage collector and globals.
 struct Thread final : ObjectInstance {
     VM* owner;
     ClosureObject* closure;

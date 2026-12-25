@@ -470,6 +470,20 @@ void test_runtime_gc_roots() {
     runtime.release(temporary);
     runtime.collect_garbage();
     assert(runtime.vm().gc.object_count() <= object_count);
+
+    Value first = runtime.string("the first independently retained host value");
+    Value middle = runtime.string("the middle independently retained host value");
+    Value last = runtime.string("the last independently retained host value");
+    runtime.release(middle);
+    runtime.collect_garbage();
+    assert(machine.gc.owns(first.as_object()));
+    assert(!machine.gc.owns(middle.as_object()));
+    assert(machine.gc.owns(last.as_object()));
+    runtime.release(first);
+    runtime.release(last);
+    runtime.collect_garbage();
+    assert(!machine.gc.owns(first.as_object()));
+    assert(!machine.gc.owns(last.as_object()));
 }
 
 void test_member_key_temporary_roots() {

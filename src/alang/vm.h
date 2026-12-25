@@ -8,12 +8,10 @@
 
 #include <cstdint>
 #include <cstdio>
-#include <deque>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
-#include <vector>
 
 namespace alang {
 
@@ -47,15 +45,6 @@ struct VM {
 
     // Declared before every root container so it is destroyed last.
     GarbageCollector gc;
-    CompiledUnitBuilder host_builder;
-    CompiledUnit* host_unit;
-    // Legacy VM-owned bytecode uses a permanent unit. New handwritten code
-    // should build a CompiledUnitBuilder externally and pack it into a unit.
-    // Source compilation creates a separate garbage-collected unit per chunk.
-    std::vector<Instruction>& code;
-    std::vector<Value>& constants;
-    std::deque<FunctionPrototype>& function_prototypes;
-    std::vector<ClassPrototype>& class_prototypes;
     ValueFields globals;
     ClassObject* null_class{nullptr};
     ClassObject* bool_class{nullptr};
@@ -72,9 +61,8 @@ struct VM {
 
 private:
     const CompiledUnitBuilder* compiling_unit{nullptr};
-    void refresh_host_unit();
     Thread* active_thread{nullptr};
-    std::vector<Value> retained_host_values;
+    SlotBuffer<Value, 8> retained_host_values;
     // Successful imports retain all results; nullptr means zero results.
     std::unordered_map<std::string, SlotBufferObject<Value>*> imported_modules;
     SlotBuffer<StringValue, 4> import_directories;
@@ -148,8 +136,6 @@ public:
     Value make_string(std::string_view string);
 
     StringValue make_string_value(std::string_view string);
-
-    Value make_function(std::uint64_t entry, std::size_t arity = 0, bool variadic = false);
 
     CompiledUnit* pack_compiled_unit(const CompiledUnitBuilder& builder);
 
@@ -254,8 +240,6 @@ public:
 
     void run_until(std::size_t call_depth);
 
-    int push_closure(std::uint64_t entry, std::size_t arity = 0, bool variadic = false);
-
     int push_compiled_closure(CompiledUnit* unit, std::size_t function, std::uint64_t entry = 0);
 
     // 调用宿主栈上的函数值。参数紧跟函数，但调用区间不必位于栈顶；
@@ -302,8 +286,6 @@ public:
     // A runtime failure remains in thread.error and does not overwrite the
     // caller thread's error.
     bool run(Thread* thread, int& result_count);
-
-    void run();
 };
 
 } // namespace alang

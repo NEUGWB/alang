@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cassert>
-#include <cstdio>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -224,6 +223,12 @@ static int c_call_bytecode(VM& vm) {
     return 1;
 }
 
+static Value make_test_function(VM& vm, CompiledUnitBuilder& builder) {
+    CompiledUnit* unit = vm.pack_compiled_unit(builder);
+    auto unit_root = vm.gc.root(unit);
+    return vm.make_function(unit, 0);
+}
+
 static void test_instruction_layout() {
     constexpr Op extended_opcode = static_cast<Op>(100);
     const Instruction extended = makeABC(extended_opcode, 1, 2, 3);
@@ -257,108 +262,6 @@ static void test_instruction_layout() {
     const Instruction ax = iJump(0x1ABCDEF);
     assert(GET_OP(ax) == Op::Jump);
     assert(GET_Ax(ax) == 0x1ABCDEF);
-
-    VM immediate_vm;
-    immediate_vm.function_prototypes.front().stack_size = 0x13;
-    immediate_vm.code = {
-        positive_int,
-        iHalt(),
-    };
-    immediate_vm.run();
-    assert(immediate_vm.current_thread()->error.empty());
-    assert(immediate_vm.current_thread()->stack.local(0x12).as_int() == MASK_Bx);
-}
-
-static void test_call_add() {
-    printf("=== add(a, b) : 2 args, 1 return ===\n");
-    VM vm;
-    vm.constants = {Value::null(), Value((int64_t)10), Value((int64_t)20)};
-    vm.code = {
-        iLoadConst(0, 0),
-        iLoadConst(1, 1),
-        iLoadConst(2, 2),
-        iMove(3, 1),
-        iMove(4, 2),
-        iCallValue(3, 0, 2),
-        iAdjustResults(3, 1),
-        iHalt(),
-        iAdd(2, 0, 1),
-        iReturnValue(2),
-    };
-    vm.constants[0] = vm.make_function(8, 2);
-    vm.run();
-    if (!vm.current_thread()->error.empty()) {
-        const std::string trace = vm.current_thread()->error.trace_text();
-        printf("ERROR: %s\n", trace.c_str());
-    }
-    assert(vm.current_thread()->error.empty());
-    assert(vm.current_thread()->stack.local(3).as_int() == 30);
-    assert(vm.current_thread()->stack.local(1).as_int() == 10);
-    assert(vm.current_thread()->stack.local(2).as_int() == 20);
-}
-
-static void test_call_multi_ret() {
-    printf("\n=== dup2(a) : 1 arg, 2 returns (a, a*2) ===\n");
-    VM vm;
-    vm.constants = {Value::null(), Value((int64_t)5), Value((int64_t)2)};
-    vm.code = {
-        iLoadConst(0, 0),
-        iLoadConst(1, 1),
-        iMove(2, 1),
-        iCallValue(2, 0, 1),
-        iAdjustResults(2, 2),
-        iHalt(),
-        iLoadConst(1, 2),
-        iMul(1, 0, 1),
-        iReturnValues(0, 2),
-    };
-    vm.constants[0] = vm.make_function(6, 1);
-    vm.run();
-    if (!vm.current_thread()->error.empty()) {
-        const std::string trace = vm.current_thread()->error.trace_text();
-        printf("ERROR: %s\n", trace.c_str());
-    }
-    assert(vm.current_thread()->error.empty());
-    assert(vm.current_thread()->stack.local(2).as_int() == 5);
-    assert(vm.current_thread()->stack.local(3).as_int() == 10);
-}
-
-static void test_conditional_jumps_evaluate_truthiness() {
-    VM vm;
-    vm.constants = {
-        vm.make_string(""),
-        vm.make_string("text"),
-        Value(static_cast<std::int64_t>(10)),
-        Value(static_cast<std::int64_t>(20)),
-    };
-    vm.code = {
-        iLoadConst(0, 0),
-        iLoadConst(1, 2),
-        iTestFalse(0),
-        iJump(5),
-        iLoadConst(1, 3),
-        iLoadConst(0, 1),
-        iTestTrue(0),
-        iJump(9),
-        iLoadConst(1, 3),
-        iHalt(),
-    };
-
-    vm.run();
-    assert(vm.current_thread()->error.empty());
-    assert(vm.current_thread()->stack.local(1).as_int() == 10);
-
-    VM invalid_vm;
-    invalid_vm.constants = {Value(static_cast<std::int64_t>(1))};
-    invalid_vm.code = {
-        iLoadConst(0, 0),
-        iTestFalse(0),
-        iJump(3),
-        iHalt(),
-    };
-    invalid_vm.run();
-    assert(invalid_vm.current_thread()->error.trace_text().find("number cannot be converted to bool") !=
-           std::string::npos);
 }
 
 static void test_int64_arithmetic_and_comparison_precision() {
@@ -393,100 +296,19 @@ static void test_int64_arithmetic_and_comparison_precision() {
     assert(comparison.as_bool());
 }
 
-static void test_call_function_value() {
-    VM vm;
-    vm.constants = {Value::null(), Value((int64_t)41), Value((int64_t)1)};
-    vm.code = {
-        iLoadConst(0, 0),
-        iLoadConst(1, 1),
-        iMove(2, 1),
-        iCallValue(2, 0, 1),
-        iHalt(),
-        iLoadConst(1, 2),
-        iAdd(0, 0, 1),
-        iRet(1),
-    };
-    vm.constants[0] = vm.make_function(5, 1);
-
-    vm.run();
-    assert(vm.current_thread()->error.empty());
-    assert(vm.current_thread()->stack.local(2).is_int());
-    assert(vm.current_thread()->stack.local(2).as_int() == 42);
-}
-
-static int native_add_method(VM& vm) {
-    Thread& thread = *vm.current_thread();
-    assert(thread.argument_count() == 2);
-    assert(thread.stack.local(0).is_int());
-    assert(thread.stack.local(1).is_int());
-    thread.stack.set_local(0, Value(thread.stack.local(0).as_int() + thread.stack.local(1).as_int()));
-    return 1;
-}
-
-static void test_primitive_class_method() {
-    VM vm;
-    vm.function_prototypes.front().stack_size = 5;
-    Value method = vm.make_c_function(native_add_method, 2);
-    auto method_root = vm.gc.root(method);
-    vm.int_class->set_method(vm.make_string_value("add"), method.as_closure());
-    vm.constants = {
-        Value((int64_t)40),
-        Value((int64_t)2),
-        vm.make_string("add"),
-    };
-    vm.code = {
-        iLoadConst(0, 0),     // receiver = 40
-        iLoadConst(1, 1),     // argument = 2
-        iMove(2, 0),          // method local[0] = receiver / return slot
-        iMove(3, 1),          // method local[1] = explicit argument
-        iLoadConst(4, 2),     // member name = "add"
-        iCallMember(2, 4, 1), // method receives receiver without moving arguments
-        iAdjustResults(2, 1),
-        iHalt(),
-    };
-
-    vm.run();
-    assert(vm.current_thread()->error.empty());
-    assert(vm.current_thread()->stack.local(2).as_int() == 42);
-}
-
-static void test_dynamic_and_constant_name_lookup() {
-    VM vm;
-    vm.define_global("answer", Value(static_cast<std::int64_t>(42)));
-    vm.string_class->set_field_unchecked(vm.make_string_value("marker"), Value(static_cast<std::int64_t>(5)));
-    vm.constants = {
-        vm.make_string("answer"),
-        vm.make_string("marker"),
-        Value::from_class(vm.string_class),
-    };
-    vm.code = {
-        iLoadConst(0, 0),
-        iGetGlobal(1, 0),
-        iGetGlobalConst(2, 0),
-        iLoadConst(3, 2),
-        iLoadConst(4, 1),
-        iGetMember(5, 3, 4),
-        iLoadConst(6, 2),
-        iGetMemberConst(6, 1),
-        iHalt(),
-    };
-
-    vm.run();
-    assert(vm.current_thread()->error.empty());
-    assert(vm.current_thread()->stack.local(1).as_int() == 42);
-    assert(vm.current_thread()->stack.local(2).as_int() == 42);
-    assert(vm.current_thread()->stack.local(5).as_int() == 5);
-    assert(vm.current_thread()->stack.local(6).as_int() == 5);
-}
-
 static void test_host_call_api() {
     VM vm;
-    vm.code = {
+    CompiledUnitBuilder builder;
+    FunctionPrototype& prototype = builder.function_prototypes.front();
+    prototype.arity = 2;
+    prototype.stack_size = 3;
+    prototype.code = {
         iAdd(2, 0, 1),
         iReturnValue(2),
     };
 
-    const int function_slot = vm.push_closure(0, 2);
+    const int function_slot = vm.current_thread()->stack.size();
+    vm.current_thread()->stack.push(make_test_function(vm, builder));
     vm.current_thread()->stack.push(Value((int64_t)10));
     vm.current_thread()->stack.push(Value((int64_t)20));
     vm.current_thread()->stack.push(Value((int64_t)99)); // 与本次调用无关，允许留在调用区间之后
@@ -503,8 +325,12 @@ static void test_host_call_api() {
 
 static void test_host_call_flexible_arity() {
     VM missing_vm;
-    missing_vm.code = {iReturnValues(0, 3)};
-    const int missing_function = missing_vm.push_closure(0, 3);
+    CompiledUnitBuilder builder;
+    builder.function_prototypes.front().arity = 3;
+    builder.function_prototypes.front().stack_size = 3;
+    builder.function_prototypes.front().code = {iReturnValues(0, 3)};
+    const int missing_function = missing_vm.current_thread()->stack.size();
+    missing_vm.current_thread()->stack.push(make_test_function(missing_vm, builder));
     missing_vm.current_thread()->stack.push(Value((int64_t)10));
     missing_vm.current_thread()->stack.push(Value((int64_t)20));
     assert(missing_vm.call(missing_function, 2));
@@ -516,8 +342,8 @@ static void test_host_call_flexible_arity() {
     assert(missing_vm.current_thread()->stack.at(2).is_null());
 
     VM extra_vm;
-    extra_vm.code = {iReturnValues(0, 3)};
-    const int extra_function = extra_vm.push_closure(0, 3);
+    const int extra_function = extra_vm.current_thread()->stack.size();
+    extra_vm.current_thread()->stack.push(make_test_function(extra_vm, builder));
     extra_vm.current_thread()->stack.push(Value((int64_t)10));
     extra_vm.current_thread()->stack.push(Value((int64_t)20));
     extra_vm.current_thread()->stack.push(Value((int64_t)30));
@@ -546,24 +372,6 @@ static void test_c_function_call_paths() {
     assert(vm.current_thread()->stack.size() == 2);
     assert(vm.current_thread()->stack.at(0).as_int() == 41);
     assert(vm.current_thread()->stack.at(1).as_int() == 42);
-
-    VM bytecode_vm;
-    bytecode_vm.constants = {
-        bytecode_vm.make_c_function(c_increment_pair, 1),
-        Value((int64_t)7),
-    };
-    bytecode_vm.code = {
-        iLoadConst(0, 0),
-        iLoadConst(1, 1),
-        iMove(2, 1),
-        iCallValue(2, 0, 1),
-        iAdjustResults(2, 2),
-        iHalt(),
-    };
-    bytecode_vm.run();
-    assert(bytecode_vm.current_thread()->error.empty());
-    assert(bytecode_vm.current_thread()->stack.local(2).as_int() == 7);
-    assert(bytecode_vm.current_thread()->stack.local(3).as_int() == 8);
 }
 
 static void test_c_function_actual_argument_count() {
@@ -615,9 +423,12 @@ static void test_c_function_captures_survive_collection() {
 
 static void test_c_function_frame_survives_bytecode_callback() {
     VM vm;
-    vm.code = {iReturnValue(0)};
+    CompiledUnitBuilder builder;
+    builder.function_prototypes.front().arity = 1;
+    builder.function_prototypes.front().stack_size = 1;
+    builder.function_prototypes.front().code = {iReturnValue(0)};
     vm.current_thread()->stack.push(vm.make_c_function(c_call_bytecode, 2));
-    vm.push_closure(0, 1);
+    vm.current_thread()->stack.push(make_test_function(vm, builder));
     vm.current_thread()->stack.push(Value(std::int64_t{42}));
 
     assert(vm.call(0, 2));
@@ -631,21 +442,21 @@ static void test_c_function_frame_survives_bytecode_callback() {
 
 static void test_closure_temporary_root_during_upvalue_allocation() {
     VM vm;
-    vm.code = {iHalt()};
     vm.current_thread()->stack.push(Value(static_cast<std::int64_t>(42)));
 
-    FunctionPrototype& prototype = vm.function_prototypes.front();
-    vm.function_prototypes.emplace_back();
-    assert(&prototype == &vm.function_prototypes.front());
-    assert(&vm.code == &prototype.code);
+    CompiledUnitBuilder builder;
+    FunctionPrototype& prototype = builder.function_prototypes.front();
     prototype.entry = 0;
+    prototype.code = {iReturnValues(0, 0)};
     prototype.upvalues.push_back({true, 0});
     prototype.upvalues.push_back({true, 0});
     prototype.upvalues.push_back({true, 0});
 
     const std::size_t closure_size = sizeof(ClosureObject) + ClosureObject::extra_size(prototype.upvalues.size());
+    CompiledUnit* unit = vm.pack_compiled_unit(builder);
+    auto unit_root = vm.gc.root(unit);
     vm.gc.set_next_collection(vm.gc.allocated_bytes() + closure_size);
-    ClosureObject* closure = vm.instantiate_closure(vm.host_unit, 0);
+    ClosureObject* closure = vm.instantiate_closure(unit, 0);
     assert(closure != nullptr);
     assert(vm.current_thread()->error.empty());
     assert(closure->upvalue_count == 3);
@@ -661,8 +472,11 @@ static void test_closure_temporary_root_during_upvalue_allocation() {
 
 static void test_thread_run_returns_values_to_main_thread() {
     VM vm;
-    vm.code = {iReturnValues(0, 3)};
-    Value function = vm.make_function(static_cast<std::uint64_t>(0), 3);
+    CompiledUnitBuilder builder;
+    builder.function_prototypes.front().arity = 3;
+    builder.function_prototypes.front().stack_size = 3;
+    builder.function_prototypes.front().code = {iReturnValues(0, 3)};
+    Value function = make_test_function(vm, builder);
     vm.gc.set_next_collection(vm.gc.allocated_bytes());
     Thread* thread = vm.create_thread(function);
     auto thread_root = vm.gc.root(thread);
@@ -695,17 +509,20 @@ static void test_thread_run_returns_values_to_main_thread() {
     assert(result_count == 0);
 
     VM another_vm;
-    Thread* foreign_thread = another_vm.create_thread(another_vm.make_function(static_cast<std::uint64_t>(0), 0));
+    Thread* foreign_thread = another_vm.create_thread(another_vm.make_c_function(c_increment_pair, 1));
     assert(!vm.run(foreign_thread, result_count));
 }
 
 static void test_thread_run_keeps_runtime_error_on_worker() {
     VM vm;
-    vm.code = {
+    CompiledUnitBuilder builder;
+    builder.function_prototypes.front().arity = 2;
+    builder.function_prototypes.front().stack_size = 2;
+    builder.function_prototypes.front().code = {
         iDiv(0, 0, 1),
         iReturnValue(0),
     };
-    Thread* thread = vm.create_thread(vm.make_function(static_cast<std::uint64_t>(0), 2));
+    Thread* thread = vm.create_thread(make_test_function(vm, builder));
     thread->stack.push(Value(static_cast<std::int64_t>(1)));
     thread->stack.push(Value(static_cast<std::int64_t>(0)));
 
@@ -737,8 +554,9 @@ static void test_thread_run_accepts_c_function_entry() {
 
 static void test_open_upvalue_remembers_owning_thread() {
     VM vm;
-    vm.function_prototypes.emplace_back();
-    FunctionPrototype& prototype = vm.function_prototypes.back();
+    CompiledUnitBuilder builder;
+    builder.function_prototypes.emplace_back();
+    FunctionPrototype& prototype = builder.function_prototypes.back();
     prototype.code = {
         iGetUpvalue(0, 0),
         iReturnValue(0),
@@ -746,7 +564,9 @@ static void test_open_upvalue_remembers_owning_thread() {
     prototype.upvalues.push_back({true, 0});
     vm.main_thread->stack.push(Value(static_cast<std::int64_t>(42)));
 
-    ClosureObject* closure = vm.instantiate_closure(vm.host_unit, 1);
+    CompiledUnit* unit = vm.pack_compiled_unit(builder);
+    auto unit_root = vm.gc.root(unit);
+    ClosureObject* closure = vm.instantiate_closure(unit, 1);
     assert(closure != nullptr);
     assert(closure->upvalues[0]->open.thread == vm.main_thread);
     Thread* thread = vm.create_thread(closure);
@@ -785,14 +605,12 @@ static void test_dead_thread_releases_entry_closure() {
 
 static void test_thread_object_is_owned_by_reachable_value() {
     VM vm;
-    vm.code = {iReturnValues(0, 0)};
     const std::size_t baseline = vm.gc.object_count();
-    Value function = vm.make_function(static_cast<std::uint64_t>(0));
-    Thread* thread = vm.create_thread(function);
+    Thread* thread = vm.create_thread(vm.make_c_function(c_increment_pair, 1));
     vm.main_thread->stack.push(Value::from_instance(thread));
 
     vm.gc.collect();
-    assert(vm.gc.object_count() == baseline + 2); // closure and Thread
+    assert(vm.gc.object_count() == baseline + 2); // CFunction closure and Thread
     assert(dynamic_cast<Thread*>(vm.main_thread->stack.at(0).as_instance()) == thread);
 
     vm.main_thread->stack.truncate(0);
@@ -827,13 +645,7 @@ int main() {
     test_slot_buffer_storage();
     test_stack_storage();
     test_instruction_layout();
-    test_call_add();
-    test_call_multi_ret();
-    test_conditional_jumps_evaluate_truthiness();
     test_int64_arithmetic_and_comparison_precision();
-    test_call_function_value();
-    test_primitive_class_method();
-    test_dynamic_and_constant_name_lookup();
     test_host_call_api();
     test_host_call_flexible_arity();
     test_c_function_call_paths();

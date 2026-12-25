@@ -120,8 +120,6 @@ const char* op_name(Op op) {
             return "YieldValue";
         case Op::YieldVararg:
             return "YieldVararg";
-        case Op::Halt:
-            return "Halt";
     }
     return "?";
 }
@@ -270,8 +268,6 @@ static void dump_function(const RuntimeFunctionPrototype& prototype, std::size_t
             case Op::YieldVararg:
                 std::fprintf(output, "base=r%d, count=%d", a, b);
                 break;
-            case Op::Halt:
-                break;
         }
         std::fputc('\n', output);
     }
@@ -318,7 +314,7 @@ void dump_bytecode(const VM& vm, std::FILE* output) {
         std::fprintf(output, "%s = %s\n", name.c_str(), value.c_str());
     }
 
-    const CompiledUnit* unit = vm.host_unit;
+    const CompiledUnit* unit = nullptr;
     for (auto it = vm.current_thread()->stack.rbegin(); it != vm.current_thread()->stack.rend(); ++it) {
         if (it->is_bytecode_function()) {
             unit = it->as_closure()->unit;

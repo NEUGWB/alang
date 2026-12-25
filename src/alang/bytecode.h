@@ -101,11 +101,10 @@ enum class Op : uint8_t {
     ReturnVararg,     // iABC  A,B    : 返回 B 个固定值，随后展开当前 ...
     YieldValue,       // iABC  A,B    : 暂停并产出 local[A..A+B)
     YieldVararg,      // iABC  A,B    : 暂停并产出 B 个固定值，随后展开当前 ...
-    Halt,             // iABC         : 停止执行
 };
 
 static_assert(POS_OP + SIZE_OP == 32, "instruction fields must fill 32 bits");
-static_assert(static_cast<Instruction>(Op::Halt) < (1u << SIZE_OP), "opcode field is too small");
+static_assert(static_cast<Instruction>(Op::YieldVararg) < (1u << SIZE_OP), "opcode field is too small");
 
 // ---- 编码 ----
 inline Instruction makeABC(Op op, int a, int b, int c) {
@@ -202,7 +201,6 @@ inline Instruction iReturnValue(int src) { return iReturnValues(src, 1); }
 inline Instruction iYieldValues(int src, int count) { return makeABC(Op::YieldValue, src, count, 0); }
 inline Instruction iYieldVarargs(int src, int fixed_count) { return makeABC(Op::YieldVararg, src, fixed_count, 0); }
 inline Instruction iYieldValue(int src) { return iYieldValues(src, 1); }
-inline Instruction iHalt() { return makeABC(Op::Halt, 0, 0, 0); }
 
 struct VM;
 struct CompiledUnit;

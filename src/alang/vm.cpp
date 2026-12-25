@@ -533,11 +533,7 @@ int builtin_call(VM& vm) {
     return 1;
 }
 
-VM::VM()
-    : gc(*this), host_unit(nullptr), code(host_builder.function_prototypes.front().code),
-      constants(host_builder.function_prototypes.front().constants),
-      function_prototypes(host_builder.function_prototypes), class_prototypes(host_builder.class_prototypes) {
-    refresh_host_unit();
+VM::VM() : gc(*this) {
     register_types(*this);
     const StringValue thread_class_name = make_string_value(THREAD_GLOBAL_NAME);
     auto thread_class_name_root = gc.root(thread_class_name.as_value());
@@ -557,10 +553,6 @@ VM::VM()
 
 VM::~VM() = default;
 
-void VM::refresh_host_unit() {
-    host_unit = pack_compiled_unit(host_builder);
-}
-
 CompiledUnit* VM::pack_compiled_unit(const CompiledUnitBuilder& builder) {
     const std::size_t extra_size = CompiledUnit::extra_size(builder);
     const CompiledUnitBuilder* previous = compiling_unit;
@@ -574,11 +566,6 @@ CompiledUnit* VM::pack_compiled_unit(const CompiledUnitBuilder& builder) {
         compiling_unit = previous;
         throw;
     }
-}
-
-Value VM::make_function(std::uint64_t entry, std::size_t arity, bool variadic) {
-    refresh_host_unit();
-    return Value::from_function(allocate_extra<ClosureObject>(0, host_unit, 0, entry, arity, variadic, 0));
 }
 
 void VM::set_input(std::FILE* file) {
@@ -746,7 +733,8 @@ void VM::release_host_value(const Value& value) noexcept {
     const auto found = std::find_if(retained_host_values.begin(), retained_host_values.end(),
         [&](const Value& item) { return item.type == value.type && item.as_object() == value.as_object(); });
     if (found != retained_host_values.end()) {
-        retained_host_values.erase(found);
+        const int index = static_cast<int>(found - retained_host_values.begin());
+        retained_host_values.erase(index, index + 1);
     }
 }
 
@@ -759,10 +747,6 @@ Thread* VM::create_thread(ClosureObject* closure) {
 }
 
 Value VM::make_function(CompiledUnit* unit, std::size_t function, std::uint64_t entry) {
-    if (unit == host_unit && active_thread->execution_depth == 0) {
-        refresh_host_unit();
-        unit = host_unit;
-    }
     if (unit == nullptr || function >= unit->function_prototype_count) {
         throw std::out_of_range("function prototype is outside compiled unit");
     }
@@ -829,10 +813,6 @@ void VM::close_upvalues(Thread& thread, std::size_t first_stack_index) {
 }
 
 ClosureObject* VM::instantiate_closure(CompiledUnit* unit, std::size_t function) {
-    if (unit == host_unit && active_thread->execution_depth == 0) {
-        refresh_host_unit();
-        unit = host_unit;
-    }
     Stack& stack = active_thread->stack;
     ClosureObject* current_closure = active_thread->current_closure();
     const RuntimeFunctionPrototype& prototype = unit->function_prototypes[function];
@@ -1057,17 +1037,6 @@ void VM::unwind_calls(std::size_t call_depth) {
         active_thread->vararg_count = frame.old_vararg_count;
         active_thread->ip = frame.ret_ip;
     }
-}
-
-int VM::push_closure(std::uint64_t entry, std::size_t arity, bool variadic) {
-    Stack& stack = active_thread->stack;
-    if (entry >= code.size()) {
-        throw std::out_of_range("closure entry is outside VM code");
-    }
-    Value closure = make_function(entry, arity, variadic);
-    const int slot = stack.size();
-    stack.push(closure);
-    return slot;
 }
 
 int VM::push_compiled_closure(CompiledUnit* unit, std::size_t function, std::uint64_t entry) {
@@ -1944,24 +1913,8 @@ bool VM::run(Thread* thread, int& result_count) {
     return succeeded;
 }
 
-void VM::run() {
-    ClosureObject* closure = active_thread->current_closure();
-    if (closure == nullptr && active_thread->execution_depth == 0) {
-        refresh_host_unit();
-    }
-    CompiledUnit* unit = closure != nullptr && closure->is_bytecode() ? closure->unit : host_unit;
-    const std::size_t function = closure != nullptr && closure->is_bytecode() ? closure->function : 0;
-    const RuntimeFunctionPrototype& prototype = unit->function_prototypes[function];
-    Stack& stack = active_thread->stack;
-    const int frame_top = stack.fp + static_cast<int>(prototype.stack_size);
-    stack.reserve(frame_top);
-    stack.initialize_null(stack.size(), frame_top);
-    stack._set_top(frame_top);
-    run_until(std::numeric_limits<std::size_t>::max());
-}
-
 void VM::run_until(std::size_t call_depth) {
-    // Only Compiler-produced bytecode reaches this loop. Pool indices,
+    // Only valid CompiledUnit bytecode reaches this loop. Pool indices,
     // register operands, instruction pairing, and return structure are trusted;
     // checks remain at host API and CFunction boundaries instead.
     Thread& thread = *active_thread;
@@ -1972,27 +1925,25 @@ void VM::run_until(std::size_t call_depth) {
     Stack& stack = active_thread->stack;
     int& vararg_base = active_thread->vararg_base;
     int& vararg_count = active_thread->vararg_count;
-    if (call_depth != std::numeric_limits<std::size_t>::max() &&
-        static_cast<std::size_t>(call_stack.size()) <= call_depth) {
+    if (static_cast<std::size_t>(call_stack.size()) <= call_depth) {
         return;
     }
     ClosureObject* current = active_thread->current_closure();
-    ClosureObject* initial_closure = current != nullptr && current->is_bytecode() ? current : nullptr;
-    if (initial_closure == nullptr && active_thread->execution_depth == 0) {
-        refresh_host_unit();
-    }
-    CompiledUnit* active_unit = initial_closure != nullptr ? initial_closure->unit : host_unit;
-    std::size_t active_function_index = initial_closure != nullptr ? initial_closure->function : 0;
+    assert(current != nullptr && current->is_bytecode());
+    CompiledUnit* active_unit = current->unit;
+    std::size_t active_function_index = current->function;
     const RuntimeFunctionPrototype* active_prototype = &active_unit->function_prototypes[active_function_index];
     stack.reserve(stack.fp + static_cast<int>(active_prototype->stack_size));
-    if (initial_closure != nullptr) {
-        stack._set_top(stack.fp + static_cast<int>(active_prototype->stack_size));
-    }
+    stack._set_top(stack.fp + static_cast<int>(active_prototype->stack_size));
     const auto refresh_active_function = [&]() {
         ClosureObject* closure = active_thread->current_closure();
-        closure = closure != nullptr && closure->is_bytecode() ? closure : nullptr;
-        CompiledUnit* unit = closure != nullptr ? closure->unit : host_unit;
-        const std::size_t function = closure != nullptr ? closure->function : 0;
+        if (closure == nullptr || !closure->is_bytecode()) {
+            active_unit = nullptr;
+            active_prototype = nullptr;
+            return;
+        }
+        CompiledUnit* unit = closure->unit;
+        const std::size_t function = closure->function;
         if (unit == active_unit && function == active_function_index) {
             return;
         }
@@ -2001,8 +1952,7 @@ void VM::run_until(std::size_t call_depth) {
         active_prototype = &active_unit->function_prototypes[active_function_index];
     };
     while (true) {
-        if (call_depth != std::numeric_limits<std::size_t>::max() &&
-            static_cast<std::size_t>(call_stack.size()) <= call_depth) {
+        if (static_cast<std::size_t>(call_stack.size()) <= call_depth) {
             return;
         }
         if (thread.debug_hook != nullptr) {
@@ -2609,9 +2559,6 @@ void VM::run_until(std::size_t call_depth) {
                 thread.set_state(ThreadState::Suspended);
                 return;
             }
-
-            case Op::Halt:
-                return;
         }
     }
 }

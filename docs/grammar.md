@@ -593,7 +593,7 @@ vm.call(chunk, argument_count);              // 参数紧跟 closure，通过 ..
 
 `Compiler` 可以复用：每次 `compile` 都建立新的根词法作用域和 `CompiledUnit`，并返回新 closure 的绝对栈位置。一个单元保存该 chunk 的函数原型和 Class 原型；每个函数原型再保存自己的字节码及局部索引表。编译与调用相互独立，closure 可以暂留在栈上或复制给其他变量，以后再执行。多个尚未调用的 chunk 可以同时留在栈上；`VM::call(function_slot, argument_count)` 可调用任意绝对栈位置，参数紧跟函数，但调用区间不必位于栈顶。调用完成后目标和参数被实际返回值替换，其后的其他值保持原有顺序。chunk 的 `arity` 为零且 `variadic` 为真，所以没有命名形参，全部实际参数通过顶层 `...` 读取；顶层 `return` 可以像普通函数一样返回一个或多个结果。
 
-`CompiledUnit` 是 GC Object。字节码 `ClosureObject` 直接保存单元指针和函数原型索引；编译期间的临时 root、VM 的当前执行状态、调用帧保存的调用者状态，以及兼容手写字节码的永久 `host_unit` 也会直接保活单元。Class method、Object、global、字段、upvalue 或栈若让代码继续可达，实际都是先持有 closure，再由 closure 间接持有单元；没有方法 closure 的 Class/Object 不需要单独保存单元。函数原型中的常量也接受任意 `Value`，因此其中若保存 closure，同样会沿 closure 继续追踪另一个单元。VM 同时缓存当前 `FunctionPrototype*`，只在进入函数、返回或错误展开切换执行上下文时更新；分派循环不在每条字节码前重复比较单元与函数索引。
+`CompiledUnit` 是 GC Object。字节码 `ClosureObject` 直接保存单元指针和函数原型索引；编译期间的临时 root，以及栈、线程入口或其他 GC 对象持有的 closure 会保活单元。Class method、Object、global、字段、upvalue 或栈若让代码继续可达，实际都是先持有 closure，再由 closure 间接持有单元；没有方法 closure 的 Class/Object 不需要单独保存单元。函数原型中的常量也接受任意 `Value`，因此其中若保存 closure，同样会沿 closure 继续追踪另一个单元。VM 同时缓存当前 `FunctionPrototype*`，只在进入函数、返回或错误展开切换执行上下文时更新；分派循环不在每条字节码前重复比较单元与函数索引。
 
 VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任意 `Value`。标识符由编译器按 `local -> upvalue -> global` 的顺序解析；解析器只负责生成标识符 AST。静态名字读取生成 `GetGlobalConst`，由常量池中的字符串查找 VM 表中的当前值，而不是把编译时的 global 值复制为常量；通用 `GetGlobal` 则从寄存器读取动态名字。显式 `var name = value` 总是在当前词法作用域声明并遮蔽同名 global；普通赋值若解析到 global 则产生编译错误，语言目前不提供隐式或显式的 global 写入语法。找不到这三类名字也会产生编译错误。
 

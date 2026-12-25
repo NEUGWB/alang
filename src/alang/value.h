@@ -617,16 +617,6 @@ struct ClosureObject final : Object {
         }
     }
 
-    // Only useful for detached metadata tests. Executable bytecode closures are
-    // always created by VM with a CompiledUnit.
-    ClosureObject(std::uint64_t entry, std::size_t arity, bool variadic, std::size_t upvalue_count)
-        : kind(Kind::Bytecode), unit(nullptr), function(0), entry(entry), arity(arity), variadic(variadic),
-          upvalue_count(upvalue_count), upvalues{} {
-        for (std::size_t i = 0; i < upvalue_count; ++i) {
-            upvalues[i] = nullptr;
-        }
-    }
-
     ClosureObject(alang::CFunction function, std::size_t arity, std::size_t upvalue_count = 0)
         : kind(Kind::CFunction), unit(nullptr), function(0), c_function(function), arity(arity), variadic(true),
           upvalue_count(upvalue_count), upvalues{} {

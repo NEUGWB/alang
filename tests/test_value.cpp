@@ -10,6 +10,15 @@ using namespace alang;
 
 static int noop_c_function(VM&) { return 0; }
 
+static Value make_test_function(VM& vm, std::size_t arity = 0) {
+    CompiledUnitBuilder builder;
+    builder.function_prototypes.front().arity = arity;
+    builder.function_prototypes.front().code = {iReturnValues(0, 0)};
+    CompiledUnit* unit = vm.pack_compiled_unit(builder);
+    auto unit_root = vm.gc.root(unit);
+    return vm.make_function(unit, 0);
+}
+
 static void test_value_type_flags() {
     VM vm;
     vm.gc.collect();
@@ -28,7 +37,7 @@ static void test_value_type_flags() {
     check(vm.make_string("12345678901234"), ValueType::ShortString, false);
     check(vm.make_string("123456789012345"), ValueType::String, true);
     check(vm.make_string(std::string_view("a\0b", 3)), ValueType::String, true);
-    check(vm.make_function(0), ValueType::Function, true);
+    check(make_test_function(vm), ValueType::Function, true);
     check(vm.make_c_function(noop_c_function), ValueType::CFunction, true);
     ClassObject* class_value = vm.allocate<ClassObject>("Flags");
     check(Value::from_class(class_value), ValueType::Class, true);
@@ -47,7 +56,7 @@ static void test_value_type_flags() {
             assert(both_number_types(left.type, right.type) == (left_number && right_number));
         }
     }
-    assert(vm.gc.object_count() == permanent_objects + 7);
+    assert(vm.gc.object_count() == permanent_objects + 8);
     stack.truncate(0);
     vm.gc.collect();
     assert(vm.gc.object_count() == permanent_objects);
@@ -230,7 +239,7 @@ int main() {
     Value v_bool = Value(true);
     Value v_int = Value((int64_t)42);
     Value v_flo = Value(3.14159);
-    Value v_fun = vm.make_function(123);
+    Value v_fun = make_test_function(vm);
     Value v_cfun = vm.make_c_function(noop_c_function, 1);
     Value v_empty = vm.make_string("");
     Value v_short = vm.make_string("12345678901234");
@@ -246,7 +255,7 @@ int main() {
     assert(v_fun.is_function());
     assert(v_fun.is_bytecode_function());
     assert(!v_fun.is_c_function());
-    assert(v_fun.function_entry() == 123);
+    assert(v_fun.function_entry() == 0);
     assert(v_fun.as_closure()->is_bytecode());
     assert(v_cfun.is_function());
     assert(v_cfun.is_c_function());
@@ -293,7 +302,7 @@ int main() {
     assert(c->find_field("name") != nullptr);
     assert(c->find_field("name")->as_string_view() == "player-class-long");
 
-    Value static_function = vm.make_function(456, 2);
+    Value static_function = make_test_function(vm, 2);
     c->set_field("combine", static_function);
     assert(c->find_field("combine") != nullptr);
     assert(c->find_field("combine")->is_function());
@@ -304,7 +313,7 @@ int main() {
     ClassObject* base_class = vm.allocate<ClassObject>("Base");
     ClassObject* child_class = vm.allocate<ClassObject>("Child");
     base_class->set_field("inherited", Value((int64_t)7));
-    ClosureObject* base_method = vm.allocate_extra<ClosureObject>(0, std::uint64_t{123}, 1, false, std::size_t{0});
+    ClosureObject* base_method = make_test_function(vm, 1).as_closure();
     base_class->set_method("method", base_method);
     assert(child_class->set_base(base_class));
     assert(child_class->base == base_class);
@@ -317,7 +326,7 @@ int main() {
     assert(class_member.as_closure() == base_method);
 
     base_class->set_field("shadowed", Value((int64_t)1));
-    ClosureObject* child_method = vm.allocate_extra<ClosureObject>(0, std::uint64_t{456}, 1, false, std::size_t{0});
+    ClosureObject* child_method = make_test_function(vm, 1).as_closure();
     child_class->set_method("shadowed", child_method);
     assert(child_class->find_class_member("shadowed", class_member));
     assert(class_member.is_function());
