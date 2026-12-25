@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <string_view>
 #include <type_traits>
-#include <unordered_map>
 
 namespace alang {
 
@@ -47,6 +46,11 @@ enum class ThreadState : std::uint8_t {
     Dead,
 };
 
+struct OpenUpvalueEntry {
+    std::size_t stack_index;
+    UpvalueObject* upvalue;
+};
+
 // Thread owns all mutable execution state. VM owns shared state such as the
 // garbage collector and globals.
 struct Thread final : ObjectInstance {
@@ -54,7 +58,8 @@ struct Thread final : ObjectInstance {
     ClosureObject* closure;
     ThreadState state;
     SlotBuffer<FrameInfo, 16> call_stack;
-    std::unordered_map<std::size_t, UpvalueObject*> open_upvalues;
+    // Sorted by absolute stack index; closing a scope removes a suffix.
+    SlotBuffer<OpenUpvalueEntry, 8> open_upvalues;
     ThreadError error;
     DebugInstructionHook debug_hook{nullptr};
     void* debug_hook_context{nullptr};

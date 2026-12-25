@@ -470,6 +470,48 @@ static void test_closure_temporary_root_during_upvalue_allocation() {
     assert(closure->upvalues[0]->is_open());
 }
 
+static void test_open_upvalues_out_of_capture_order() {
+    VM vm;
+    Thread* thread = vm.main_thread;
+    constexpr int count = 12;
+    for (int index = 0; index < count; ++index) {
+        thread->stack.push(Value(static_cast<std::int64_t>(100 + index)));
+    }
+
+    UpvalueObject* captured[count]{};
+    constexpr int capture_order[count] = {9, 2, 11, 0, 5, 7, 1, 8, 6, 10, 3, 4};
+    for (int index : capture_order) {
+        captured[index] = vm.capture_upvalue(static_cast<std::size_t>(index));
+    }
+    assert(thread->open_upvalues.size() == count);
+    for (int index = 0; index < count; ++index) {
+        assert(thread->open_upvalues[index].stack_index == static_cast<std::size_t>(index));
+        assert(thread->open_upvalues[index].upvalue == captured[index]);
+        assert(vm.capture_upvalue(static_cast<std::size_t>(index)) == captured[index]);
+    }
+
+    vm.gc.collect();
+    for (int index = 0; index < count; ++index) {
+        assert(vm.gc.owns(captured[index]));
+    }
+    vm.close_upvalues(6);
+    assert(thread->open_upvalues.size() == 6);
+    for (int index = 0; index < count; ++index) {
+        assert(captured[index]->is_open() == (index < 6));
+        assert(vm.read_upvalue(*captured[index]).as_int() == 100 + index);
+    }
+
+    vm.close_upvalues(0);
+    assert(thread->open_upvalues.empty());
+    for (UpvalueObject* upvalue : captured) {
+        assert(!upvalue->is_open());
+    }
+    UpvalueObject* reused = vm.capture_upvalue(4);
+    assert(reused != captured[4]);
+    assert(vm.read_upvalue(*reused).as_int() == 104);
+    vm.close_upvalues(0);
+}
+
 static void test_thread_run_returns_values_to_main_thread() {
     VM vm;
     CompiledUnitBuilder builder;
@@ -653,6 +695,7 @@ int main() {
     test_c_function_captures_survive_collection();
     test_c_function_frame_survives_bytecode_callback();
     test_closure_temporary_root_during_upvalue_allocation();
+    test_open_upvalues_out_of_capture_order();
     test_thread_run_returns_values_to_main_thread();
     test_thread_run_keeps_runtime_error_on_worker();
     test_thread_run_accepts_c_function_entry();

@@ -24,7 +24,7 @@ void Thread::trace(GarbageCollector& collector) {
         collector.mark(frame.closure);
     }
     for (const auto& item : open_upvalues) {
-        collector.mark(item.second);
+        collector.mark(item.upvalue);
     }
 }
 

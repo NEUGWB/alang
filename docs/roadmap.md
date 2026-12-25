@@ -119,4 +119,4 @@
 
 `ValueMap` 已覆盖 Class/Object fields、Class methods 和 globals。它使用开放寻址与 tombstone，支持任意 `Value` 键及 `std::string_view` 异构查找；字符串按内容哈希和比较，其他类型以类型标签及规范化的 64 位有效载荷为哈希输入，对象按指针身份比较。浮点键保留原有语义：正负零相同，所有 NaN 视为同一键类。bucket 使用 GC 计费的 `SlotBufferObject`，扩容时旧缓冲区可立即释放，并追踪存活键和值。rehash 会使旧迭代器和字段指针失效。
 
-编译器的短生命周期符号表、模块缓存及 Thread 的 open-upvalue 表暂保留各自的 `std::unordered_map`；它们的键和值模型不同，后续若有内存或性能证据再分别迁移。
+编译器的短生命周期符号表和模块缓存暂保留各自的 `std::unordered_map`；Thread 的 open-upvalue 表已改为按栈下标排序的 `SlotBuffer`，捕获时二分查找并有序插入，关闭作用域时从末尾弹出。其容量目前仍是 Thread 自身的外部分配，未计入 GC 字节数。

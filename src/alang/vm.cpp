@@ -787,12 +787,25 @@ Value VM::make_c_function(CFunction function, std::size_t arity, const Value* ca
 
 UpvalueObject* VM::capture_upvalue(std::size_t stack_index) {
     auto& open_upvalues = active_thread->open_upvalues;
-    const auto found = open_upvalues.find(stack_index);
-    if (found != open_upvalues.end()) {
-        return found->second;
+    int first = 0;
+    int last = open_upvalues.size();
+    while (first < last) {
+        const int middle = first + (last - first) / 2;
+        if (open_upvalues[middle].stack_index < stack_index) {
+            first = middle + 1;
+        } else {
+            last = middle;
+        }
+    }
+    if (first < open_upvalues.size() && open_upvalues[first].stack_index == stack_index) {
+        return open_upvalues[first].upvalue;
     }
     UpvalueObject* upvalue = allocate<UpvalueObject>(active_thread, stack_index);
-    open_upvalues.emplace(stack_index, upvalue);
+    open_upvalues.push_back({stack_index, upvalue});
+    for (int index = open_upvalues.size() - 1; index > first; --index) {
+        open_upvalues[index] = open_upvalues[index - 1];
+    }
+    open_upvalues[first] = {stack_index, upvalue};
     return upvalue;
 }
 
@@ -801,14 +814,10 @@ void VM::close_upvalues(std::size_t first_stack_index) { close_upvalues(*active_
 void VM::close_upvalues(Thread& thread, std::size_t first_stack_index) {
     auto& open_upvalues = thread.open_upvalues;
     Stack& stack = thread.stack;
-    for (auto it = open_upvalues.begin(); it != open_upvalues.end();) {
-        UpvalueObject* upvalue = it->second;
-        if (it->first < first_stack_index) {
-            ++it;
-            continue;
-        }
-        upvalue->close(stack.at(static_cast<int>(it->first)));
-        it = open_upvalues.erase(it);
+    while (!open_upvalues.empty() && open_upvalues.back().stack_index >= first_stack_index) {
+        const OpenUpvalueEntry entry = open_upvalues.back();
+        entry.upvalue->close(stack.at(static_cast<int>(entry.stack_index)));
+        open_upvalues.pop_back();
     }
 }
 
