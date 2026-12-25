@@ -30,7 +30,7 @@ alang::Value named = runtime.compile(source, "<generated-config>");
 alang::Value file = runtime.loadfile("scripts/main.al");
 ```
 
-脚本的 `import('name.al')` 先查调用脚本所在目录，再按添加顺序查宿主目录，最后查可执行文件旁的 `modules`。不隐式查进程 cwd。宿主可以在运行脚本前配置同一个 VM：
+脚本的 `import('name.al')` 先查调用脚本所在目录，再按添加顺序查宿主目录，最后查可执行文件旁的 `modules`。不隐式查进程 cwd。它原样返回 chunk 的零个或多个值，按规范化文件路径缓存整组结果；没有返回值的模块也只执行一次。宿主可以在运行脚本前配置同一个 VM：
 
 ```cpp
 machine.add_import_directory("scripts/shared");

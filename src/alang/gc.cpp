@@ -1,6 +1,7 @@
 #include "alang/gc.h"
 
 #include "alang/vm.h"
+#include "alang/slot_buffer_object.h"
 
 #include <algorithm>
 #include <cassert>

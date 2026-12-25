@@ -10,7 +10,7 @@ alang 不引入 Python 式的专用 `ModuleObject` 编译模式。所有源码�
 var A = import('A.al')
 ```
 
-被加载的文件显式创建并返回一个普通 Object 作为 exports：
+若需要具名导出，可以显式创建并返回一个普通 Object：
 
 ```alang
 class Exports {}
@@ -43,13 +43,15 @@ print(A.next())
 
 Object field 中的函数沿用现有 callback 规则，不隐式接收 exports。`A.rename('new')` 与取出后的 `rename('new')` 具有相同语义；函数通过普通 closure 捕获 `exports`、`private_counter` 等 chunk local。
 
+`import()` 与直接调用 chunk 一样保留实际返回值数量和顺序。模块也可以 `return first, second`，由导入方用 `var first, second = import('A.al')` 接收；只为产生副作用的模块可以不返回值。重复导入会直接返回首次执行时缓存的同一组结果，不会再次运行文件。单变量接收零返回值时按普通赋值规则得到 `null`，不代表模块实际返回了一个 `null`。
+
 ## 为什么不采用 Python 式 ModuleObject
 
 ### 保持一种编译和名字访问模型
 
 专用 Module 模式会让同一份 AST 根据入口生成两套逻辑：普通 chunk 的顶层 `var` 是 local，Module 的顶层 `var` 是模块字段；嵌套函数也要在 local、upvalue、module binding 和 global 之间增加一层解析。Compiler、VM、调试信息和以后所有名字访问优化都必须长期判断当前编译的是 Module 还是 chunk。
 
-alang 已经用统一的 chunk Closure 支持顶层 local、upvalue、`...`、多返回值、Thread、脚本侧 `loadfile`、宿主侧 load/do API 和命令行入口。模块导入不值得为少写一个 exports 对象而复制这套执行模型。
+alang 已经用统一的 chunk Closure 支持顶层 local、upvalue、`...`、多返回值、Thread、脚本侧 `loadfile`、宿主侧 load/do API 和命令行入口。模块导入不值得为隐式导出字段而复制这套执行模型。
 
 ### 保持所有文件入口的语义一致
 
@@ -63,7 +65,7 @@ loadfile('A.al') 返回的 closure 中，顶层 var 是 chunk local
 import(A.al)  顶层 var 是 module field
 ```
 
-采用 chunk 返回 exports 后，三种入口的编译和变量访问完全一致，区别只在调用者是否缓存并使用返回值。
+采用普通 chunk 返回值后，三种入口的编译和变量访问完全一致，区别只在调用者是否缓存并使用返回值。
 
 ### 现有对象和闭包已经覆盖模块表达能力
 
@@ -84,24 +86,25 @@ source file
     ↓ 使用现有 Compiler
 chunk Closure
     ↓ call
-exports Object
+零个或多个普通 Value
     ↓ cache
 import() result
 ```
 
-初始化 chunk Closure 只需存活到本次调用结束。导出的函数 Closure 会继续持有自己的 `CompiledUnit` 和所捕获的 chunk local；没有被 exports 或其他可达值引用的初始化 Closure、代码和临时对象由 tracing GC 正常回收。
+初始化 chunk Closure 只需存活到本次调用结束。返回的函数 Closure 会继续持有自己的 `CompiledUnit` 和所捕获的 chunk local；没有被缓存结果或其他可达值引用的初始化 Closure、代码和临时对象由 tracing GC 正常回收。
 
 典型的长期引用关系是：
 
 ```text
 module cache
-    └── exports Object
-            └── field function Closure
-                    ├── CompiledUnit
-                    └── captured chunk locals
+    └── result values
+            └── exports Object
+                    └── field function Closure
+                            ├── CompiledUnit
+                            └── captured chunk locals
 ```
 
-VM 的模块缓存参与 GC 标记。缓存项保存 `Value`，底层不需要知道 exports 的 C++ 派生类型；模块 chunk 必须恰好返回一个 Class 实例或纯字段 Object，零返回值、多个返回值及非 Object 值都报告加载错误。缓存属于单个 VM；新的 VM 会重新执行模块。
+VM 的模块缓存参与 GC 标记。非空结果保存在 GC 管理的 `SlotBufferObject<Value>` 中，零返回值以空缓存项表示；缓存不限制结果类型或数量。缓存属于单个 VM；新的 VM 会重新执行模块。
 
 ## `import` 加载流程
 
@@ -112,16 +115,16 @@ import(request, importer)
     1. 按路径类别与搜索目录顺序定位文件
     2. 生成规范化的绝对模块标识
     3. 查询 VM 的模块缓存
-    4. 已 Loaded：直接返回缓存的 exports
+    4. 已 Loaded：按原数量和顺序返回缓存的结果
     5. 正在 Loading：第一版报告循环导入错误
     6. 未加载：插入 Loading 记录
     7. 读取源码并按普通 chunk 编译
-    8. 调用 chunk，检查它恰好返回一个 Object
-    9. 保存 exports，状态改为 Loaded
-   10. 返回 exports
+    8. 调用 chunk，取得零个或多个返回值
+    9. 缓存全部返回值（包括零返回值），状态改为 Loaded
+   10. 原样返回这些值
 ```
 
-读取、解析、编译、执行或返回值检查失败时，本次模块不会进入成功缓存，并清除加载中状态；下一次 `import` 会重新尝试。由其加载且已经成功完成的其他模块仍保留在缓存中。循环依赖错误直接列出完整路径链；其他运行错误保留原模块与调用者的调用栈，加载/编译错误带来源文件名。
+读取、解析、编译或执行失败时，本次模块不会进入成功缓存，并清除加载中状态；下一次 `import` 会重新尝试。由其加载且已经成功完成的其他模块仍保留在缓存中。循环依赖错误直接列出完整路径链；其他运行错误保留原模块与调用者的调用栈，加载/编译错误带来源文件名。
 
 普通相对名称（例如 `import('lib/A.al')`）依次在调用脚本文件所在目录、宿主通过 `VM::add_import_directory` 添加的目录（添加顺序）、标准模块目录中查找。标准模块目录默认是可执行文件旁的 `modules`，宿主可用 `VM::set_standard_module_directory` 改写或传空路径关闭；`VM::clear_import_directories` 可清除宿主目录。配置目录会立即规范化为绝对路径，因此之后改变进程 cwd 不会改变搜索位置。**不会隐式搜索进程 cwd**。`loadstring`、REPL 或宿主直接调用没有真实脚本来源时，跳过脚本目录，仍可使用宿主目录和标准目录。
 
@@ -129,7 +132,7 @@ import(request, importer)
 
 ## 循环导入
 
-仅在 chunk 执行结束后缓存其返回对象，无法向循环中的另一方提供尚未返回的 exports：
+仅在 chunk 执行结束后缓存其返回值，无法向循环中的另一方提供尚未返回的结果：
 
 ```text
 A starts → imports B
@@ -152,7 +155,7 @@ exports.run = fun() {
 return exports
 ```
 
-此时加载器必须要求 chunk 返回同一个 exports Object，避免循环依赖持有预创建对象而普通导入得到另一个对象。循环中的调用方可能看到只初始化了一部分的字段，因此还需要明确“缺失字段是正常缺失还是尚未初始化”的错误协议；在这些语义确定前，不提前支持部分初始化模块。
+若将来提供这种显式的预创建对象协议，应要求 chunk 的第一个结果仍是同一个 exports Object；其他返回值如何在循环中暴露、零返回模块如何参与循环，以及“缺失字段是正常缺失还是尚未初始化”都需要另行定义。在这些语义确定前，不提前支持部分初始化模块。
 
 预创建对象依然是普通 `ObjectInstance`，只需由加载器使用一个内部 Class 创建，不需要新增 `ValueType::Module`、`ModuleObject`、模块专用字节码或模块专用 Parser。
 
@@ -162,10 +165,10 @@ return exports
 
 - 注册 global `import(path)`。
 - 使用现有 Parser、Compiler、Closure、调用和多返回值机制。
-- 要求 chunk 恰好返回一个 Object。
-- 以规范化文件身份缓存 exports，保证同一模块只执行一次。
+- 原样返回并缓存 chunk 的零个或多个结果，允许仅产生副作用的模块。
+- 以规范化文件身份缓存结果，保证同一模块只执行一次。
 - 保存 `Loading` / `Loaded` 状态，遇到循环导入直接报错。
-- 覆盖导出函数、私有 local 捕获、重复 import、跨目录相对路径、缓存 GC 保活及失败重试测试。
+- 覆盖导出函数、私有 local 捕获、零/多返回值、重复 import、跨目录相对路径、缓存 GC 保活及失败重试测试。
 
 ### V2：完善加载身份与诊断（部分完成）
 
@@ -177,14 +180,14 @@ return exports
 
 - 加载器预创建普通 exports Object。
 - 通过 chunk 的 `...` 传入，不增加隐藏参数或新编译模式。
-- 执行前缓存 exports，执行后验证返回对象身份。
+- 设计显式协议，定义预创建对象与零/多返回值的关系后再实现。
 - 定义半初始化字段的访问错误和失败清理规则。
 
 ### V4：便利接口或语法糖
 
 - 可提供 exports Object 工厂，减少每个模块声明空 Class 的样板。
 - 根据实际使用决定是否增加静态 import 语法、显式 export 语法或 lint 规则。
-- 任何语法糖仍然落到普通 chunk、普通 Object 和显式返回值，不改变底层执行模型。
+- 任何语法糖仍然落到普通 chunk 和显式返回值；需要具名导出时可用普通 Object，不改变底层执行模型。
 
 ## 明确不做的设计
 

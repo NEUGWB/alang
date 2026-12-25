@@ -64,7 +64,7 @@
 
 4. **模块与加载**（中等到较大难度）
 
-   模块底层统一采用现有 chunk Closure，不增加 Python 式 Module 编译模式、专用 ModuleObject 或模块变量字节码。`import(path)` 已按普通 chunk 编译并执行文件，要求显式返回普通 Object 作为 exports；模块私有状态使用 chunk local，导出函数通过现有 closure 捕获。基于导入者的相对路径、规范化缓存键、VM GC 保活、失败重试和循环检测已完成。后续工作是宿主源码加载接口、资源包/内存来源和进一步的诊断；以后确有需求时，可由加载器预创建普通 Object 并通过 chunk 的 `...` 传入以支持半初始化 exports。完整决策见 [`module-design.md`](module-design.md)。
+   模块底层统一采用现有 chunk Closure，不增加 Python 式 Module 编译模式、专用 ModuleObject 或模块变量字节码。`import(path)` 已按普通 chunk 编译并执行文件，原样返回并缓存零个或多个值；需要具名导出时可显式返回普通 Object，模块私有状态使用 chunk local，导出函数通过现有 closure 捕获。基于导入者的相对路径、规范化缓存键、VM GC 保活、失败重试和循环检测已完成。后续工作是宿主源码加载接口、资源包/内存来源和进一步的诊断；循环导入若将来需要支持，须另行定义部分初始化与多返回值协议。完整决策见 [`module-design.md`](module-design.md)。
 
 5. **源码位置、函数身份与调用栈**（中等难度）
 

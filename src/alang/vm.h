@@ -17,6 +17,8 @@
 
 namespace alang {
 
+template <typename T> struct SlotBufferObject;
+
 inline constexpr char VERSION_GLOBAL_NAME[] = "__version__";
 inline constexpr char PRINT_GLOBAL_NAME[] = "print";
 inline constexpr char CALL_GLOBAL_NAME[] = "call";
@@ -73,8 +75,8 @@ private:
     void refresh_host_unit();
     Thread* active_thread{nullptr};
     std::vector<Value> retained_host_values;
-    // Successful imports retain their exports.
-    std::unordered_map<std::string, Value> imported_modules;
+    // Successful imports retain all results; nullptr means zero results.
+    std::unordered_map<std::string, SlotBufferObject<Value>*> imported_modules;
     std::vector<std::string> import_directories;
     std::string standard_module_directory;
     std::size_t next_string_source{1};
@@ -190,7 +192,8 @@ public:
     void set_standard_module_directory(std::string_view directory);
 
     // Called by the global import CFunction while its frame is active.
-    bool import_module(std::string_view request, Value& exports);
+    // Writes the cached or newly produced results to that CFunction's locals.
+    bool import_module(std::string_view request, int& result_count);
 
     ErrorObject* make_error(std::string_view message);
 

@@ -2506,6 +2506,12 @@ static void test_import_modules() {
     assert(dofile(stressed_vm, "compiler/import_main.al"));
     assert(stressed_vm.current_thread()->stack.at(0).as_bool());
     assert(stressed_vm.current_thread()->stack.at(3).as_int() == 2);
+    stressed_vm.current_thread()->stack.truncate(0);
+    assert(dofile(stressed_vm, "compiler/import_multi_main.al"));
+    assert(stressed_vm.current_thread()->stack.size() == 5);
+    for (int i = 0; i < 5; ++i) {
+        assert(stressed_vm.current_thread()->stack.at(i).as_bool());
+    }
 
     // The VM cache, not the caller's stack, must keep the exports alive.
     vm.gc.collect();
@@ -2523,6 +2529,52 @@ static void test_import_modules() {
     stack.push(vm.make_string((exports_file.parent_path() / "./import_exports.al").string()));
     assert(vm.call(0, 1));
     assert(stack.at(0).as_object() == cached_exports);
+    stack.truncate(0);
+
+    assert(dofile(vm, "compiler/import_multi_main.al"));
+    assert(stack.size() == 5);
+    for (int i = 0; i < 5; ++i) {
+        assert(stack.at(i).as_bool());
+    }
+    stack.truncate(0);
+
+    assert(dofile(vm, "compiler/import_forward.al"));
+    assert(stack.size() == 2 && stack.at(0).is_plain_object() && stack.at(1).is_plain_object());
+    stack.truncate(0);
+
+    const std::filesystem::path many_file = exports_file.parent_path() / "import_many.al";
+    stack.push(*vm.find_global(IMPORT_GLOBAL_NAME));
+    stack.push(vm.make_string(many_file.string()));
+    assert(vm.call(0, 1));
+    assert(stack.size() == 2 && stack.at(0).is_plain_object() && stack.at(1).is_plain_object());
+    const Object* first_export = stack.at(0).as_object();
+    const Object* second_export = stack.at(1).as_object();
+    stack.truncate(0);
+    vm.gc.collect();
+    stack.push(*vm.find_global(IMPORT_GLOBAL_NAME));
+    stack.push(vm.make_string(many_file.string()));
+    assert(vm.call(0, 1));
+    assert(stack.size() == 2 && stack.at(0).as_object() == first_export && stack.at(1).as_object() == second_export);
+    stack.truncate(0);
+
+    Value effect_state = Value::from_plain_object(vm.allocate<PlainObject>());
+    auto effect_root = vm.gc.root(effect_state);
+    effect_state.as_plain_object()->set_field(vm.make_string("calls"), Value(std::int64_t{0}));
+    vm.define_global("module_effect_state", effect_state);
+    const std::filesystem::path effect_file = exports_file.parent_path() / "import_side_effect.al";
+    for (int i = 0; i < 2; ++i) {
+        stack.push(*vm.find_global(IMPORT_GLOBAL_NAME));
+        stack.push(vm.make_string(effect_file.string()));
+        assert(vm.call(0, 1));
+        assert(stack.empty());
+    }
+    const Value* effect_calls = find_value_field(effect_state.as_plain_object()->fields, std::string_view("calls"));
+    assert(effect_calls != nullptr && effect_calls->as_int() == 1);
+    const std::filesystem::path null_file = exports_file.parent_path() / "import_null.al";
+    stack.push(*vm.find_global(IMPORT_GLOBAL_NAME));
+    stack.push(vm.make_string(null_file.string()));
+    assert(vm.call(0, 1));
+    assert(stack.size() == 1 && stack.at(0).is_null());
     stack.truncate(0);
 
     vm.add_import_directory(exports_file.parent_path().string());
@@ -2544,10 +2596,6 @@ static void test_import_modules() {
         vm.current_thread()->clear_error();
         return trace;
     };
-    expect_import_error("import_bad_zero.al", "must return exactly one object");
-    expect_import_error("import_bad_zero.al", "must return exactly one object");
-    expect_import_error("import_bad_many.al", "must return exactly one object");
-    expect_import_error("import_bad_type.al", "must return exactly one object");
     expect_import_error("import_missing.al", "cannot open file");
     expect_import_error("import_bad_parse.al", "parse error");
     expect_import_error("import_bad_compile.al", "compile error");

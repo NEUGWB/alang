@@ -115,13 +115,13 @@ Float 转 Int 直接使用 C++ `static_cast<int64_t>`，有效范围内向零截
 
 ## 6. 模块加载
 
-遵循[模块设计](module-design.md)：文件按普通 chunk 编译，显式返回一个普通 exports Object；`import(path)` 是加载函数，不增加 ModuleObject、第二套编译模式或模块变量指令。
+遵循[模块设计](module-design.md)：文件按普通 chunk 编译，`import(path)` 原样返回并缓存零个或多个值；需要具名导出时可显式返回普通 exports Object。不增加 ModuleObject、第二套编译模式或模块变量指令。
 
 已交付相对导入、规范化身份、VM 内缓存、加载中检测、失败清理和循环导入报错；循环错误列出完整路径链，运行错误沿用现有调用栈。来源元数据直接使用已有 `CompiledUnit::source_name`。
 
 仍需为宿主抽象解析和读取源码的接口：输入请求与导入者身份，返回稳定模块标识、用于诊断的来源名和源码；当前只从磁盘读取，后续可接资源包或内存。VM 缓存已参与 GC，不借用临时 `CallResult` 的存活期保活模块。
 
-缓存的是模块返回的 exports Object；宿主相关的状态宜通过工厂参数显式创建，例如 `framework.create(host)`，避免同 VM 中第二个会话误用第一个 host。当前不做热重载或循环导入的半初始化 exports。
+缓存的是模块的完整返回值序列，零返回值也表示成功加载；宿主相关的状态宜通过工厂参数显式创建，例如 `framework.create(host)`，避免同 VM 中第二个会话误用第一个 host。当前不做热重载或循环导入的半初始化 exports。
 
 脚本侧 `import` 已复用可重入的 CFunction 内调用入口；宿主直接导入仍需完善独立 API，当前可用现有 `VM::loadfile` / `VM::call` 或调用 global `import`。
 

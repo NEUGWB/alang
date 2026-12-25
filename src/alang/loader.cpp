@@ -2,6 +2,7 @@
 #include "alang/vm.h"
 
 #include "alang/compiler.h"
+#include "alang/slot_buffer_object.h"
 
 #include <algorithm>
 #include <cassert>
@@ -149,12 +150,11 @@ int builtin_import(VM& vm) {
         return 0;
     }
 
-    Value exports = Value::null();
-    if (!vm.import_module(request, exports)) {
+    int result_count = 0;
+    if (!vm.import_module(request, result_count)) {
         return 0;
     }
-    vm.current_thread()->stack.set_local(0, exports);
-    return 1;
+    return result_count;
 }
 
 } // namespace
@@ -179,10 +179,11 @@ void VM::set_standard_module_directory(std::string_view directory) {
     standard_module_directory = directory.empty() ? std::string{} : normalized_directory(directory);
 }
 
-bool VM::import_module(std::string_view request, Value& exports) {
+bool VM::import_module(std::string_view request, int& result_count) {
     Thread& thread = *current_thread();
     Stack& stack = thread.stack;
     const int saved_top = stack.size();
+    result_count = 0;
     if (request.find('\0') != std::string_view::npos) {
         loader_error(*this, IMPORT_GLOBAL_NAME, "file name contains a null byte");
         return false;
@@ -258,7 +259,11 @@ bool VM::import_module(std::string_view request, Value& exports) {
 
     const auto cached = imported_modules.find(path);
     if (cached != imported_modules.end()) {
-        exports = cached->second;
+        const SlotBufferObject<Value>* results = cached->second;
+        result_count = results == nullptr ? 0 : static_cast<int>(results->size);
+        for (int i = 0; i < result_count; ++i) {
+            stack.set_local(i, results->data()[i]);
+        }
         return true;
     }
     const LoadingModule* cycle = find_loading_module(*this, path);
@@ -282,19 +287,25 @@ bool VM::import_module(std::string_view request, Value& exports) {
 
     try {
         const int chunk = loadfile(path);
-        int result_count = 0;
         if (!call_from_c_function(chunk, 0, result_count)) {
             stack.truncate(saved_top);
             return false;
         }
-        if (result_count != 1 || !stack.at(chunk).is_dynamic_object()) {
-            loader_error(*this, IMPORT_GLOBAL_NAME, "module '" + path + "' must return exactly one object");
-            stack.truncate(saved_top);
-            return false;
+        SlotBufferObject<Value>* results = nullptr;
+        if (result_count != 0) {
+            results = allocate_extra<SlotBufferObject<Value>>(
+                SlotBufferObject<Value>::extra_size(static_cast<std::size_t>(result_count)),
+                static_cast<std::size_t>(result_count));
+            for (int i = 0; i < result_count; ++i) {
+                results->push_back(stack.at(chunk + i));
+            }
         }
-        exports = stack.at(chunk);
-        imported_modules.emplace(path, exports);
+        auto results_root = gc.root(results);
+        imported_modules.emplace(path, results);
         stack.truncate(saved_top);
+        for (int i = 0; i < result_count; ++i) {
+            stack.set_local(i, results->data()[i]);
+        }
         return true;
     } catch (const ParseError& error) {
         loader_error(*this, IMPORT_GLOBAL_NAME, std::string("parse error: ") + error.what());
