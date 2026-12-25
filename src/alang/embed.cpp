@@ -108,33 +108,42 @@ Op comparison_op(ComparisonOperation operation) {
 
 CallResult::CallResult(VM& machine, bool success, std::vector<Value> values, Value error)
     : success(success), result_values(std::move(values)), result_error(error) {
-    std::vector<Object*> objects;
-    const auto retain = [&](const Value& value) {
+    std::size_t object_count = 0;
+    const auto count_object = [&](const Value& value) {
         if (value.is_gc_object()) {
             Object* object = value.as_object();
             if (!machine.gc.owns(object)) {
                 throw std::invalid_argument("Value object is not owned by this runtime");
             }
-            objects.push_back(object);
+            ++object_count;
         }
     };
     for (const Value& value : result_values) {
-        retain(value);
+        count_object(value);
     }
-    retain(result_error);
-    if (objects.empty()) {
+    count_object(result_error);
+    if (object_count == 0) {
         return;
     }
 
-    // Helpers may return an otherwise unrooted Value. Protect the filtered
-    // pointers BEFORE allocating the result object, since allocation can GC.
-    // RootGuard copies the pointers, so allocating the packed root is safe.
-    auto roots = machine.gc.root(objects.data(), objects.size());
+    // Helpers may return an otherwise unrooted Value. Protect its GC objects
+    // BEFORE allocating the result object, since allocation can GC.
+    // RootGuard copies pointers directly from Values into temporary roots.
+    auto values_root = machine.gc.root(result_values.data(), result_values.size());
+    auto error_root = machine.gc.root(result_error);
     CallResultObject* object = machine.allocate_extra<CallResultObject>(
-        CallResultObject::extra_size(objects.size()), objects.size());
-    for (std::size_t index = 0; index < objects.size(); ++index) {
-        ::new (static_cast<void*>(object->objects + index)) Object*(objects[index]);
+        CallResultObject::extra_size(object_count), object_count);
+    std::size_t index = 0;
+    const auto append_object = [&](const Value& value) {
+        if (value.is_gc_object()) {
+            ::new (static_cast<void*>(object->objects + index++)) Object*(value.as_object());
+        }
+    };
+    for (const Value& value : result_values) {
+        append_object(value);
     }
+    append_object(result_error);
+    assert(index == object_count);
     ++object->root_count;
     owner = &machine;
     result_root = object;

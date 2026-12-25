@@ -19,12 +19,16 @@ public:
     public:
         RootGuard(GarbageCollector& collector, Object* object);
         RootGuard(GarbageCollector& collector, Object* const* objects, std::size_t count);
+        RootGuard(GarbageCollector& collector, const Value* values, std::size_t count);
         ~RootGuard();
 
         RootGuard(const RootGuard&) = delete;
         RootGuard& operator=(const RootGuard&) = delete;
 
     private:
+        void reserve_slots();
+        void append(Object* object);
+
         GarbageCollector& collector;
         std::size_t base;
         std::size_t count;
@@ -61,6 +65,7 @@ public:
     RootGuard root(Object* object) { return RootGuard(*this, object); }
     RootGuard root(const Value& value) { return RootGuard(*this, value.is_gc_object() ? value.as_object() : nullptr); }
     RootGuard root(Object* const* roots, std::size_t count) { return RootGuard(*this, roots, count); }
+    RootGuard root(const Value* values, std::size_t count) { return RootGuard(*this, values, count); }
 
     void collect();
     void mark(const Value& value);

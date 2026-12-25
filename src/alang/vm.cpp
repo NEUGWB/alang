@@ -777,12 +777,7 @@ Value VM::make_c_function(CFunction function, std::size_t arity, const Value* ca
         throw std::invalid_argument("C function captures must not be null");
     }
 
-    std::vector<Object*> captured_objects;
-    captured_objects.reserve(capture_count);
-    for (std::size_t i = 0; i < capture_count; ++i) {
-        captured_objects.push_back(captures[i].is_gc_object() ? captures[i].as_object() : nullptr);
-    }
-    auto captures_root = gc.root(captured_objects.data(), captured_objects.size());
+    auto captures_root = gc.root(captures, capture_count);
 
     ClosureObject* closure =
         allocate_extra<ClosureObject>(ClosureObject::extra_size(capture_count), function, arity, capture_count);

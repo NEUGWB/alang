@@ -28,7 +28,7 @@ P0 是长期运行宿主的正确性，P1 是直接改善书写及接入体验�
 
 原实现把调用结果逐个加入按对象身份去重的 `retained_host_values`，临时结果与宿主持久值共用根；释放其中一个结果可能解除其他持有者依赖的根。
 
-现在 `CallResult` 自己保存返回值和 Error Value（无错误时为 `Value::null()`），通过只读的 `values()`、`error()` 访问。构造时只筛选一次其中的 GC 对象，独立的 `CallResultObject` 在同一块 GC 分配的尾部保存 `Object*` 数组，详细布局见[内存与 GC 分配方式](memory-management.md)：
+现在 `CallResult` 自己保存返回值和 Error Value（无错误时为 `Value::null()`），通过只读的 `values()`、`error()` 访问。构造时统计其中的 GC 对象，独立的 `CallResultObject` 在同一块 GC 分配的尾部保存 `Object*` 数组，详细布局见[内存与 GC 分配方式](memory-management.md)：
 
 ```cpp
 struct CallResultObject final : GCLinkedObject {
@@ -66,7 +66,7 @@ VM 的宿主持久根集合
 - VM 必须晚于所有 CallResult 析构；Runtime 包装器可以提前析构。与其他 VM 操作一样，不允许并发从多个 OS 线程修改。
 - 零返回值或完全由基本值组成的结果不分配 CallResultObject，也不登记根；返回一个 null 与零返回值仍有区别。
 - `values()` 和 `error()` 只读，防止修改返回槽后与构造时的指针快照脱节。修改所引用对象的 fields 不受影响，其引用仍由该对象的 trace 跟踪。
-- 先筛选指针并用批量临时根保护，再分配 GC 结果对象；这覆盖元方法 helper 返回的仅在 C++ 局部保存、已不在 VM 栈上的 Value。
+- 先通过批量临时根直接保护原有的 Value 数组和 Error Value，再分配 GC 结果对象并填入指针；这覆盖元方法 helper 返回的仅在 C++ 局部保存、已不在 VM 栈上的 Value。
 - 新 GC 结果对象登记到活动根集合之后，才清除 Thread 错误或恢复原来的栈顶。筛选、分配或登记失败时，临时根通过 RAII 退出；未登记的 GC 容器由后续 GC 回收，不留下活动根。
 - 普通调用、成员调用、成员 get/set、算术/位运算/一元/比较、Thread run、迭代器 prepare/next 和错误分支已统一使用此机制；脚本内部调用帧与返回值搬运不变。
 

@@ -25,21 +25,37 @@ GarbageCollector::RootGuard::RootGuard(GarbageCollector& collector, Object* obje
 
 GarbageCollector::RootGuard::RootGuard(GarbageCollector& collector, Object* const* objects, std::size_t count)
     : collector(collector), base(collector.temporary_roots.size()), count(count) {
-    if (count != 0) {
-        const std::size_t maximum = static_cast<std::size_t>(std::numeric_limits<int>::max());
-        if (count > maximum - base) {
-            throw std::bad_array_new_length();
-        }
-        collector.temporary_roots.reserve(static_cast<int>(base + count));
-        for (std::size_t index = 0; index < count; ++index) {
-            collector.temporary_roots.push_back(objects[index]);
-        }
-        for (std::size_t index = base; index < base + count; ++index) {
-            if (Object* object = collector.temporary_roots[index]) {
-                if (GCLinkedObject* linked = object->as_linked_object()) {
-                    ++linked->root_count;
-                }
-            }
+    reserve_slots();
+    for (std::size_t index = 0; index < count; ++index) {
+        append(objects[index]);
+    }
+}
+
+GarbageCollector::RootGuard::RootGuard(GarbageCollector& collector, const Value* values, std::size_t count)
+    : collector(collector), base(collector.temporary_roots.size()), count(count) {
+    reserve_slots();
+    for (std::size_t index = 0; index < count; ++index) {
+        append(values[index].is_gc_object() ? values[index].as_object() : nullptr);
+    }
+}
+
+void GarbageCollector::RootGuard::reserve_slots() {
+    if (count == 0) {
+        return;
+    }
+    const std::size_t maximum = static_cast<std::size_t>(std::numeric_limits<int>::max());
+    if (count > maximum - base) {
+        throw std::bad_array_new_length();
+    }
+    // Reserve before appending so a constructor cannot leave partial roots behind.
+    collector.temporary_roots.reserve(static_cast<int>(base + count));
+}
+
+void GarbageCollector::RootGuard::append(Object* object) {
+    collector.temporary_roots.push_back(object);
+    if (object != nullptr) {
+        if (GCLinkedObject* linked = object->as_linked_object()) {
+            ++linked->root_count;
         }
     }
 }

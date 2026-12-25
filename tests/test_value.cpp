@@ -173,6 +173,34 @@ static void test_gc_slot_buffers() {
     }
 }
 
+static void test_gc_value_roots() {
+    VM vm;
+    auto* plain = vm.allocate<PlainObject>();
+    auto* linked = vm.allocate_extra<SlotBufferObject<Value>>(0, 1);
+    linked->push_back(Value(42));
+    const Value values[] = {
+        Value::from_plain_object(plain), Value::null(), Value::from_gc_object(linked),
+        Value::from_gc_object(linked), Value(7),
+    };
+
+    {
+        auto roots = vm.gc.root(values, 5);
+        assert(linked->root_count == 2);
+        {
+            auto nested_roots = vm.gc.root(values + 2, 2);
+            assert(linked->root_count == 4);
+            vm.gc.release_linked(linked);
+            vm.gc.collect();
+            assert(vm.gc.owns(plain) && vm.gc.owns(linked));
+        }
+        assert(linked->root_count == 2);
+    }
+    assert(linked->root_count == 0);
+    vm.gc.release_linked(linked);
+    vm.gc.collect();
+    assert(!vm.gc.owns(plain) && !vm.gc.owns(linked));
+}
+
 static void test_value_map() {
     VM vm;
     PlainObject* object = vm.allocate<PlainObject>();
@@ -373,6 +401,7 @@ int main() {
     test_pointer_width_storage();
     test_gc_allocation_lifetime();
     test_gc_slot_buffers();
+    test_gc_value_roots();
     test_value_map();
     test_cached_result_values();
 
