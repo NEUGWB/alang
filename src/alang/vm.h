@@ -11,7 +11,6 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
-#include <unordered_map>
 
 namespace alang {
 
@@ -63,8 +62,8 @@ private:
     const CompiledUnitBuilder* compiling_unit{nullptr};
     Thread* active_thread{nullptr};
     SlotBuffer<Value, 8> retained_host_values;
-    // Successful imports retain all results; nullptr means zero results.
-    std::unordered_map<std::string, SlotBufferObject<Value>*> imported_modules;
+    // Successful imports retain all results; null means zero results.
+    ValueMap imported_modules;
     SlotBuffer<StringValue, 4> import_directories;
     std::string standard_module_directory;
     std::size_t next_string_source{1};

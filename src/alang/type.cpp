@@ -144,6 +144,8 @@ ClassObject* VM::type_of(const Value& value) const noexcept {
             return value.as_instance()->class_value;
         case ValueType::PlainObject:
             return object_class;
+        case ValueType::GCObject:
+            return nullptr;
     }
     return nullptr;
 }

@@ -48,6 +48,7 @@ enum class ValueType : uint8_t {
     Class = VALUE_TYPE_GC_BIT | 6,                        // 类实例（可赋值的类值，堆对象指针）
     Object = VALUE_TYPE_GC_BIT | 7,                       // new Class 生成的对象实例（堆对象指针）
     PlainObject = VALUE_TYPE_GC_BIT | 8,                  // 不属于任何 Class 的纯字段对象（堆对象指针）
+    GCObject = VALUE_TYPE_GC_BIT | 9,                     // 仅运行时内部使用的通用 GC 对象
     Int = VALUE_TYPE_NUMBER_BIT,                          // 整数（64 位有符号）
     Float = VALUE_TYPE_NUMBER_BIT | VALUE_TYPE_FLOAT_BIT, // 浮点（64 位 double）
 };
@@ -68,11 +69,12 @@ static_assert(((value_type_bits(ValueType::Null) | value_type_bits(ValueType::Bo
                    value_type_bits(ValueType::Function) | value_type_bits(ValueType::CFunction) |
                    value_type_bits(ValueType::ShortString) | value_type_bits(ValueType::String) |
                    value_type_bits(ValueType::Class) | value_type_bits(ValueType::Object) |
-                   value_type_bits(ValueType::PlainObject)) &
+                   value_type_bits(ValueType::PlainObject) | value_type_bits(ValueType::GCObject)) &
                   (VALUE_TYPE_NUMBER_BIT | VALUE_TYPE_FLOAT_BIT)) == 0);
 static_assert(((value_type_bits(ValueType::Function) & value_type_bits(ValueType::CFunction) &
                    value_type_bits(ValueType::String) & value_type_bits(ValueType::Class) &
-                   value_type_bits(ValueType::Object) & value_type_bits(ValueType::PlainObject)) &
+                   value_type_bits(ValueType::Object) & value_type_bits(ValueType::PlainObject) &
+                   value_type_bits(ValueType::GCObject)) &
                   VALUE_TYPE_GC_BIT) != 0);
 static_assert(((value_type_bits(ValueType::Null) | value_type_bits(ValueType::Bool) |
                    value_type_bits(ValueType::ShortString) | value_type_bits(ValueType::Int) |
@@ -195,6 +197,11 @@ public:
         v.type = t;
         v.write_payload(obj);
         return v;
+    }
+
+    static Value from_gc_object(Object* obj) noexcept {
+        assert(obj != nullptr);
+        return from_object(obj, ValueType::GCObject);
     }
 
     static Value from_string(StringObject* s) noexcept;

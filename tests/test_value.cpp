@@ -5,6 +5,7 @@
 #include <cstring>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 
 using namespace alang;
@@ -269,6 +270,45 @@ static void test_value_map() {
     assert(aliases->find_field(Value(100))->as_int() == 12);
 }
 
+static void test_cached_result_values() {
+    VM vm;
+    ValueMap modules(vm.gc);
+    vm.gc.set_next_collection(std::numeric_limits<std::size_t>::max());
+    constexpr int module_count = 24;
+    for (int index = 0; index < module_count; ++index) {
+        const StringValue path = vm.make_string_value("a long module path number " + std::to_string(index));
+        auto* results = vm.allocate_extra<SlotBufferObject<Value>>(0, 1);
+        results->push_back(Value(index));
+        if (index == 5) {
+            auto old_buckets_root = vm.gc.root(modules.storage());
+            vm.gc.set_next_collection(0);
+            modules.set(path.as_value(), Value::from_gc_object(results)); // Force GC during map growth.
+            vm.gc.set_next_collection(std::numeric_limits<std::size_t>::max());
+        } else {
+            modules.set(path.as_value(), Value::from_gc_object(results));
+        }
+    }
+    const StringValue zero_path = vm.make_string_value("a long module path with no results");
+    modules.set(zero_path.as_value(), Value::null());
+    assert(modules.find(zero_path.view()) != nullptr);
+    assert(modules.find(zero_path.view())->second.is_null());
+    assert(modules.find("not imported") == nullptr);
+    assert(modules.storage()->gc_size == sizeof(SlotBufferObject<ValueMapEntry>) +
+               (modules.storage()->capacity - 1) * sizeof(ValueMapEntry));
+
+    auto buckets_root = vm.gc.root(modules.storage());
+    vm.gc.collect();
+    for (int index = 0; index < module_count; ++index) {
+        const std::string path = "a long module path number " + std::to_string(index);
+        const ValueMapEntry* entry = modules.find(path);
+        assert(entry != nullptr && entry->second.type == ValueType::GCObject);
+        const auto* results = static_cast<SlotBufferObject<Value>*>(entry->second.as_object());
+        assert(results->data()[0].as_int() == index);
+        assert(vm.gc.owns(results));
+        assert(vm.gc.owns(entry->first.as_object()));
+    }
+}
+
 static void print_layout() {
     printf("sizeof(void*) = %zu, sizeof(size_t) = %zu, sizeof(CFunction) = %zu\n", sizeof(void*), sizeof(std::size_t),
         sizeof(CFunction));
@@ -317,6 +357,9 @@ static void print_value(const Value& v) {
         case ValueType::PlainObject:
             printf("object\n");
             break;
+        case ValueType::GCObject:
+            printf("internal GC object\n");
+            break;
     }
 }
 
@@ -331,6 +374,7 @@ int main() {
     test_gc_allocation_lifetime();
     test_gc_slot_buffers();
     test_value_map();
+    test_cached_result_values();
 
     VM vm;
     // ---- 基本值；Function 指向 GC 管理的闭包对象 ----

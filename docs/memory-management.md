@@ -15,6 +15,7 @@
 | 普通 Class、Object、Thread、Error 等 | `vm.allocate<T>()` 分配对象本体；动态 `fields` / `methods` 由 `ValueMap` 的 `SlotBufferObject<ValueMapEntry>` 保存 | 本体不可达时由 GC 回收；扩容时旧 bucket 可提前释放 |
 | 长字符串、Closure、`CompiledUnit` | `vm.allocate_extra<T>()` 把定长尾随数据与对象放在同一块 GC 内存；`CompiledUnitBuilder` 只是编译期临时结构 | 所属对象不可达时回收整块；代码由可达 Closure 等间接保活 |
 | Array、Bytes | 对象本体与 `SlotBufferObject<Value>` / `SlotBufferObject<uint8_t>` 分开分配；缓冲区的整个 capacity 计入 GC | 扩容、缩容或清空时可提前释放旧缓冲区，否则随 GC 回收 |
+| 模块缓存 | 复用 `ValueMap`：路径字符串为键，多返回值缓冲区以内部 GC 值保存；`null` 表示缓存了零返回值 | VM 存活期间保留成功导入的路径及结果；扩容时旧 bucket 可提前释放 |
 | `CallResult` | C++ 结果值保存在 `CallResult` 中；只有其中的 GC 对象指针会复制进一个带尾随数组的 `CallResultObject` | 活动结果是 GC 根；`CallResult` 析构时摘根并立即释放该对象 |
 | Error 调用栈快照 | `ErrorObject` 与 `SlotBufferObject<ErrorFrame>` 分开分配 | 快照随 Error 保留，由 GC 回收 |
 | 对象字段迭代、目录迭代 | `FieldIterator` / `DirectoryEntriesObject` 保存独立的 `SlotBufferObject<Value>` 快照 | 迭代耗尽时提前释放快照；状态对象稍后由 GC 回收 |
@@ -38,4 +39,4 @@
 
 GC 为每个被跟踪的对象记录实际分配大小，包含 `allocate_extra` 的尾随空间及 `SlotBufferObject` 的 capacity。分配可能触发标记—清扫；收集后阈值按存活量逐步倍增或减半，避免一次收缩过多。
 
-这仍不是完整堆统计：fields/methods 的 bucket 已纳入 GC，但 Thread 的 `SlotBuffer` 容量、模块缓存的 STL 容器、宿主 `CallResult::values()` 和编译期间的临时容器仍未计入上述 GC 字节数。不要把当前的 `allocated_bytes()` 解读为 RSS。
+这仍不是完整堆统计：fields/methods 和模块缓存的 bucket 已纳入 GC，但 Thread 的 `SlotBuffer` 容量、宿主 `CallResult::values()` 和编译期间的临时容器仍未计入上述 GC 字节数。不要把当前的 `allocated_bytes()` 解读为 RSS。

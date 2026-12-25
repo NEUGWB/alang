@@ -180,6 +180,8 @@ std::string value_text(const Value& v) {
             return "type=object object of " + host_string(v.as_instance()->class_value->class_name);
         case ValueType::PlainObject:
             return "type=object object";
+        case ValueType::GCObject:
+            return "type=internal GC object";
     }
     return "type=unknown ?";
 }
@@ -214,6 +216,8 @@ std::string print_text(const Value& value) {
             return "object of " + host_string(value.as_instance()->class_value->class_name);
         case ValueType::PlainObject:
             return "object";
+        case ValueType::GCObject:
+            return "internal GC object";
     }
     return "?";
 }
@@ -236,6 +240,9 @@ Value bool_eval(const Value& value, const char*& out_error) {
         case ValueType::Function:
         case ValueType::CFunction:
             return Value(true);
+        case ValueType::GCObject:
+            out_error = "internal GC object cannot be converted to bool";
+            return Value::null();
         case ValueType::Int:
         case ValueType::Float:
             out_error = "number cannot be converted to bool";
@@ -444,6 +451,7 @@ bool values_equal(const Value& lhs, const Value& rhs) {
         case ValueType::Class:
         case ValueType::Object:
         case ValueType::PlainObject:
+        case ValueType::GCObject:
             return lhs.as_object() == rhs.as_object();
         case ValueType::Int:
         case ValueType::Float:
@@ -533,7 +541,7 @@ int builtin_call(VM& vm) {
     return 1;
 }
 
-VM::VM() : gc(*this), globals(gc) {
+VM::VM() : gc(*this), globals(gc), imported_modules(gc) {
     register_types(*this);
     const StringValue thread_class_name = make_string_value(THREAD_GLOBAL_NAME);
     auto thread_class_name_root = gc.root(thread_class_name.as_value());

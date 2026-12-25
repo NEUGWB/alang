@@ -231,7 +231,7 @@ bool VM::import_module(std::string_view request, int& result_count) {
                     return false;
                 }
                 const std::string candidate = std::filesystem::weakly_canonical(directory / requested).string();
-                if (imported_modules.find(candidate) == imported_modules.end() &&
+                if (imported_modules.find(candidate) == nullptr &&
                     find_loading_module(*this, candidate) == nullptr &&
                     !std::filesystem::is_regular_file(candidate)) {
                     return false;
@@ -259,9 +259,11 @@ bool VM::import_module(std::string_view request, int& result_count) {
         return false;
     }
 
-    const auto cached = imported_modules.find(path);
-    if (cached != imported_modules.end()) {
-        const SlotBufferObject<Value>* results = cached->second;
+    const ValueMapEntry* cached = imported_modules.find(path);
+    if (cached != nullptr) {
+        const SlotBufferObject<Value>* results = cached->second.is_null()
+                                                     ? nullptr
+                                                     : static_cast<SlotBufferObject<Value>*>(cached->second.as_object());
         result_count = results == nullptr ? 0 : static_cast<int>(results->size);
         for (int i = 0; i < result_count; ++i) {
             stack.set_local(i, results->data()[i]);
@@ -303,7 +305,9 @@ bool VM::import_module(std::string_view request, int& result_count) {
             }
         }
         auto results_root = gc.root(results);
-        imported_modules.emplace(path, results);
+        const StringValue cache_path = make_string_value(path);
+        imported_modules.set(cache_path.as_value(),
+            results == nullptr ? Value::null() : Value::from_gc_object(results));
         stack.truncate(saved_top);
         for (int i = 0; i < result_count; ++i) {
             stack.set_local(i, results->data()[i]);

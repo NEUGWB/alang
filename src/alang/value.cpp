@@ -43,6 +43,7 @@ std::uint64_t key_payload(const Value& value) noexcept {
         case ValueType::Class:
         case ValueType::Object:
         case ValueType::PlainObject:
+        case ValueType::GCObject:
             return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(value.as_object()));
         case ValueType::ShortString:
         case ValueType::String:
@@ -145,6 +146,7 @@ bool ValueEqual::operator()(const Value& left, const Value& right) const noexcep
         case ValueType::Class:
         case ValueType::Object:
         case ValueType::PlainObject:
+        case ValueType::GCObject:
             return left.as_object() == right.as_object();
         case ValueType::ShortString:
         case ValueType::String:
@@ -308,6 +310,8 @@ const char* type_name(ValueType t) noexcept {
         case ValueType::Object:
         case ValueType::PlainObject:
             return "object";
+        case ValueType::GCObject:
+            return "internal GC object";
     }
     return "unknown";
 }
