@@ -728,20 +728,6 @@ bool VM::is_error(const Value& value) const noexcept {
     return value.is_instance() && dynamic_cast<const ErrorObject*>(value.as_instance()) != nullptr;
 }
 
-void VM::add_host_root(const Value* value) {
-    if (value == nullptr || std::find(host_roots.begin(), host_roots.end(), value) != host_roots.end()) {
-        return;
-    }
-    host_roots.push_back(value);
-}
-
-void VM::remove_host_root(const Value* value) noexcept {
-    const auto found = std::find(host_roots.begin(), host_roots.end(), value);
-    if (found != host_roots.end()) {
-        host_roots.erase(found);
-    }
-}
-
 void VM::retain_host_value(const Value& value) {
     if (!value.is_gc_object()) {
         return;
@@ -799,35 +785,20 @@ Value VM::make_c_function(CFunction function, std::size_t arity, const Value* ca
         throw std::invalid_argument("C function captures must not be null");
     }
 
-    std::vector<Value> rooted_captures;
-    if (capture_count != 0) {
-        rooted_captures.assign(captures, captures + capture_count);
+    std::vector<Object*> captured_objects;
+    captured_objects.reserve(capture_count);
+    for (std::size_t i = 0; i < capture_count; ++i) {
+        captured_objects.push_back(captures[i].is_gc_object() ? captures[i].as_object() : nullptr);
     }
-    std::size_t rooted_count = 0;
-    try {
-        for (; rooted_count < rooted_captures.size(); ++rooted_count) {
-            add_host_root(&rooted_captures[rooted_count]);
-        }
+    auto captures_root = gc.root(captured_objects.data(), captured_objects.size());
 
-        ClosureObject* closure =
-            allocate_extra<ClosureObject>(ClosureObject::extra_size(capture_count), function, arity, capture_count);
-        auto closure_root = gc.root(closure);
-        for (std::size_t i = 0; i < capture_count; ++i) {
-            closure->set_upvalue(i, allocate<UpvalueObject>(rooted_captures[i]));
-        }
-
-        while (rooted_count != 0) {
-            --rooted_count;
-            remove_host_root(&rooted_captures[rooted_count]);
-        }
-        return Value::from_function(closure);
-    } catch (...) {
-        while (rooted_count != 0) {
-            --rooted_count;
-            remove_host_root(&rooted_captures[rooted_count]);
-        }
-        throw;
+    ClosureObject* closure =
+        allocate_extra<ClosureObject>(ClosureObject::extra_size(capture_count), function, arity, capture_count);
+    auto closure_root = gc.root(closure);
+    for (std::size_t i = 0; i < capture_count; ++i) {
+        closure->set_upvalue(i, allocate<UpvalueObject>(captures[i]));
     }
+    return Value::from_function(closure);
 }
 
 UpvalueObject* VM::capture_upvalue(std::size_t stack_index) {

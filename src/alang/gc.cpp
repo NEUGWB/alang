@@ -229,11 +229,6 @@ void GarbageCollector::trace_roots() {
     mark(vm.error_class);
     mark(vm.main_thread);
     mark(vm.current_thread());
-    for (const Value* value : vm.host_roots) {
-        if (value != nullptr) {
-            mark(*value);
-        }
-    }
     for (const Value& value : vm.retained_host_values) {
         mark(value);
     }

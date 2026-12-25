@@ -597,6 +597,22 @@ static void test_c_function_actual_argument_count() {
     assert(extra_vm.current_thread()->stack.at(4).as_int() == 40);
 }
 
+static void test_c_function_captures_survive_collection() {
+    VM vm;
+    const std::string text(80, 'x');
+    const Value captures[] = {vm.make_string(text), Value(static_cast<std::int64_t>(7))};
+    vm.gc.set_next_collection(0);
+
+    const Value function = vm.make_c_function(c_echo_actual_arguments, 0, captures, 2);
+    vm.current_thread()->stack.push(function);
+    vm.gc.collect();
+
+    const ClosureObject* closure = function.as_closure();
+    assert(closure->upvalue_count == 2);
+    assert(vm.read_upvalue(*closure->upvalues[0]).as_string_view() == text);
+    assert(vm.read_upvalue(*closure->upvalues[1]).as_int() == 7);
+}
+
 static void test_c_function_frame_survives_bytecode_callback() {
     VM vm;
     vm.code = {iReturnValue(0)};
@@ -822,6 +838,7 @@ int main() {
     test_host_call_flexible_arity();
     test_c_function_call_paths();
     test_c_function_actual_argument_count();
+    test_c_function_captures_survive_collection();
     test_c_function_frame_survives_bytecode_callback();
     test_closure_temporary_root_during_upvalue_allocation();
     test_thread_run_returns_values_to_main_thread();

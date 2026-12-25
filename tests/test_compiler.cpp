@@ -2538,9 +2538,11 @@ static void test_import_modules() {
         stack.push(*vm.find_global(IMPORT_GLOBAL_NAME));
         stack.push(vm.make_string(file.string()));
         assert(!vm.call(0, 1));
-        assert(vm.current_thread()->error.trace_text().find(message) != std::string::npos);
+        const std::string trace = vm.current_thread()->error.trace_text();
+        assert(trace.find(message) != std::string::npos);
         stack.truncate(0);
         vm.current_thread()->clear_error();
+        return trace;
     };
     expect_import_error("import_bad_zero.al", "must return exactly one object");
     expect_import_error("import_bad_zero.al", "must return exactly one object");
@@ -2551,7 +2553,11 @@ static void test_import_modules() {
     expect_import_error("import_bad_compile.al", "compile error");
     expect_import_error("import_bad_runtime.al", "division by zero");
     expect_import_error("import_bad_runtime.al", "division by zero");
-    expect_import_error("import_cycle_a.al", "circular import");
+    const std::string cycle_trace = expect_import_error("import_cycle_a.al", "circular import");
+    const std::filesystem::path cycle_directory = exports_file.parent_path();
+    const std::string cycle_a = std::filesystem::weakly_canonical(cycle_directory / "import_cycle_a.al").string();
+    const std::string cycle_b = std::filesystem::weakly_canonical(cycle_directory / "import_cycle_b.al").string();
+    assert(cycle_trace.find("circular import: " + cycle_a + " -> " + cycle_b + " -> " + cycle_a) != std::string::npos);
 
     // A failed import must not leave a stale Loading entry.
     expect_import_error("import_cycle_a.al", "circular import");

@@ -4,6 +4,7 @@
 #include "alang/compiler.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cstdint>
 #include <filesystem>
 #include <stdexcept>
@@ -86,6 +87,39 @@ bool explicit_relative_path(const std::filesystem::path& path) {
         return true;
     }
     return std::find(path.begin(), path.end(), std::filesystem::path("..")) != path.end();
+}
+
+// Nested script imports re-enter VM::import_module. Keep the in-progress paths
+// in its C++ call chain; only this pointer, not a growing container, persists.
+struct LoadingModule;
+thread_local const LoadingModule* current_loading_module = nullptr;
+
+struct LoadingModule {
+    const VM* owner;
+    const std::string* path;
+    const LoadingModule* previous;
+
+    LoadingModule(const VM& owner, const std::string& path) noexcept
+        : owner(&owner), path(&path), previous(current_loading_module) {
+        current_loading_module = this;
+    }
+
+    ~LoadingModule() {
+        assert(current_loading_module == this);
+        current_loading_module = previous;
+    }
+
+    LoadingModule(const LoadingModule&) = delete;
+    LoadingModule& operator=(const LoadingModule&) = delete;
+};
+
+const LoadingModule* find_loading_module(const VM& owner, std::string_view path) noexcept {
+    for (const LoadingModule* module = current_loading_module; module != nullptr; module = module->previous) {
+        if (module->owner == &owner && std::string_view(*module->path) == path) {
+            return module;
+        }
+    }
+    return nullptr;
 }
 
 int builtin_loadfile(VM& vm) {
@@ -195,7 +229,7 @@ bool VM::import_module(std::string_view request, Value& exports) {
                 }
                 const std::string candidate = std::filesystem::weakly_canonical(directory / requested).string();
                 if (imported_modules.find(candidate) == imported_modules.end() &&
-                    std::find(loading_modules.begin(), loading_modules.end(), candidate) == loading_modules.end() &&
+                    find_loading_module(*this, candidate) == nullptr &&
                     !std::filesystem::is_regular_file(candidate)) {
                     return false;
                 }
@@ -227,25 +261,24 @@ bool VM::import_module(std::string_view request, Value& exports) {
         exports = cached->second;
         return true;
     }
-    const auto cycle = std::find(loading_modules.begin(), loading_modules.end(), path);
-    if (cycle != loading_modules.end()) {
-        std::string chain;
-        for (auto current = cycle; current != loading_modules.end(); ++current) {
-            if (!chain.empty()) {
-                chain += " -> ";
+    const LoadingModule* cycle = find_loading_module(*this, path);
+    if (cycle != nullptr) {
+        std::string chain = path;
+        for (const LoadingModule* module = current_loading_module; module != nullptr; module = module->previous) {
+            if (module->owner != this) {
+                continue;
             }
-            chain += *current;
+            chain.insert(0, " -> ");
+            chain.insert(0, *module->path);
+            if (module == cycle) {
+                break;
+            }
         }
-        chain += " -> " + path;
         loader_error(*this, IMPORT_GLOBAL_NAME, "circular import: " + chain);
         return false;
     }
 
-    loading_modules.push_back(path);
-    struct LoadingGuard {
-        std::vector<std::string>& paths;
-        ~LoadingGuard() { paths.pop_back(); }
-    } guard{loading_modules};
+    LoadingModule loading(*this, path);
 
     try {
         const int chunk = loadfile(path);

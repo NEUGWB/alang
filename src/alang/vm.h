@@ -47,8 +47,9 @@ struct VM {
     GarbageCollector gc;
     CompiledUnitBuilder host_builder;
     CompiledUnit* host_unit;
-    // Handwritten bytecode uses a permanent unit. Source compilation creates
-    // a separate garbage-collected unit for every chunk.
+    // Legacy VM-owned bytecode uses a permanent unit. New handwritten code
+    // should build a CompiledUnitBuilder externally and pack it into a unit.
+    // Source compilation creates a separate garbage-collected unit per chunk.
     std::vector<Instruction>& code;
     std::vector<Value>& constants;
     std::deque<FunctionPrototype>& function_prototypes;
@@ -71,11 +72,9 @@ private:
     const CompiledUnitBuilder* compiling_unit{nullptr};
     void refresh_host_unit();
     Thread* active_thread{nullptr};
-    std::vector<const Value*> host_roots;
     std::vector<Value> retained_host_values;
-    // Successful imports retain their exports; loading paths detect cycles.
+    // Successful imports retain their exports.
     std::unordered_map<std::string, Value> imported_modules;
-    std::vector<std::string> loading_modules;
     std::vector<std::string> import_directories;
     std::string standard_module_directory;
     std::size_t next_string_source{1};
@@ -200,10 +199,6 @@ public:
     void attach_error_trace(ErrorObject& error, const Thread& thread, int instruction);
 
     bool is_error(const Value& value) const noexcept;
-
-    void add_host_root(const Value* value);
-
-    void remove_host_root(const Value* value) noexcept;
 
     void retain_host_value(const Value& value);
 

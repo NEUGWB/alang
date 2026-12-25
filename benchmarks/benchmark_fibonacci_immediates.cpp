@@ -18,12 +18,14 @@ constexpr int SAMPLES = 15;
 class FibonacciVM {
 public:
     explicit FibonacciVM(bool use_load_int) {
-        vm.function_prototypes.emplace_back();
-        FunctionPrototype& root = vm.function_prototypes.front();
-        FunctionPrototype& fib = vm.function_prototypes.back();
+        CompiledUnitBuilder builder;
+        builder.function_prototypes.emplace_back();
+        FunctionPrototype& root = builder.function_prototypes.front();
+        FunctionPrototype& fib = builder.function_prototypes.back();
         root.stack_size = 2;
         fib.arity = 1;
         fib.stack_size = 4;
+        fib.upvalues.push_back({true, 0, {}});
 
         if (use_load_int) {
             fib.code = {
@@ -32,12 +34,12 @@ public:
                 iTestFalse(1),
                 iJump(5),
                 iReturnValue(0),
-                iLoadConst(2, 0),
+                iGetUpvalue(2, 0),
                 iLoadInt(1, 1),
                 iSub(1, 0, 1),
                 iCallValue(1, 2, 1),
                 iAdjustResults(1, 1),
-                iLoadConst(3, 0),
+                iGetUpvalue(3, 0),
                 iLoadInt(2, 2),
                 iSub(2, 0, 2),
                 iCallValue(2, 3, 1),
@@ -47,23 +49,22 @@ public:
             };
         } else {
             fib.constants = {
-                Value::null(),
                 Value(static_cast<std::int64_t>(1)),
                 Value(static_cast<std::int64_t>(2)),
             };
             fib.code = {
-                iLoadConst(1, 1),
+                iLoadConst(1, 0),
                 iLe(1, 0, 1),
                 iTestFalse(1),
                 iJump(5),
                 iReturnValue(0),
-                iLoadConst(2, 0),
-                iLoadConst(1, 1),
+                iGetUpvalue(2, 0),
+                iLoadConst(1, 0),
                 iSub(1, 0, 1),
                 iCallValue(1, 2, 1),
                 iAdjustResults(1, 1),
-                iLoadConst(3, 0),
-                iLoadConst(2, 2),
+                iGetUpvalue(3, 0),
+                iLoadConst(2, 1),
                 iSub(2, 0, 2),
                 iCallValue(2, 3, 1),
                 iAdjustResults(2, 1),
@@ -72,44 +73,38 @@ public:
             };
         }
 
-        const Value fibonacci = vm.make_function(vm.host_unit, 1);
-        if (use_load_int) {
-            fib.constants = {fibonacci};
-        } else {
-            fib.constants[0] = fibonacci;
-        }
-        root.constants = {fibonacci};
         if (use_load_int) {
             root.code = {
-                iLoadConst(0, 0),
+                iMakeClosure(0, 1),
                 iLoadInt(1, 31),
                 iCallValue(1, 0, 1),
                 iAdjustResults(1, 1),
+                iCloseUpvalues(0),
                 iReturnValue(1),
             };
         } else {
             root.constants.push_back(Value(static_cast<std::int64_t>(31)));
             root.code = {
-                iLoadConst(0, 0),
-                iLoadConst(1, 1),
+                iMakeClosure(0, 1),
+                iLoadConst(1, 0),
                 iCallValue(1, 0, 1),
                 iAdjustResults(1, 1),
+                iCloseUpvalues(0),
                 iReturnValue(1),
             };
         }
 
-        function = vm.make_function(vm.host_unit, 0);
-        vm.add_host_root(&function);
+        CompiledUnit* unit = vm.pack_compiled_unit(builder);
+        auto unit_root = vm.gc.root(unit);
+        vm.current_thread()->stack.push(vm.make_function(unit, 0));
     }
-
-    ~FibonacciVM() { vm.remove_host_root(&function); }
 
     std::int64_t run() {
         Stack& stack = vm.current_thread()->stack;
         const int function_slot = stack.size();
-        stack.push(function);
+        stack.push(stack.at(0));
         if (!vm.call(function_slot)) {
-            throw std::runtime_error(vm.current_thread()->error.c_str());
+            throw std::runtime_error(vm.current_thread()->error.trace_text());
         }
         const int result_slot = function_slot;
         if (!stack.at(result_slot).is_int()) {
@@ -122,7 +117,6 @@ public:
 
 private:
     VM vm;
-    Value function{Value::null()};
 };
 
 double measure(FibonacciVM& fibonacci) {
