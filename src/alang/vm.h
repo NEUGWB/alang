@@ -161,9 +161,9 @@ public:
 
     void define_global(std::string_view name, const Value& value);
 
-    int loadstring(std::string_view source, std::string_view source_name = {});
+    int loadstring(std::string_view source, std::string_view source_name = {}, bool include_debug_info = true);
 
-    int loadfile(std::string_view filename);
+    int loadfile(std::string_view filename, bool include_debug_info = true);
 
     // Save a compiled chunk closure, or load one without executing it.
     void save_bytecode_file(int chunk_slot, std::string_view filename);

@@ -236,14 +236,14 @@ void Runtime::release(const Value& value) noexcept { machine.release_host_value(
 
 void Runtime::release_all() noexcept { machine.release_all_host_values(); }
 
-Value Runtime::compile(std::string_view source, std::string_view source_name) {
+Value Runtime::compile(std::string_view source, std::string_view source_name, bool include_debug_info) {
     Thread& thread = *machine.current_thread();
     if (!idle()) {
         throw std::logic_error("runtime is already executing a call");
     }
     const int stack_size = thread.stack.size();
     try {
-        const int slot = machine.loadstring(source, source_name);
+        const int slot = machine.loadstring(source, source_name, include_debug_info);
         Value result = export_value(thread.stack.at(slot));
         thread.stack.truncate(stack_size);
         return result;
@@ -253,14 +253,14 @@ Value Runtime::compile(std::string_view source, std::string_view source_name) {
     }
 }
 
-Value Runtime::loadfile(std::string_view filename) {
+Value Runtime::loadfile(std::string_view filename, bool include_debug_info) {
     Thread& thread = *machine.current_thread();
     if (!idle()) {
         throw std::logic_error("runtime is already executing a call");
     }
     const int stack_size = thread.stack.size();
     try {
-        const int slot = machine.loadfile(filename);
+        const int slot = machine.loadfile(filename, include_debug_info);
         Value result = export_value(thread.stack.at(slot));
         thread.stack.truncate(stack_size);
         return result;

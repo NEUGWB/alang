@@ -70,6 +70,33 @@ void test_bytecode_host_api() {
         assert(result && result.values().size() == 1 && result.values()[0].as_int() == 42);
     }
     std::filesystem::remove(path);
+
+    {
+        VM machine;
+        Runtime runtime(machine);
+        Value chunk = runtime.compile("var offset = 40; fun add(value) { return value + offset }; return add(2)",
+            "<no-debug-host-test>", false);
+        const CompiledUnit* unit = chunk.as_closure()->unit;
+        assert(unit->function_prototype_count == 2);
+        for (std::size_t i = 0; i < unit->function_prototype_count; ++i) {
+            const RuntimeFunctionPrototype& function = unit->function_prototypes[i];
+            assert(function.line_count == 0 && function.local_count == 0);
+            assert(function.name[0] == '\0');
+            for (std::size_t j = 0; j < function.upvalue_count; ++j) {
+                assert(function.upvalues[j].name[0] == '\0');
+            }
+        }
+        runtime.save_bytecode_file(chunk, path.string());
+        CallResult result = runtime.call(chunk);
+        assert(result && result.values().size() == 1 && result.values()[0].as_int() == 42);
+    }
+    {
+        VM machine;
+        Runtime runtime(machine);
+        CallResult result = runtime.call(runtime.load_bytecode_file(path.string()));
+        assert(result && result.values().size() == 1 && result.values()[0].as_int() == 42);
+    }
+    std::filesystem::remove(path);
 }
 
 class TemporaryFile {

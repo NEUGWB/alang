@@ -30,6 +30,73 @@ alang::Value named = runtime.compile(source, "<generated-config>");
 alang::Value file = runtime.loadfile("scripts/main.al");
 ```
 
+嵌入模式默认只在内存中生成字节码，不会写出 `.alc` 文件。若不需要行号、局部变量表等调试信息，可将最后一个参数设为 `false`：
+
+```cpp
+alang::Value chunk = runtime.compile("return 40 + 2", "<host-code>", false);
+alang::CallResult result = runtime.call(chunk);
+// result.values()[0].as_int() == 42
+
+alang::Value file = runtime.loadfile("scripts/main.al", false);
+```
+
+`VM::loadstring(code, name, false)` 和 `VM::loadfile(path, false)` 也支持相同选项，但返回的是当前 Thread 上的栈槽。省略参数时仍生成调试信息。这里的“无调试信息”不是跳过字节码编译：VM 只能运行字节码，目前没有直接解释 AST 的执行路径。对已有 `.alc` 使用 `loadfile(path, false)` 不会剥离文件中的调试信息。细节见[字节码文件与加载](bytecode-file.md)。
+
+## 手写字节码：低层嵌入入口
+
+确实需要自行生成指令时，可以直接构造 `CompiledUnitBuilder`，打包为 GC 管理的 `CompiledUnit`，再创建并调用 chunk closure。下面的单元不经过 Parser/Compiler，也不写 `.alc` 文件：
+
+```cpp
+#include "alang/bytecode.h"
+#include "alang/compiled_unit.h"
+#include "alang/embed.h"
+#include "alang/vm.h"
+
+alang::VM machine;
+alang::Runtime runtime(machine);
+alang::CompiledUnitBuilder builder;
+auto& chunk_proto = builder.function_prototypes.front(); // 索引 0 是顶层 chunk
+chunk_proto.stack_size = 1;                              // 本例只使用 r0
+chunk_proto.code = {
+    alang::iLoadInt(0, 42),
+    alang::iReturnValue(0),
+};
+
+alang::CompiledUnit* unit = machine.pack_compiled_unit(builder);
+auto unit_root = machine.gc.root(unit); // make_function 可能触发 GC
+alang::Value chunk = runtime.root_value(machine.make_function(unit, 0));
+alang::CallResult result = runtime.call(chunk);
+// result && result.values().size() == 1 && result.values()[0].as_int() == 42
+```
+
+也可以完全不使用 `Runtime`，在上例的 `unit_root` 仍存活时直接走 VM 栈。用下面的代码替换上例创建 `chunk` 和调用它的两行：
+
+```cpp
+alang::Thread& thread = *machine.current_thread();
+const int base = thread.stack.size();
+thread.stack.push(machine.make_function(unit, 0));
+if (machine.call(base, 0)) {
+    const int result_count = thread.stack.size() - base;
+    // 本例 result_count == 1，返回值位于 thread.stack.at(base)。
+    thread.stack.truncate(base);
+} else {
+    const auto trace = thread.error.trace_text();
+    // 将 trace 交给宿主的日志或错误处理逻辑。
+    thread.stack.truncate(base);
+    thread.clear_error(); // 若准备继续使用此 Thread
+}
+```
+
+`VM::call(function_slot, nargs)` 要求函数在指定栈槽，紧随其后是 `nargs` 个实参；成功时该区域由实际返回值替换，可能是零个、一个或多个。它不会替宿主永久保活取出的返回值；若要在清理栈后继续持有 GC 值，先用 `runtime.root_value(value)` 或把值放进宿主自己维护的根。失败时可从当前 Thread 的 `error` 取得诊断；清理栈和清除错误由宿主负责。
+
+`FunctionPrototype` 保存指令、常量、形参数、变参标志、所需寄存器数，以及可选的调试信息。`function_prototypes[0]` 是入口；其他原型可由 `iMakeClosure` 引用。普通对象或类不必通过 Builder 创建，直接使用 `Runtime::create_class` 等宿主接口。若确实需要保存手写单元，顶层 closure 可传给 `runtime.save_bytecode_file(chunk, path)`；文件格式不接受指针值常量，也不保存已捕获的闭包实例。
+
+此接口面向可信的字节码生成器，而不是安全的任意字节码输入：`pack_compiled_unit` **不校验**指令或寄存器布局，编码工厂会按字段位宽掩码截断超范围参数；错误的指令可能读取未初始化寄存器或越界。须自行保证每个可达路径都正确返回、`stack_size` 覆盖使用的寄存器、原型/常量/跳转索引有效、闭包捕获描述符正确。`.alc` 加载器虽有布局校验，也不做完整的数据流证明。
+
+GC 保活分两段：Builder 不是 GC 对象，`pack_compiled_unit` 仅在**打包期间**临时追踪它；若构造 Builder 时放入 GC 管理的长字符串或对象，并在构造完成前继续进行可能触发 GC 的分配，宿主须先用 `machine.gc.root(value)` 保活它们。打包返回后，创建 closure 前须像示例那样保护 `unit`；长期保留返回的 `Value` 则用 `runtime.root_value`，不再使用时可调用 `runtime.release(chunk)`。若要让手写字节码成为稳定的公共嵌入接口，后续适合补 Builder 构造期的 RAII 根和公开的验证/打包入口；目前只建议在受控场景使用。
+
+## 脚本模块、调用结果与错误处理
+
 脚本的 `import('name.al')` 先查调用脚本所在目录，再按添加顺序查宿主目录，最后查可执行文件旁的 `modules`。不隐式查进程 cwd。它原样返回 chunk 的零个或多个值，按规范化文件路径缓存整组结果；没有返回值的模块也只执行一次。宿主可以在运行脚本前配置同一个 VM：
 
 ```cpp

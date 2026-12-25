@@ -34,8 +34,10 @@ std::string ErrorObject::trace_text() const {
     std::string result;
     if (first_source != nullptr) {
         result += first_source->source.view();
-        result += ':';
-        result += std::to_string(first_source->line);
+        if (first_source->line != 0) {
+            result += ':';
+            result += std::to_string(first_source->line);
+        }
         result += ": ";
     }
     result += message();
@@ -56,8 +58,10 @@ std::string ErrorObject::trace_text() const {
         }
 
         result += frame.source.view();
-        result += ':';
-        result += std::to_string(frame.line);
+        if (frame.line != 0) {
+            result += ':';
+            result += std::to_string(frame.line);
+        }
         if (frame.kind == ErrorFrameKind::Chunk) {
             result += ": in chunk";
         } else if (frame.function.empty()) {

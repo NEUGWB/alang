@@ -34,7 +34,7 @@ private:
 
 class Compiler {
 public:
-    explicit Compiler(VM& vm) : vm(vm) {}
+    explicit Compiler(VM& vm, bool include_debug_info = true) : vm(vm), include_debug_info(include_debug_info) {}
 
     // 每次编译产生一个独立、无命名形参的变参 chunk closure，并将其压到 VM 栈顶。
     // 返回值是 closure 的绝对栈位置；Compiler 可以继续编译后续 chunk。
@@ -52,6 +52,8 @@ public:
     const std::vector<std::string>& repl_declarations() const noexcept { return new_repl_variables; }
 
 private:
+    bool include_debug_info;
+
     void compile_statement(const Statement& statement);
 
     void compile_statements(const StatementList& statements);

@@ -134,6 +134,63 @@ void test_bytecode_file(const std::filesystem::path& executable) {
     std::filesystem::remove(output);
 }
 
+void test_no_debug_info(const std::filesystem::path& executable) {
+    const std::filesystem::path source = script_path("bytecode.al");
+    const std::filesystem::path output =
+        std::filesystem::temp_directory_path() /
+        ("alang-no-debug-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".alc");
+    assert(run_process(executable, {"-o", output.string(), source.string()}, true).exit_code == 0);
+    const auto debug_size = std::filesystem::file_size(output);
+
+    const ProcessResult compiled =
+        run_process(executable, {"--no-debug-info", "-o", output.string(), source.string()}, true);
+    assert(compiled.exit_code == 0 && compiled.output.empty());
+    assert(std::filesystem::file_size(output) < debug_size);
+
+    const ProcessResult expected = run_process(executable, {source.string(), "roundtrip"}, true);
+    const ProcessResult direct =
+        run_process(executable, {"--no-debug-info", source.string(), "roundtrip"}, true);
+    const ProcessResult binary = run_process(executable, {output.string(), "roundtrip"}, true);
+    assert(expected.exit_code == 0 && direct.exit_code == 0 && binary.exit_code == 0);
+    assert(expected.output == binary.output);
+    // The script reads argv[2]; the extra CLI option shifts that position.
+    assert(direct.output == "shared module\n42\n" + source.string() + "\n");
+
+    const ProcessResult listing = run_process(executable, {"-s", output.string()}, true);
+    assert(listing.exit_code == 0);
+    assert(listing.output.find("name=<anonymous>") != std::string::npos);
+    assert(listing.output.find("line=0") != std::string::npos);
+    assert(listing.output.find("make_adder") == std::string::npos);
+
+    const ProcessResult direct_listing = run_process(executable, {"--no-debug-info", "-s", source.string()}, true);
+    assert(direct_listing.exit_code == 0);
+    assert(direct_listing.output.find("line=0") != std::string::npos);
+    assert(direct_listing.output.find("shared module\n") == std::string::npos);
+
+    const std::string code = "var offset = 40; fun add(value) { return value + offset }; print(add(2))";
+    const ProcessResult command = run_process(executable, {"--no-debug-info", "-c", code}, true);
+    assert(command.exit_code == 0 && command.output == "42\n");
+
+    const std::filesystem::path error_source = script_path("runtime_error.al");
+    const ProcessResult direct_error = run_process(executable, {"--no-debug-info", error_source.string()}, true);
+    assert(direct_error.exit_code != 0);
+    assert(direct_error.output.find("<unknown>: division by zero") != std::string::npos);
+    assert(direct_error.output.find("stack traceback:") != std::string::npos);
+    assert(direct_error.output.find(error_source.string()) == std::string::npos);
+
+    assert(run_process(executable, {"--no-debug-info", "-o", output.string(), error_source.string()}, true).exit_code ==
+           0);
+    const ProcessResult binary_error = run_process(executable, {output.string()}, true);
+    assert(binary_error.exit_code != 0);
+    assert(binary_error.output.find("<unknown>: division by zero") != std::string::npos);
+    assert(binary_error.output.find("stack traceback:") != std::string::npos);
+
+    const ProcessResult rejected = run_process(executable, {"--no-debug-info", output.string()}, true);
+    assert(rejected.exit_code != 0);
+    assert(rejected.output.find("requires source code") != std::string::npos);
+    std::filesystem::remove(output);
+}
+
 void test_usage_errors(const std::filesystem::path& executable) {
     ProcessResult result = run_process(executable, {"-c"}, true);
     assert(result.exit_code != 0);
@@ -329,6 +386,7 @@ int main(int argc, char* argv[]) {
     test_command(executable);
     test_disassembly(executable);
     test_bytecode_file(executable);
+    test_no_debug_info(executable);
     test_usage_errors(executable);
     test_repl(executable);
     test_debugger(executable);

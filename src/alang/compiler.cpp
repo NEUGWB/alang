@@ -353,11 +353,16 @@ int Compiler::add_string_constant(std::string_view value) {
 
 std::size_t Compiler::emit(Instruction instruction) {
     active_code().push_back(instruction);
-    active_prototype().lines.push_back(static_cast<std::uint32_t>(current_line));
+    if (include_debug_info) {
+        active_prototype().lines.push_back(static_cast<std::uint32_t>(current_line));
+    }
     return active_code().size() - 1;
 }
 
 void Compiler::record_local_debug_info(std::string_view name, int slot) {
+    if (!include_debug_info) {
+        return;
+    }
     const std::size_t scope_depth = active_context->scopes.size() - 1;
     if (scope_depth > std::numeric_limits<std::uint32_t>::max()) {
         throw CompileError("scope nesting is too deep for debug metadata");
@@ -517,7 +522,9 @@ int Compiler::add_upvalue(FunctionContext& context, bool from_local, int index, 
         throw CompileError("too many upvalues in function");
     }
     context.upvalues.push_back({from_local, static_cast<std::uint16_t>(index), {}});
-    context.upvalue_names.emplace_back(name);
+    if (include_debug_info) {
+        context.upvalue_names.emplace_back(name);
+    }
     return static_cast<int>(context.upvalues.size() - 1);
 }
 
@@ -1396,7 +1403,7 @@ std::size_t Compiler::compile_function_prototype(const std::vector<std::string>&
     const std::size_t prototype_index = active_unit->function_prototypes.size();
     active_unit->function_prototypes.emplace_back();
     FunctionPrototype& prototype = active_unit->function_prototypes.back();
-    if (!name.empty()) {
+    if (include_debug_info && !name.empty()) {
         prototype.name = vm.make_string_value(name);
     }
     prototype.arity = arity;
@@ -1426,8 +1433,10 @@ std::size_t Compiler::compile_function_prototype(const std::vector<std::string>&
     active_context = outer;
     FunctionPrototype& completed = active_unit->function_prototypes[prototype_index];
     completed.upvalues = std::move(child.upvalues);
-    for (std::size_t i = 0; i < completed.upvalues.size(); ++i) {
-        completed.upvalues[i].name = vm.make_string_value(child.upvalue_names[i]);
+    if (include_debug_info) {
+        for (std::size_t i = 0; i < completed.upvalues.size(); ++i) {
+            completed.upvalues[i].name = vm.make_string_value(child.upvalue_names[i]);
+        }
     }
     completed.stack_size = static_cast<std::size_t>(child.max_register_top);
     return prototype_index;

@@ -30,6 +30,8 @@ alang 是一个使用 C++17 实现的实验性动态脚本语言。目前包含�
 .\build\alang.exe -s -c "print('compiled but not executed')"
 .\build\alang.exe -d path\to\program.al
 .\build\alang.exe -o path\to\program.alc path\to\program.al
+.\build\alang.exe --no-debug-info -o path\to\program.alc path\to\program.al
+.\build\alang.exe --no-debug-info path\to\program.al
 .\build\alang.exe path\to\program.alc arg1 arg2
 .\build\alang.exe -s path\to\program.alc
 ```

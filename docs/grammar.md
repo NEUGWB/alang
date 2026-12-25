@@ -949,8 +949,10 @@ VS Code 的 `C/C++: 构建 alang 库` 任务会先把核心 `.cpp`（包括 `gc.
 
 ```text
 alang
-alang [-d | -s] <file> [arguments...]
-alang [-d | -s] -c <code> [arguments...]
+alang [--no-debug-info] [-d | -s] <file> [arguments...]
+alang [--no-debug-info] [-d | -s] -c <code> [arguments...]
+alang [--no-debug-info] -o <output.alc> <source.al>
+alang [--no-debug-info] -o <output.alc> -c <code>
 ```
 
 不带参数时进入 REPL。每次完成的输入仍编译成独立 chunk 和 `CompiledUnit`，source name 依次为 `<repl:1>`、`<repl:2>` 等。直接位于输入最外层的 `var`、命名函数和 Class 声明不使用短命的 chunk local，而是写入该 REPL 独有的普通字段环境对象；后续输入按“local → upvalue → REPL 环境 → VM global”解析名称，赋值也可更新 REPL 变量。块内声明和函数 local 仍遵循普通词法作用域。嵌套函数通过闭包捕获环境对象，因此跨输入定义的递归函数、Class method 和闭包都能读取并更新持久变量。环境不是 VM global，不会覆盖或修改嵌入宿主注册的 global；用 `var print = ...` 声明的 REPL 变量只在该 REPL 内遮蔽 `print`。

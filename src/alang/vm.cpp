@@ -73,16 +73,19 @@ bool source_location(const CompiledUnit* unit, std::size_t function, int instruc
 
 bool append_error_source_frame(
     VM& vm, ErrorObject& error, const CompiledUnit* unit, std::size_t function, int instruction) {
-    SourceLocation location;
-    if (!source_location(unit, function, instruction, location)) {
+    if (unit == nullptr || function >= unit->function_prototype_count || unit->source_name[0] == '\0') {
         return false;
     }
+    SourceLocation location;
+    const bool has_location = source_location(unit, function, instruction, location);
     ErrorFrame frame;
     frame.kind = function == 0 ? ErrorFrameKind::Chunk : ErrorFrameKind::Function;
-    frame.source = vm.make_string_value(unit->source_name);
+    frame.source = vm.make_string_value(has_location ? location.source : std::string_view("<unknown>"));
     auto source_root = vm.gc.root(frame.source.as_value());
-    frame.function = vm.make_string_value(unit->function_prototypes[function].name);
-    frame.line = location.line;
+    if (has_location) {
+        frame.function = vm.make_string_value(unit->function_prototypes[function].name);
+        frame.line = location.line;
+    }
     frame.function_index = static_cast<std::uint32_t>(function);
     error.append_frame(frame);
     return true;
@@ -100,10 +103,6 @@ void append_error_c_function_frame(ErrorObject& error, const ClosureObject* clos
 
 bool append_error_source_frame(VM& vm, ErrorObject& error, const ClosureObject* closure, int instruction) {
     return closure != nullptr && append_error_source_frame(vm, error, closure->unit, closure->function, instruction);
-}
-
-bool source_location(const ClosureObject* closure, int instruction, SourceLocation& result) {
-    return closure != nullptr && source_location(closure->unit, closure->function, instruction, result);
 }
 
 const Value* dynamic_object_metamethod(const Value& value, MetaMethod method) noexcept {
@@ -604,7 +603,7 @@ void VM::define_global(std::string_view name, const Value& value) {
     set_value_field(globals, global_name, rooted_value);
 }
 
-int VM::loadstring(std::string_view source, std::string_view source_name) {
+int VM::loadstring(std::string_view source, std::string_view source_name, bool include_debug_info) {
     std::string generated_name;
     if (source_name.empty()) {
         generated_name = "<dostring:" + std::to_string(next_string_source++) + ">";
@@ -612,14 +611,14 @@ int VM::loadstring(std::string_view source, std::string_view source_name) {
     }
     try {
         StatementList statements = Parser(source).parse_program();
-        Compiler compiler(*this);
+        Compiler compiler(*this, include_debug_info);
         return compiler.compile(statements, source_name);
     } catch (const ParseError& error) {
         throw ParseError(source_name, error.line(), error.column(), error.message(), error.incomplete());
     }
 }
 
-int VM::loadfile(std::string_view filename) {
+int VM::loadfile(std::string_view filename, bool include_debug_info) {
     if (filename.find('\0') != std::string_view::npos) {
         throw std::runtime_error("file name contains a null byte");
     }
@@ -655,7 +654,7 @@ int VM::loadfile(std::string_view filename) {
     if (std::fclose(input) != 0) {
         throw std::runtime_error("cannot close file '" + path + "'");
     }
-    return loadstring(source, path);
+    return loadstring(source, path, include_debug_info);
 }
 
 ErrorObject* VM::make_error(std::string_view message) {
