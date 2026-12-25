@@ -1,4 +1,4 @@
--- Lua 5.5 reference workloads for benchmark_workloads.cpp.
+-- Lua 5.5 reference workloads for benchmark_workloads.al.
 -- Each function starts from fresh local state. Compilation and output are not timed.
 
 local function integer_loop()

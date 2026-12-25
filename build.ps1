@@ -18,6 +18,7 @@ param(
         "current",
         "library",
         "alang",
+        "alang-release",
         "library-release",
         "test-value",
         "test-vm",
@@ -28,7 +29,6 @@ param(
         "test-cli",
         "benchmark-fibonacci",
         "benchmark-fibonacci-immediates",
-        "benchmark-workloads",
         "benchmark-value-payload",
         "all-tests"
     )]
@@ -187,21 +187,26 @@ function Build-Library {
 }
 
 function Build-Alang {
-    if ($builtTargets.ContainsKey("alang")) {
+    param([switch]$Release)
+
+    $key = if ($Release) { "alang-release" } else { "alang" }
+    if ($builtTargets.ContainsKey($key)) {
         return
     }
 
-    Build-Library
-    $arguments = @(Get-CommonCompilerArguments)
+    Build-Library -Release:$Release
+    $arguments = @(Get-CommonCompilerArguments -Release:$Release)
+    $executable = if ($Release) { "alang_release.exe" } else { "alang.exe" }
+    $library = if ($Release) { "alang_release.lib" } else { "alang.lib" }
     $arguments += @(
-        "/Fdalang.pdb",
-        "/Fealang.exe",
+        "/Fd$($key.Replace('-', '_')).pdb",
+        "/Fe$executable",
         (Join-Path $sourceRoot "al\main.cpp"),
         (Join-Path $sourceRoot "al\repl.cpp"),
-        "alang.lib"
+        $library
     )
     Invoke-Native "cl.exe" $arguments
-    $builtTargets["alang"] = $true
+    $builtTargets[$key] = $true
 }
 
 function Build-Test {
@@ -252,17 +257,6 @@ function Build-BenchmarkFibonacciImmediates {
     Invoke-Native "cl.exe" $arguments
 }
 
-function Build-BenchmarkWorkloads {
-    Build-Library -Release
-    $arguments = @(Get-CommonCompilerArguments -Release)
-    $arguments += @(
-        "/Febenchmark_workloads.exe",
-        (Join-Path $projectRoot "benchmarks\benchmark_workloads.cpp"),
-        "alang_release.lib"
-    )
-    Invoke-Native "cl.exe" $arguments
-}
-
 function Build-BenchmarkValuePayload {
     $arguments = @(Get-CommonCompilerArguments -Release)
     $arguments += @(
@@ -291,6 +285,7 @@ try {
         }
         "library" { Build-Library }
         "alang" { Build-Alang }
+        "alang-release" { Build-Alang -Release }
         "library-release" { Build-Library -Release }
         "test-value" { Build-Test "value" }
         "test-vm" { Build-Test "vm" }
@@ -301,7 +296,6 @@ try {
         "test-cli" { Build-Test "cli" }
         "benchmark-fibonacci" { Build-BenchmarkFibonacci }
         "benchmark-fibonacci-immediates" { Build-BenchmarkFibonacciImmediates }
-        "benchmark-workloads" { Build-BenchmarkWorkloads }
         "benchmark-value-payload" { Build-BenchmarkValuePayload }
         "all-tests" {
             Build-Test "value"

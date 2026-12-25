@@ -8,6 +8,7 @@ alang 是一个使用 C++17 实现的实验性动态脚本语言。目前包含�
 
 ```powershell
 .\build.ps1 -Target alang
+.\build.ps1 -Target alang-release
 .\build.ps1 -Target all-tests
 ```
 
@@ -20,7 +21,7 @@ alang 是一个使用 C++17 实现的实验性动态脚本语言。目前包含�
 
 `all-tests` 只构建测试及解释器，不自动运行测试。构建、测试命令及指针长度变化的影响见 [32 位构建与兼容性检查](docs/x86-build.md)。
 
-生成的解释器位于 `build/alang.exe`：
+默认的 Debug 解释器位于 `build/alang.exe`；`-Target alang-release` 另外生成优化过的 `build/alang_release.exe`，不会覆盖 Debug 版：
 
 ```powershell
 .\build\alang.exe
