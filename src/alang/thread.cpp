@@ -7,6 +7,12 @@
 
 namespace alang {
 
+Thread::Thread(VM* owner, ClassObject* class_value, ClosureObject* closure, ThreadState initial_state)
+    : ObjectInstance(class_value), owner(owner), closure(closure), state(initial_state) {
+    fields.bind(owner->gc, this);
+    set_state(initial_state);
+}
+
 void Thread::trace(GarbageCollector& collector) {
     ObjectInstance::trace(collector);
     collector.mark(error.get());

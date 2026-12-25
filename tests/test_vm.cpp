@@ -610,7 +610,7 @@ static void test_thread_object_is_owned_by_reachable_value() {
     vm.main_thread->stack.push(Value::from_instance(thread));
 
     vm.gc.collect();
-    assert(vm.gc.object_count() == baseline + 2); // CFunction closure and Thread
+    assert(vm.gc.object_count() == baseline + 3); // CFunction closure, Thread and its field buckets
     assert(dynamic_cast<Thread*>(vm.main_thread->stack.at(0).as_instance()) == thread);
 
     vm.main_thread->stack.truncate(0);

@@ -69,10 +69,7 @@ struct Thread final : ObjectInstance {
     bool yield_varargs{false};
 
     Thread(VM* owner, ClassObject* class_value, ClosureObject* closure = nullptr,
-        ThreadState initial_state = ThreadState::Ready)
-        : ObjectInstance(class_value), owner(owner), closure(closure), state(initial_state) {
-        set_state(initial_state);
-    }
+        ThreadState initial_state = ThreadState::Ready);
 
     void trace(GarbageCollector& collector) override;
 

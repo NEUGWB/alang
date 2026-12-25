@@ -201,10 +201,7 @@ void GarbageCollector::mark(Object* object) {
 }
 
 void GarbageCollector::mark(const ValueFields& fields) {
-    for (const auto& field : fields) {
-        mark(field.first);
-        mark(field.second);
-    }
+    fields.trace(*this);
 }
 
 void GarbageCollector::trace_roots() {

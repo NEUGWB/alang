@@ -101,6 +101,7 @@ private:
 
     template <typename T> T* track(T* object, std::size_t allocation_size) {
         object->gc_size = allocation_size;
+        object->bind_gc(*this);
         if constexpr (std::is_base_of<GCLinkedObject, T>::value) {
             link_object(object);
         } else {

@@ -18,6 +18,39 @@ std::size_t combine_hash(std::size_t type, std::size_t payload) noexcept {
 
 std::size_t key_type_hash(ValueType type) noexcept { return std::hash<std::uint8_t>{}(value_type_bits(type)); }
 
+// Hash the meaningful payload as one normalized 64-bit word. In particular,
+// pointers are zero-extended on x86 rather than reading unused payload bytes.
+std::uint64_t key_payload(const Value& value) noexcept {
+    switch (value.type) {
+        case ValueType::Null:
+            return 0;
+        case ValueType::Bool:
+            return value.as_bool() ? 1 : 0;
+        case ValueType::Int:
+            return static_cast<std::uint64_t>(value.as_int());
+        case ValueType::Float: {
+            const double number = value.as_float();
+            if (std::isnan(number)) {
+                return 0x7ff8000000000000ULL;
+            }
+            const double normalized = number == 0.0 ? 0.0 : number;
+            std::uint64_t bits;
+            std::memcpy(&bits, &normalized, sizeof(bits));
+            return bits;
+        }
+        case ValueType::Function:
+        case ValueType::CFunction:
+        case ValueType::Class:
+        case ValueType::Object:
+        case ValueType::PlainObject:
+            return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(value.as_object()));
+        case ValueType::ShortString:
+        case ValueType::String:
+            break;
+    }
+    return 0;
+}
+
 const char* const METAMETHOD_NAMES[] = {
     CALL_METAMETHOD_NAME,
     ITER_METAMETHOD_NAME,
@@ -80,35 +113,14 @@ std::size_t ValueHash::operator()(const Value& value) const noexcept {
     // Short and heap strings deliberately share one type discriminator so
     // equal text always hashes identically.
     if (value.is_string()) {
-        return combine_hash(key_type_hash(ValueType::String), std::hash<std::string_view>{}(value.as_string_view()));
+        return operator()(value.as_string_view());
     }
 
-    const std::size_t type = key_type_hash(value.type);
-    switch (value.type) {
-        case ValueType::Null:
-            return type;
-        case ValueType::Bool:
-            return combine_hash(type, std::hash<bool>{}(value.as_bool()));
-        case ValueType::Int:
-            return combine_hash(type, std::hash<std::int64_t>{}(value.as_int()));
-        case ValueType::Float: {
-            const double number = value.as_float();
-            // All NaNs are one stable key class. std::hash<double> already
-            // guarantees the same result for +0.0 and -0.0.
-            const std::size_t payload = std::isnan(number) ? std::size_t{0x7ff80000U} : std::hash<double>{}(number);
-            return combine_hash(type, payload);
-        }
-        case ValueType::Function:
-        case ValueType::CFunction:
-        case ValueType::Class:
-        case ValueType::Object:
-        case ValueType::PlainObject:
-            return combine_hash(type, std::hash<Object*>{}(value.as_object()));
-        case ValueType::ShortString:
-        case ValueType::String:
-            break;
-    }
-    return type;
+    return combine_hash(key_type_hash(value.type), std::hash<std::uint64_t>{}(key_payload(value)));
+}
+
+std::size_t ValueHash::operator()(std::string_view value) const noexcept {
+    return combine_hash(key_type_hash(ValueType::String), std::hash<std::string_view>{}(value));
 }
 
 bool ValueEqual::operator()(const Value& left, const Value& right) const noexcept {
@@ -261,29 +273,17 @@ void ClosureObject::trace(GarbageCollector& collector) {
 }
 
 Value* find_value_field(ValueFields& fields, std::string_view name) {
-    for (auto& field : fields) {
-        if (field.first.is_string() && field.first.as_string_view() == name) {
-            return &field.second;
-        }
-    }
-    return nullptr;
+    ValueMapEntry* found = fields.find(name);
+    return found == nullptr ? nullptr : &found->second;
 }
 
 const Value* find_value_field(const ValueFields& fields, std::string_view name) {
-    for (const auto& field : fields) {
-        if (field.first.is_string() && field.first.as_string_view() == name) {
-            return &field.second;
-        }
-    }
-    return nullptr;
+    const ValueMapEntry* found = fields.find(name);
+    return found == nullptr ? nullptr : &found->second;
 }
 
 void set_value_field(ValueFields& fields, const Value& key, const Value& value) {
-    if (Value* field = find_value_field(fields, key)) {
-        *field = value;
-        return;
-    }
-    fields.emplace(key, value);
+    fields.set(key, value);
 }
 
 const char* type_name(ValueType t) noexcept {
@@ -316,10 +316,7 @@ void ClassObject::trace(GarbageCollector& collector) {
     FieldObject::trace(collector);
     collector.mark(class_name);
     collector.mark(base);
-    for (auto& method : methods) {
-        collector.mark(method.first);
-        collector.mark(method.second);
-    }
+    collector.mark(methods);
 }
 
 bool ClassObject::set_base(ClassObject* value) noexcept {
@@ -350,17 +347,14 @@ bool ClassObject::can_use_new() const noexcept {
 
 void ClassObject::set_method(const StringValue& name, ClosureObject* closure) {
     assert(closure != nullptr);
-    const auto result = methods.emplace(name, closure);
-    if (!result.second) {
-        result.first->second = closure;
-    }
+    methods.set(name.as_value(), Value::from_function(closure));
 }
 
 ClosureObject* ClassObject::find_method(const StringValue& name) const {
     for (const ClassObject* current = this; current != nullptr; current = current->base) {
-        const auto found = current->methods.find(name);
-        if (found != current->methods.end()) {
-            return found->second;
+        const ValueMapEntry* found = current->methods.find(name.as_value());
+        if (found != nullptr) {
+            return found->second.as_closure();
         }
     }
     return nullptr;
@@ -368,10 +362,8 @@ ClosureObject* ClassObject::find_method(const StringValue& name) const {
 
 ClosureObject* ClassObject::find_method(std::string_view name) const {
     for (const ClassObject* current = this; current != nullptr; current = current->base) {
-        for (const auto& method : current->methods) {
-            if (method.first == name) {
-                return method.second;
-            }
+        if (const ValueMapEntry* found = current->methods.find(name)) {
+            return found->second.as_closure();
         }
     }
     return nullptr;
@@ -383,9 +375,9 @@ bool ClassObject::find_class_member(const StringValue& name, Value& result) cons
             result = *field;
             return true;
         }
-        const auto method = current->methods.find(name);
-        if (method != current->methods.end()) {
-            result = Value::from_function(method->second);
+        const ValueMapEntry* method = current->methods.find(name.as_value());
+        if (method != nullptr) {
+            result = method->second;
             return true;
         }
     }
@@ -398,11 +390,9 @@ bool ClassObject::find_class_member(std::string_view name, Value& result) const 
             result = *field;
             return true;
         }
-        for (const auto& method : current->methods) {
-            if (method.first == name) {
-                result = Value::from_function(method.second);
-                return true;
-            }
+        if (const ValueMapEntry* method = current->methods.find(name)) {
+            result = method->second;
+            return true;
         }
     }
     return false;

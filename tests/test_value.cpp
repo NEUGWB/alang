@@ -1,4 +1,5 @@
 #include "alang/vm.h"
+#include "alang/slot_buffer_object.h"
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -171,6 +172,103 @@ static void test_gc_slot_buffers() {
     }
 }
 
+static void test_value_map() {
+    VM vm;
+    PlainObject* object = vm.allocate<PlainObject>();
+    auto object_root = vm.gc.root(object);
+    assert(object->fields.empty());
+    assert(object->fields.storage() == nullptr);
+
+    object->set_field(vm.make_string("alpha"), Value(1));
+    auto* first_storage = object->fields.storage();
+    assert(first_storage != nullptr && vm.gc.owns(first_storage));
+    const Value heap_alpha = Value::from_string(vm.allocate_extra<StringObject>(5, std::string_view("alpha")));
+    assert(object->find_field(heap_alpha)->as_int() == 1);
+    object->set_field(heap_alpha, Value(2));
+    assert(object->fields.size() == 1);
+    assert(object->find_field("alpha")->as_int() == 2);
+
+    object->set_field(Value(true), Value(3));
+    object->set_field(Value(1), Value(4));
+    object->set_field(Value(1.0), Value(5));
+    object->set_field(Value(0.0), Value(6));
+    object->set_field(Value(-0.0), Value(7));
+    const Value nan1(std::numeric_limits<double>::quiet_NaN());
+    const Value nan2(std::numeric_limits<double>::signaling_NaN());
+    object->set_field(nan1, Value(8));
+    assert(object->fields.size() == 6);
+    assert(object->find_field(Value(true))->as_int() == 3);
+    assert(object->find_field(Value(1))->as_int() == 4);
+    assert(object->find_field(Value(1.0))->as_int() == 5);
+    assert(object->find_field(Value(0.0))->as_int() == 7);
+    assert(object->find_field(nan2)->as_int() == 8);
+
+    // Force collection while a new key and value are only held by the caller.
+    for (int i = 0; i < 377; ++i) {
+        object->set_field(Value(i + 100), Value(i));
+    }
+    const Value long_key = vm.make_string("a long key that must be rooted during map growth");
+    Value long_value = Value::null();
+    {
+        auto key_root = vm.gc.root(long_key);
+        long_value = vm.make_string("a long value that must be rooted during map growth");
+    }
+    vm.gc.set_next_collection(0);
+    object->set_field(long_key, long_value);
+    vm.gc.collect();
+    assert(!vm.gc.owns(first_storage));
+    assert(object->find_field(long_key)->as_string_view() == long_value.as_string_view());
+    for (int i = 0; i < 377; ++i) {
+        assert(object->find_field(Value(i + 100))->as_int() == i);
+    }
+    for (int i = 0; i < 377; i += 2) {
+        assert(object->erase_field(Value(i + 100)));
+    }
+    for (int i = 0; i < 377; ++i) {
+        const Value* field = object->find_field(Value(i + 100));
+        assert(i % 2 == 0 ? field == nullptr : field != nullptr && field->as_int() == i);
+    }
+    for (int i = 0; i < 128; ++i) {
+        object->set_field(Value(i + 1000), Value(i + 1000));
+    }
+    std::size_t visited = 0;
+    for (const auto& entry : object->fields) {
+        assert(entry.state == 1);
+        ++visited;
+    }
+    assert(visited == object->fields.size());
+
+    PlainObject* other = vm.allocate<PlainObject>();
+    auto other_root = vm.gc.root(other);
+    object->set_field(Value::from_plain_object(other), Value(7));
+    assert(object->find_field(Value::from_plain_object(other))->as_int() == 7);
+    assert(object->find_field(Value::from_plain_object(object)) == nullptr);
+    vm.gc.collect();
+    assert(vm.gc.owns(other));
+
+    PlainObject* tombstones = vm.allocate<PlainObject>();
+    auto tombstones_root = vm.gc.root(tombstones);
+    for (int i = 0; i < 5; ++i) {
+        tombstones->set_field(Value(i), Value(i));
+    }
+    assert(tombstones->fields.storage()->capacity == 8);
+    for (int i = 0; i < 5; ++i) {
+        assert(tombstones->erase_field(Value(i)));
+    }
+    tombstones->set_field(Value(1000), Value(42));
+    assert(tombstones->fields.storage()->capacity == 8);
+    assert(tombstones->find_field(Value(1000))->as_int() == 42);
+
+    PlainObject* aliases = vm.allocate<PlainObject>();
+    auto aliases_root = vm.gc.root(aliases);
+    for (int i = 0; i < 5; ++i) {
+        aliases->set_field(Value(i), Value(i + 10));
+    }
+    const Value& existing_value = *aliases->find_field(Value(2));
+    aliases->set_field(Value(100), existing_value); // Growth invalidates the source bucket.
+    assert(aliases->find_field(Value(100))->as_int() == 12);
+}
+
 static void print_layout() {
     printf("sizeof(void*) = %zu, sizeof(size_t) = %zu, sizeof(CFunction) = %zu\n", sizeof(void*), sizeof(std::size_t),
         sizeof(CFunction));
@@ -232,6 +330,7 @@ int main() {
     test_pointer_width_storage();
     test_gc_allocation_lifetime();
     test_gc_slot_buffers();
+    test_value_map();
 
     VM vm;
     // ---- 基本值；Function 指向 GC 管理的闭包对象 ----
@@ -429,9 +528,9 @@ int main() {
         gc_vm.gc.set_next_collection(0);
         ObjectInstance* cycle_instance = gc_vm.allocate<ObjectInstance>(cycle_class);
         cycle_class->set_field("instance", Value::from_instance(cycle_instance));
-        assert(gc_vm.gc.object_count() == permanent_roots + 2);
+        assert(gc_vm.gc.object_count() == permanent_roots + 3); // class, instance, field buckets
         gc_vm.gc.collect();
-        assert(gc_vm.gc.object_count() == permanent_roots + 2);
+        assert(gc_vm.gc.object_count() == permanent_roots + 3);
     }
     gc_vm.gc.collect();
     assert(gc_vm.gc.object_count() == permanent_roots);
@@ -443,7 +542,7 @@ int main() {
     {
         auto plain_root = plain_gc_vm.gc.root(cyclic_plain);
         plain_gc_vm.gc.collect();
-        assert(plain_gc_vm.gc.object_count() == plain_permanent_roots + 1);
+        assert(plain_gc_vm.gc.object_count() == plain_permanent_roots + 2);
     }
     plain_gc_vm.gc.collect();
     assert(plain_gc_vm.gc.object_count() == plain_permanent_roots);
@@ -456,7 +555,7 @@ int main() {
     {
         auto owner_root = key_gc_vm.gc.root(key_owner);
         key_gc_vm.gc.collect();
-        assert(key_gc_vm.gc.object_count() == key_permanent_roots + 2);
+        assert(key_gc_vm.gc.object_count() == key_permanent_roots + 3);
     }
     key_gc_vm.gc.collect();
     assert(key_gc_vm.gc.object_count() == key_permanent_roots);

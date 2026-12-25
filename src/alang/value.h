@@ -4,12 +4,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <new>
 #include <string_view>
-#include <unordered_map>
 #include <utility>
-#include <vector>
 
 namespace alang {
 
@@ -26,6 +25,7 @@ struct ObjectInstance;
 struct PlainObject;
 class StringValue;
 template <typename T, int MinimumCapacity> class SlotBuffer;
+template <typename T> struct SlotBufferObject;
 
 using CFunction = int (*)(VM& vm);
 
@@ -96,6 +96,7 @@ struct Object {
     Object& operator=(const Object&) = delete;
 
     virtual void trace(GarbageCollector&) {}
+    virtual void bind_gc(GarbageCollector&) {}
     virtual GCLinkedObject* as_linked_object() noexcept { return nullptr; }
 };
 
@@ -325,24 +326,95 @@ private:
     Value value;
 };
 
-struct StringValueHash {
-    std::size_t operator()(const StringValue& value) const noexcept {
-        return std::hash<std::string_view>{}(value.view());
-    }
-};
-
 // Field keys use value identity without invoking script metamethods. Primitive
 // values are compared by type and value, strings by contents, and GC objects
 // by their tagged pointer identity.
 struct ValueHash {
     std::size_t operator()(const Value& value) const noexcept;
+    std::size_t operator()(std::string_view value) const noexcept;
 };
 
 struct ValueEqual {
     bool operator()(const Value& left, const Value& right) const noexcept;
 };
 
-using ValueFields = std::unordered_map<Value, Value, ValueHash, ValueEqual>;
+// Open-addressed runtime table. Bucket storage is a GC-managed linked buffer;
+// the containing VM or FieldObject traces that buffer.
+struct ValueMapEntry {
+    Value first{Value::null()};
+    Value second{Value::null()};
+    std::uint8_t state{0}; // 0 empty, 1 occupied, 2 deleted
+};
+
+class ValueMap {
+public:
+    class Iterator {
+    public:
+        using value_type = ValueMapEntry;
+        using reference = const ValueMapEntry&;
+        using pointer = const ValueMapEntry*;
+        using difference_type = std::ptrdiff_t;
+        using iterator_category = std::forward_iterator_tag;
+
+        Iterator(const ValueMapEntry* current, const ValueMapEntry* end) noexcept : current(current), last(end) {
+            skip();
+        }
+        reference operator*() const noexcept { return *current; }
+        pointer operator->() const noexcept { return current; }
+        Iterator& operator++() noexcept {
+            ++current;
+            skip();
+            return *this;
+        }
+        bool operator==(const Iterator& other) const noexcept { return current == other.current; }
+        bool operator!=(const Iterator& other) const noexcept { return !(*this == other); }
+
+    private:
+        void skip() noexcept {
+            while (current != last && current->state != 1) {
+                ++current;
+            }
+        }
+        const ValueMapEntry* current;
+        const ValueMapEntry* last;
+    };
+
+    ValueMap() noexcept = default;
+    explicit ValueMap(GarbageCollector& collector) noexcept : collector(&collector) {}
+    ValueMap(const ValueMap&) = delete;
+    ValueMap& operator=(const ValueMap&) = delete;
+
+    void bind(GarbageCollector& source, Object* source_owner) noexcept {
+        collector = &source;
+        owner = source_owner;
+    }
+    std::size_t size() const noexcept { return count; }
+    bool empty() const noexcept { return count == 0; }
+    ValueMapEntry* find(const Value& key) noexcept;
+    const ValueMapEntry* find(const Value& key) const noexcept;
+    ValueMapEntry* find(std::string_view key) noexcept;
+    const ValueMapEntry* find(std::string_view key) const noexcept;
+    void set(const Value& key, const Value& value);
+    std::size_t erase(const Value& key) noexcept;
+    Iterator begin() const noexcept;
+    Iterator end() const noexcept;
+    void trace(GarbageCollector& destination) const;
+    SlotBufferObject<ValueMapEntry>* storage() const noexcept { return buckets; }
+
+private:
+    void rehash(std::size_t capacity);
+    std::size_t find_slot(const Value& key) const noexcept;
+    ValueMapEntry* data() const noexcept;
+    std::size_t capacity() const noexcept;
+
+    GarbageCollector* collector{nullptr};
+    Object* owner{nullptr};
+    SlotBufferObject<ValueMapEntry>* buckets{nullptr};
+    std::size_t count{0};
+    std::size_t used{0};
+};
+
+using ValueFields = ValueMap;
 
 enum class MetaMethod : std::uint8_t {
     Call,
@@ -403,13 +475,13 @@ constexpr std::uint32_t metamethod_mask(MetaMethod method) noexcept {
 static_assert(static_cast<std::uint8_t>(MetaMethod::Count) <= 32, "metamethod absence cache must fit in 32 bits");
 
 inline Value* find_value_field(ValueFields& fields, const Value& key) {
-    const auto found = fields.find(key);
-    return found == fields.end() ? nullptr : &found->second;
+    ValueMapEntry* found = fields.find(key);
+    return found == nullptr ? nullptr : &found->second;
 }
 
 inline const Value* find_value_field(const ValueFields& fields, const Value& key) {
-    const auto found = fields.find(key);
-    return found == fields.end() ? nullptr : &found->second;
+    const ValueMapEntry* found = fields.find(key);
+    return found == nullptr ? nullptr : &found->second;
 }
 
 inline Value* find_value_field(ValueFields& fields, const StringValue& name) {
@@ -434,6 +506,7 @@ struct FieldObject : Object {
     bool frozen{false};
     ValueFields fields;
 
+    void bind_gc(GarbageCollector& collector) override { fields.bind(collector, this); }
     void trace(GarbageCollector& collector) override;
 
     Value* find_field(const Value& key) { return find_value_field(fields, key); }
@@ -464,9 +537,13 @@ struct ClassObject : FieldObject {
     StringValue class_name;
     bool newable;
     ClassObject* base{nullptr};
-    std::unordered_map<StringValue, ClosureObject*, StringValueHash> methods;
+    ValueMap methods;
 
     explicit ClassObject(StringValue name, bool can_use_new = true) : class_name(name), newable(can_use_new) {}
+    void bind_gc(GarbageCollector& collector) override {
+        FieldObject::bind_gc(collector);
+        methods.bind(collector, this);
+    }
     void trace(GarbageCollector& collector) override;
 
     bool set_base(ClassObject* value) noexcept;

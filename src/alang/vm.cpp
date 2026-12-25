@@ -533,7 +533,7 @@ int builtin_call(VM& vm) {
     return 1;
 }
 
-VM::VM() : gc(*this) {
+VM::VM() : gc(*this), globals(gc) {
     register_types(*this);
     const StringValue thread_class_name = make_string_value(THREAD_GLOBAL_NAME);
     auto thread_class_name_root = gc.root(thread_class_name.as_value());

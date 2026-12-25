@@ -102,20 +102,21 @@
 - **寄存器宽度：** 当前 8 位寄存器字段限制一个函数在任一时刻最多使用 256 个物理 local 槽。scope 和表达式复用已经避免槽数随源码长度单调增长；只有同时存活的具名 local、超大参数／结果区或深层右嵌套表达式触及限制时，再评估宽指令或编译期 spill，不提前扩大所有指令。
 - **分析与编辑器工具：** AST 静态类型检查、未使用变量、不可达代码、固定字段布局等优先作为 lint；其稳定名称解析和 source span 可继续供 LSP 的诊断、补全和跳转复用。语法高亮保持独立，不等待 LSP。
 - **语法与词法完善：** 可选的 `super` 只是 `Base.method(receiver, arguments)` 的便利语法；更多字符串转义、其他字符串字面量形式和前向声明按实际需求添加，不阻塞运行时主线。
-- **元方法查找优化（低优先级）：** 已知元方法名已经映射为紧凑 `MetaMethod` 枚举；每个 Object 和 Class 用一个 32 位位图缓存自身 field 表中不存在的元方法，写入对应字段时按位失效。实际定义仍以 `StringValue` 名称保存在现有 `std::unordered_map`，命中时仍会进行字符串哈希。只有 benchmark 证明命中查找成为热点后，才为实际定义元方法的 Class 建立按枚举排序的稀疏数组，以二分查找替代字符串哈希。该优化不改变字段表作为定义来源，也不得让未使用元方法的 Class 承担完整枚举数组。
+- **元方法查找优化（低优先级）：** 已知元方法名已经映射为紧凑 `MetaMethod` 枚举；每个 Object 和 Class 用一个 32 位位图缓存自身 field 表中不存在的元方法，写入对应字段时按位失效。实际定义仍以字符串键保存在运行时 `ValueMap`，命中时仍会进行字符串哈希。只有 benchmark 证明命中查找成为热点后，才为实际定义元方法的 Class 建立按枚举排序的稀疏数组，以二分查找替代字符串哈希。该优化不改变字段表作为定义来源，也不得让未使用元方法的 Class 承担完整枚举数组。
 
 ### STL 空容器成本与自有 hash map
 
-以下数据使用项目当前的 Visual Studio 2022 17.14.7、MSVC x64、C++17 构建参数实测。`sizeof` 只包含容器对象本身；堆分配字节数通过替换全局 `operator new` 统计，不包含宿主堆分配器自己的元数据和对齐损耗。这些数字不是 C++ 标准保证，升级 MSVC 或更换标准库后应重新测量。
+下表的 STL 数字是在引入 `ValueMap` 前，使用 Visual Studio 2022 17.14.7、MSVC x64、C++17 测得的历史基线。`sizeof` 只包含容器对象本身；堆分配字节数通过替换全局 `operator new` 统计，不包含分配器元数据和对齐损耗。`ValueMap` 数字为当前 x64 布局。
 
 | 容器 | `sizeof` | 默认构造时的堆分配 | 初始状态 |
 | --- | ---: | ---: | --- |
 | `std::vector<Value>` | 24 字节 | 0 次，0 字节 | `capacity == 0` |
-| `ValueFields` | 64 字节 | 2 次，共 176 字节 | 8 buckets |
-| Class method `std::unordered_map` | 64 字节 | 2 次，共 168 字节 | 8 buckets |
+| 旧 `ValueFields` (`std::unordered_map`) | 64 字节 | 2 次，共 176 字节 | 8 buckets |
+| 旧 Class method `std::unordered_map` | 64 字节 | 2 次，共 168 字节 | 8 buckets |
+| 当前 `ValueMap` | 40 字节 | 0 次 | 无 buckets；首次插入分配 8 个连续 bucket |
 
-空 `vector` 只初始化起点、终点和容量终点三个指针，构造成本很低。当前 MSVC 的空 `unordered_map` 会立即建立 bucket 存储和内部链表哨兵，因此即使永远不插入元素也会进行两次堆分配。一个同时内嵌空 fields 和 methods map 的 Class，仅这两个容器就占用 128 字节对象内存、至少 344 字节外部堆内存和 4 次堆分配；Object 自身的空 fields 也承担同类成本。
+空 `vector` 只初始化三个指针。旧 MSVC 空 `unordered_map` 会立即分配 bucket 存储和链表哨兵；现在 Class 的 fields/methods 均是空表不分配的 `ValueMap`。当前 x64 下 `sizeof(ClassObject)` 为 144 字节。
 
-未来可以项目自己的开放寻址 hash map 替换运行时长期保存的 `std::unordered_map`，优先覆盖 Class fields、Object fields 和 Class methods；这同样属于低优先级内存优化，不阻塞元方法协议实现。目标不是复刻 STL 接口，而是针对 VM 的固定需求提供紧凑容器：空表不分配堆内存，第一次插入才创建连续 bucket；删除使用 tombstone 或后移策略；fields 支持任意 `Value` key，同时为字符串查询提供 `std::string_view` 异构查找，避免为了查询创建临时 GC string；扩容时把 capacity 计入 GC 外部内存阈值；提供明确的 trace 遍历入口以标记 key、Value、Closure 和其他对象引用。当前代码不会跨表修改长期保存迭代器或元素指针，因此自有表不需要承诺 rehash 后的引用稳定性。
+`ValueMap` 已覆盖 Class/Object fields、Class methods 和 globals。它使用开放寻址与 tombstone，支持任意 `Value` 键及 `std::string_view` 异构查找；字符串按内容哈希和比较，其他类型以类型标签及规范化的 64 位有效载荷为哈希输入，对象按指针身份比较。浮点键保留原有语义：正负零相同，所有 NaN 视为同一键类。bucket 使用 GC 计费的 `SlotBufferObject`，扩容时旧缓冲区可立即释放，并追踪存活键和值。rehash 会使旧迭代器和字段指针失效。
 
-在自有 hash map 完成前，不通过组合出多种 `ClassObject` C++ 派生类型来减少空表开销；Class 可以在运行时增加静态字段、宿主 method 和元方法，保持单一且地址稳定的 `ClassObject` 更重要。若空容器内存先成为实际问题，可以把现有 fields 和 methods 临时改为惰性分配，但这只是过渡方案，最终仍由自有 hash map 统一解决空表、节点分配、缓存局部性和 GC 外部内存计量。
+编译器的短生命周期符号表、模块缓存及 Thread 的 open-upvalue 表暂保留各自的 `std::unordered_map`；它们的键和值模型不同，后续若有内存或性能证据再分别迁移。

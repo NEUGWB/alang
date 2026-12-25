@@ -22,6 +22,17 @@ template <> struct SlotBufferTrace<Value> {
     static void mark(GarbageCollector& collector, const Value& value) { collector.mark(value); }
 };
 
+template <> struct SlotBufferTrace<ValueMapEntry> {
+    static constexpr bool supported = true;
+
+    static void mark(GarbageCollector& collector, const ValueMapEntry& entry) {
+        if (entry.state == 1) {
+            collector.mark(entry.first);
+            collector.mark(entry.second);
+        }
+    }
+};
+
 // A fixed-capacity buffer whose entire allocation is charged to GC. Owners
 // replace it on growth or shrink and release the old buffer immediately;
 // only elements below size are live. Value buffers trace their elements,

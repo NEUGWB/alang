@@ -512,7 +512,7 @@ Lua 风格变参函数把整个形参列表写成 `...`，例如 `fun collect(..
 
 `new` 得到的 Object 起初没有任何字段。执行 `object.name = value` 时，字段不存在就动态添加，已经存在就覆盖；不同 Object 的字段表彼此独立。运行时不限制字段集合，类似 Python `__slots__` 的固定布局约束以后交给 lint 或静态分析实现，不进入当前运行时语义。字段可以与 Class method 同名，并优先于 method，因此赋值后会遮蔽该对象上的同名 method。
 
-Object 保存自己的 fields，并保留其最具体的 Class；fields 和 methods 都使用按名称索引的 `std::unordered_map`，methods 只保存在定义它的 Class 上，不复制到子类。方法按“当前 Class → 直接 base → 更高 base”的顺序查找，因此子类同名方法覆盖父类方法，未覆盖的方法由子类 Object 直接继承。固定参数 method 必须显式声明至少一个形参，第一个形参就是 receiver，名称不受限制；例如 `fun add(self, value)`。`object.add(value)` 动态分派后由 VM 自动形成参数序列 `[object, value]`，所以函数体中的 `self` 是实际的子类 Object。方法体与普通函数体使用完全相同的局部变量、arity、闭包捕获和编译规则，没有内建的 `this` 名称。
+Object 保存自己的 fields，并保留其最具体的 Class；fields 和 methods 都使用运行时 `ValueMap`，methods 只保存在定义它的 Class 上，不复制到子类。方法按“当前 Class → 直接 base → 更高 base”的顺序查找，因此子类同名方法覆盖父类方法，未覆盖的方法由子类 Object 直接继承。固定参数 method 必须显式声明至少一个形参，第一个形参就是 receiver，名称不受限制；例如 `fun add(self, value)`。`object.add(value)` 动态分派后由 VM 自动形成参数序列 `[object, value]`，所以函数体中的 `self` 是实际的子类 Object。方法体与普通函数体使用完全相同的局部变量、arity、闭包捕获和编译规则，没有内建的 `this` 名称。
 
 变参 method 写成 `fun method(...)`，此时 `...` 的第一个值一定是 VM 注入的 receiver，后面才是调用处写出的实参。例如 `object.method(1, 2)` 使 `var self, first, second = ...` 分别得到 `object`、`1`、`2`。固定形参与 `...` 仍不能混写。`...` 本身视为 method 的 receiver 参数，因此变参 method 不违反“至少一个参数”的要求。
 
@@ -528,7 +528,7 @@ Object 的 `+`、`-`、`*`、`/`、`//`、`%` 运算分别支持 `__add`、`__su
 
 二元位运算 `&`、`|`、`~`、`<<`、`>>` 分别支持 `__band`、`__bor`、`__bxor`、`__shl`、`__shr`，沿用算术元方法的左右对象查找顺序和原始参数顺序；两个操作数都是 Int 时直接执行内建位运算。一元 `+`、`-`、`~`、`!` 分别支持 `__pos`、`__neg`、`__bnot`、`__not`，只在操作数是 ObjectInstance 或纯字段对象时查找。前三者直接采用元方法的第一个返回值；`__not` 的第一个返回值还会按普通布尔转换规则规范化为 Bool。没有对应元方法时回退到原有的一元类型检查和对象真值规则。位运算与一元元方法同样不能 `yield`。
 
-当前元方法名称与普通成员名称一样使用 `StringValue`，并直接通过现有 `std::unordered_map` 查找；运行时只维护 32 位的“自身缺失”缓存，不维护整数槽或已命中函数地址缓存。将已知名称转换为整数枚举、再用按枚举排序的稀疏数组进行二分查找，只作为低优先级性能优化保留，不属于元方法语义的一部分。
+当前元方法名称与普通成员名称一样使用 `StringValue`，并直接通过运行时 `ValueMap` 查找；运行时只维护 32 位的“自身缺失”缓存，不维护整数槽或已命中函数地址缓存。将已知名称转换为整数枚举、再用按枚举排序的稀疏数组进行二分查找，只作为低优先级性能优化保留，不属于元方法语义的一部分。
 
 语言不计划增加独立的构造函数语法。`new ClassVariable` 后没有参数和括号，也不会自动调用名为 `init` 的方法；需要初始化时，用户显式执行 `object.init(arguments)`。未来如果确实需要让 `new` 自动执行初始化逻辑，应把它设计成普通元方法分派，因此构造行为只是元方法协议的一种应用，不成为另一套特殊规则。Class method 使用与普通函数相同的 `ClosureObject`，因此可以捕获类定义外围的局部变量；对象自身的持久状态通常保存在 receiver 的动态字段中。同类方法之间通过 `self.otherMethod()` 调用。方法内部显式定义的普通嵌套函数也可以按普通闭包规则捕获 receiver 参数、其他参数和方法局部变量。
 
@@ -768,7 +768,7 @@ fun outer(start) {
 
 Class 分开保存两类成员：`fields` 是从 Class 值本身访问的动态静态成员；`methods` 是自动接收实例值作为参数 0 的实例方法。methods 沿单继承链查找。运行时目前没有 property/getter 协议；需要计算结果的成员统一写成零参数 method，例如 `text.size()`。
 
-用户定义 Object 的动态字段来自实例自己的 `ValueFields`（即以 `Value` 为键和值的 `std::unordered_map`），methods 则保存在继承链中的各个 Class 上。基本类型键按“类型和值”区分，因此 `1`、`1.0` 和 `true` 是三个不同的键；短字符串与堆字符串统一按内容比较；Function、Class 和 Object 等堆对象按“运行时类型和对象指针”区分。字段哈希与相等判断不会调用脚本元方法。Class 实例读取顺序为“Object field → Class method”；只读取 method 会提示必须调用。`SetMember` 会覆盖已有 Object field，或者按名称动态创建一个新 field。基础值不能动态写 field，只能查找对应 Class 的 method。
+用户定义 Object 的动态字段来自实例自己的 `ValueFields`（即以 `Value` 为键和值的开放寻址 `ValueMap`），methods 则保存在继承链中的各个 Class 上。基本类型键按“类型和值”区分，因此 `1`、`1.0` 和 `true` 是三个不同的键；短字符串与堆字符串统一按内容比较；Function、Class 和 Object 等堆对象按“运行时类型和对象指针”区分。字段哈希与相等判断不会调用脚本元方法。Class 实例读取顺序为“Object field → Class method”；只读取 method 会提示必须调用。`SetMember` 会覆盖已有 Object field，或者按名称动态创建一个新 field。基础值不能动态写 field，只能查找对应 Class 的 method。
 
 `object.create()` 创建一个不属于任何脚本 Class 的纯字段对象。它没有 `class_value`、继承链或 methods 表，不能用于 `new`；成员读取和赋值只操作自身 fields。字段仍可保存任意 Value，包括 Function 和 CFunction；`value.callback(arguments)` 把函数字段当普通 callback 调用，不注入 `value`。纯字段对象可以在自身 fields 中定义 `__get`、`__set`、`__call`、`__iter` 及运算元方法，这些协议仍显式接收对象本身。`object` global 是不可 `new` 的内建类型描述及 `create` 静态函数的承载者，不参与所创建对象的成员分派。纯字段对象适合模块导出、配置、记录和临时命名空间。
 

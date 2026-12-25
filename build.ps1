@@ -62,6 +62,7 @@ $librarySources = @(
     "alang\compiled_unit.cpp",
     "alang\debug.cpp",
     "alang\value.cpp",
+    "alang\value_map.cpp",
     "alang\gc.cpp",
     "alang\native.cpp",
     "alang\object.cpp",
