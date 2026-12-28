@@ -588,10 +588,13 @@ void test_member_key_temporary_roots() {
     assert(machine.gc.object_count() == baseline);
     for (int i = 0; i < 20; ++i) {
         CallResult result = runtime.get_member(object, "another_long_name_that_does_not_exist");
-        assert(!result && runtime.is_error(result.error()));
+        assert(result && result.values().size() == 1 && result.values()[0].is_null());
     }
     runtime.collect_garbage();
     assert(machine.gc.object_count() == baseline);
+    assert(runtime.freeze(object));
+    CallResult missing_on_frozen = runtime.get_member(object, "another_long_name_that_does_not_exist");
+    assert(!missing_on_frozen && runtime.is_error(missing_on_frozen.error()));
 }
 
 void test_call_result_roots() {

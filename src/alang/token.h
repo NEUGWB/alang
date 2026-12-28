@@ -50,7 +50,6 @@ inline constexpr std::string_view OPERATORS[] = {
     ">>=",
     "//=",
     "**=",
-    "??=",
     "&&=",
     "||=",
     "::=",

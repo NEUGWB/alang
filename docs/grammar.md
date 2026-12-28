@@ -210,7 +210,7 @@ Token 的 `text` 保留原始文本，例如 `'it\'s'`；`value` 保存解码后
 当前合法运算符表为：
 
 ```text
-... <<= >>= //= **= ??= &&= ||= ::=
+... <<= >>= //= **= &&= ||= ::=
 == != <= >= && || ++ -- += -=
 *= /= %= ~= -> => :: << >> &= |=
 ?? ?. ** //
@@ -830,13 +830,13 @@ ObjectFieldList ::= ObjectField (',' ObjectField)* ','?
 
 方括号字面量 `[first, second, ...]` 也创建 `PlainObject`，只是自动按从 0 开始的 Int key 写入字段：`[10, 20]` 等价于 `{0: 10, 1: 20}`。允许空字面量 `[]`、换行和末尾逗号；元素表达式从左到右各求值一次，作为单值存入。它与后缀下标访问可以组合，例如 `[10, 20][1]`。这不是标准库的 `array` 实例，因此没有 `push`、`size` 等 Array 方法，也不自动支持 `for` 迭代；需要原生 Array 时可以使用 `array.from([10, 20])`。
 
-动态下标使用 `object[key]` 读取、`object[key] = value` 写入，key 是任意可求值为 `Value` 的表达式。字符串 key 与点号成员共享同一个字段，例如 `object['name']` 与 `object.name` 互通；非字符串 key 只参与 fields 查找，不参与 Class method 名称查找。缺失字段仍按现有规则调用 `__get(self, key)` 或 `__set(self, key, value)`，传入的是未经转换的原始 key；冻结检查同样适用于下标赋值。Class 的非字符串静态字段沿单继承链读取，写入当前 Class 自身。`object[key]()` 先按普通下标取得值，再作为普通 callable 调用，不自动注入 receiver。编译器直接复用 `GetMember` 和 `SetMember`，点号访问继续使用字符串常量版本 `GetMemberConst`，没有增加方括号专用字节码。
+动态下标使用 `object[key]` 读取、`object[key] = value` 写入，key 是任意可求值为 `Value` 的表达式。字符串 key 与点号成员共享同一个字段，例如 `object['name']` 与 `object.name` 互通；非字符串 key 只参与 fields 查找，不参与 Class method 名称查找。缺失字段仍按现有规则调用 `__get(self, key)` 或 `__set(self, key, value)`，传入的是未经转换的原始 key；没有 getter 且对象未冻结时，读取缺失字段返回 `null`。冻结检查同样适用于下标赋值。Class 的非字符串静态字段沿单继承链读取，写入当前 Class 自身。`object[key]()` 先按普通下标取得值，再作为普通 callable 调用，不自动注入 receiver。编译器直接复用 `GetMember` 和 `SetMember`，点号访问继续使用字符串常量版本 `GetMemberConst`，没有增加方括号专用字节码。
 
-每个 `FieldObject` 都有内部 `frozen` 状态。global `freeze(object)` 将 Class、Class 实例或纯字段对象冻结，`unfreeze(object)` 将其解冻；两者都返回传入的同一个 Value，因此可以直接写 `var config = freeze({...})`。冻结是浅层的：它禁止新增、覆盖和删除字段，并且在 `__set` 分派之前拒绝赋值，但不会递归冻结字段中引用的其他对象。解冻后可恢复普通字段写入。传入基础值或其他不含 fields 的值会产生运行时错误。原生对象由 VM 自己维护的内部状态不属于动态 fields，必要时可通过内部 unchecked 写入口更新。
+每个 `FieldObject` 都有内部 `frozen` 状态。global `freeze(object)` 将 Class、Class 实例或纯字段对象冻结，`unfreeze(object)` 将其解冻；两者都返回传入的同一个 Value，因此可以直接写 `var config = freeze({...})`。冻结是浅层的：它禁止新增、覆盖和删除字段，并且在 `__set` 分派之前拒绝赋值，但不会递归冻结字段中引用的其他对象。未冻结对象读取缺失字段返回 `null`；冻结对象读取缺失字段则报错，因此冻结也表示字段结构已确定。解冻后恢复普通缺失字段读取和写入。传入基础值或其他不含 fields 的值会产生运行时错误。原生对象由 VM 自己维护的内部状态不属于动态 fields，必要时可通过内部 unchecked 写入口更新。
 
 VM 注册完成后会默认冻结所有内建 Class，包括基本类型、`object`、`string`、`thread`、`error` 和可选的 `array`，避免脚本意外覆盖内建静态字段；显式调用 `unfreeze` 仍可重新开放。运行错误产生的 Error Object 也是冻结的错误快照。用户定义的 Class、普通 Object、Array 实例和 Thread 实例不默认冻结：它们仍可承载脚本自己的动态字段，Array 与 Thread 的原生状态也继续由各自接口维护。
 
-Object 成员缺失时支持 `__get(self, name)` 和 `__set(self, name, value)` 元方法，两者必须是 Function 或 CFunction。读取严格按“Object field → Class method → Object `__get` field → Class 继承链中的 `__get` field”处理；字段即使显式保存 `null` 也算命中，不会调用 `__get`。调用缺失成员时先用相同规则取得值，再把它当普通 callback 调用，不额外注入 receiver。赋值会先直接覆盖已有 Object field；与 Class method 同名时仍直接创建 Object field 以遮蔽 method；只有全新名称才按“Object `__set` field → Class 继承链中的 `__set` field”调用 setter，没有 setter 时创建普通 Object field。Class 自身的静态成员读写不触发这两个实例元方法。
+Object 成员缺失时支持 `__get(self, name)` 和 `__set(self, name, value)` 元方法，两者必须是 Function 或 CFunction。读取严格按“Object field → Class method → Object `__get` field → Class 继承链中的 `__get` field”处理；字段即使显式保存 `null` 也算命中，不会调用 `__get`。以上全部未命中时，未冻结的 Object 或 Class 返回 `null`，冻结的 Object 或 Class 报缺失成员错误；读取已声明 method 而不调用仍报错。调用缺失成员时先用相同规则取得值，再把它当普通 callback 调用，不额外注入 receiver，因此未冻结对象的缺失成员调用会报告该成员不可调用。赋值会先直接覆盖已有 Object field；与 Class method 同名时仍直接创建 Object field 以遮蔽 method；只有全新名称才按“Object `__set` field → Class 继承链中的 `__set` field”调用 setter，没有 setter 时创建普通 Object field。Class 自身的静态成员读写不触发这两个实例元方法。
 
 所有元方法统一使用 `MetaMethod` 枚举，并在每个拥有 fields 的 Object 和 Class 上用一个 32 位位图缓存“该对象自己的 fields 中不存在某元方法”。查找 Class 元方法时逐层检查每个 Class 自己的缓存，因此运行时向任意基类加入元方法只需使该 Class 对应 bit 失效，不需要维护派生类反向列表。通过 `set_field` 写入或 `erase_field` 删除元方法会自动清除相应的缺失 bit；缓存只记录不存在，不缓存函数地址。
 
@@ -881,7 +881,7 @@ String 值提供 `size()` method，返回字节长度的 `Int`，以及以下成
 
 字符串下标从 `0` 开始；负下标从末尾反向计算，`-1` 表示最后一个字节。省略 `end` 表示截取到末尾，越界下标会向有效范围裁剪，反向区间或与字符串没有交集的区间返回空字符串。例如，`'hello'.sub(1, 3)` 返回 `'ell'`，`'hello'.sub(-2)` 返回 `'lo'`，`'hello'.sub(3, 1)` 返回 `''`。索引按字节计算，当前还不做 Unicode 码点拆分。
 
-`ShortString` 和堆 `String` 共用同一成员表。字符串是不可变值，所有变换方法只读接收者并返回新 String，不提供 `clear`、原地替换等操作。String 实现不依赖可选的 Array 扩展；`join` 只使用统一 iterable 协议，`split` 返回的迭代器也不创建中间 Array。读取不存在的成员、读取方法而不调用、把字段当方法调用，以及传入错误参数数量或类型都会产生运行时错误。
+`ShortString` 和堆 `String` 共用同一成员表。字符串是不可变值，所有变换方法只读接收者并返回新 String，不提供 `clear`、原地替换等操作。String 实现不依赖可选的 Array 扩展；`join` 只使用统一 iterable 协议，`split` 返回的迭代器也不创建中间 Array。对 String 等基础值，读取不存在的成员、读取方法而不调用、把字段当方法调用，以及传入错误参数数量或类型都会产生运行时错误。
 
 语言中的序列索引统一采用 `0` 基约定；后续数组和其他可下标类型也使用从 `0` 开始的下标。
 

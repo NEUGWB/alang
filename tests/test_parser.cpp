@@ -306,7 +306,7 @@ static void test_compound_assignment() {
     const auto& indexed = static_cast<const IndexExpr&>(*index_assignment.target);
     (void)call(*indexed.key, 0);
 
-    for (std::string_view source : {"left, right += 1", "(left + right) += 1", "value **= 2"}) {
+    for (std::string_view source : {"left, right += 1", "(left + right) += 1", "value **= 2", "value ??= 1"}) {
         bool rejected = false;
         try {
             (void)Parser(source).parse_statement();

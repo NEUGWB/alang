@@ -314,7 +314,7 @@ std::optional<alang::Value> value = runtime.member(object, key);
 
 这两个 API 刻意提供“直接字段”语义：它们不执行 `__get`/`__set`；`member` 在不存在时返回 `std::nullopt`，`assign` 则直接新增字段。字符串 key 查询 Class 时仍遵守现有 Class 静态成员和 method 查找规则。
 
-需要与脚本 `object[key]` 和 `object[key] = value` 相同的分派语义时，使用 `get_member` 和 `set_member`。它们先处理已有 field 或 method，再按语言规则触发 `__get`/`__set`；由于元方法可能执行脚本并失败，结果使用 `CallResult`：
+需要与脚本 `object[key]` 和 `object[key] = value` 相同的分派语义时，使用 `get_member` 和 `set_member`。它们先处理已有 field 或 method，再按语言规则触发 `__get`/`__set`；未冻结对象的缺失字段读取返回 `null`，冻结对象则报错。由于元方法可能执行脚本并失败，结果使用 `CallResult`：
 
 ```cpp
 alang::CallResult read = runtime.get_member(object, key);

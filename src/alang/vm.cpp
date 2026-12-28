@@ -1204,6 +1204,10 @@ bool VM::get_member_hashed(const Value& receiver, const Value& key, std::size_t 
             const Value arguments[] = {receiver, key};
             return invoke_metamethod(*getter, MetaMethod::Get, "member get", arguments, 2, result);
         }
+        if (!object->frozen) {
+            result = Value::null();
+            return true;
+        }
         const std::string description =
             instance == nullptr ? "object" : "object " + host_string(instance->class_value->class_name);
         error =
@@ -1215,20 +1219,23 @@ bool VM::get_member_hashed(const Value& receiver, const Value& key, std::size_t 
 
     if (receiver.is_class()) {
         const ClassObject* class_value = receiver.as_class();
-        if (string_key && class_value->find_class_member(name, hash, result)) {
-            return true;
-        }
-        if (!string_key) {
-            if (const Value* field = class_value->find_field(key, hash)) {
-                result = *field;
+        if (string_key) {
+            if (class_value->find_class_member(name, hash, result)) {
                 return true;
             }
-            error = "ip=" + std::to_string(caller_ip) + ": class " + host_string(class_value->class_name) +
-                    " has no field for key " + print_text(key);
-            return false;
+        } else if (const Value* field = class_value->find_field(key, hash)) {
+            result = *field;
+            return true;
         }
-        error = "ip=" + std::to_string(caller_ip) + ": class " + host_string(class_value->class_name) +
-                " has no member '" + host_string(name) + "'";
+        if (!class_value->frozen) {
+            result = Value::null();
+            return true;
+        }
+        error = string_key
+                    ? "ip=" + std::to_string(caller_ip) + ": class " + host_string(class_value->class_name) +
+                          " has no member '" + host_string(name) + "'"
+                    : "ip=" + std::to_string(caller_ip) + ": class " + host_string(class_value->class_name) +
+                          " has no field for key " + print_text(key);
         return false;
     }
 

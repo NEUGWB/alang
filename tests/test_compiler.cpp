@@ -1702,6 +1702,19 @@ static void test_freeze_and_unfreeze() {
     assert((output.lines() == std::vector<std::string>{"true", "true", "2", "3", "true", "true", "42"}));
 }
 
+static void test_missing_member_reads() {
+    VM vm;
+    StdoutCapture output(vm);
+    assert(dofile(vm, "compiler/missing_member_reads.al"));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{
+                                  "plain\tnull\tnull\tfalse", "present\ttrue\tnull",
+                                  "frozen\ttrue\ttrue\tnull", "unfrozen\tnull", "class\t9\tnull",
+                                  "instance\tnull\tnull", "strict-instance\ttrue", "strict-class\ttrue",
+                                  "getter\t13", "coalesce\t5", "coalesce-value\t7",
+                              }));
+}
+
 static void test_binary_metamethods_and_stable_array_sort() {
     VM vm;
     register_array(vm);
@@ -3400,6 +3413,7 @@ int main() {
     test_array_literals();
     test_object_index_access();
     test_freeze_and_unfreeze();
+    test_missing_member_reads();
     test_binary_metamethods_and_stable_array_sort();
     test_arithmetic_metamethods();
     test_bitwise_and_unary_metamethods();

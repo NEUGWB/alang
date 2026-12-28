@@ -406,13 +406,12 @@ static void test_newlines_inside_delimiters() {
 }
 
 static void test_all_operators() {
-    constexpr std::array<std::string_view, 58> expected = {{
+    constexpr std::array<std::string_view, 57> expected = {{
         "...",
         "<<=",
         ">>=",
         "//=",
         "**=",
-        "??=",
         "&&=",
         "||=",
         "::=",
@@ -466,7 +465,7 @@ static void test_all_operators() {
         "}",
         "@",
     }};
-    constexpr std::string_view source = "... <<= >>= //= **= ??= &&= ||= ::= == != <= >= && || ++ -- += -= "
+    constexpr std::string_view source = "... <<= >>= //= **= &&= ||= ::= == != <= >= && || ++ -- += -= "
                                         "*= /= %= ~= -> => :: << >> &= |= ?? ?. ** // + - * / % = < > ! "
                                         "& | ~ ? : . , ; ( ) [ ] { } @";
 
