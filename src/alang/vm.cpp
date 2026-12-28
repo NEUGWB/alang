@@ -497,11 +497,16 @@ template <Op operation> Value _cmp_eval(const Value& lhs, const Value& rhs) {
 
 int builtin_print(VM& vm) {
     Thread& thread = *vm.current_thread();
-    const Value& argument = vm.current_thread()->stack.local(0);
-    const std::string text = print_text(argument);
     std::FILE* output = vm.output();
-    if ((!text.empty() && std::fwrite(text.data(), 1, text.size(), output) != text.size()) ||
-        std::fputc('\n', output) == EOF) {
+    for (std::size_t i = 0; i < thread.argument_count(); ++i) {
+        const std::string text = print_text(thread.stack.local(static_cast<int>(i)));
+        if ((i != 0 && std::fputc('\t', output) == EOF) ||
+            (!text.empty() && std::fwrite(text.data(), 1, text.size(), output) != text.size())) {
+            thread.set_error("ip=" + std::to_string(thread.ip) + ": print failed");
+            return 0;
+        }
+    }
+    if (std::fputc('\n', output) == EOF) {
         thread.set_error("ip=" + std::to_string(thread.ip) + ": print failed");
     }
     return 0;
@@ -550,7 +555,7 @@ VM::VM() : gc(*this), globals(gc), imported_modules(gc) {
     active_thread = main_thread;
     register_error(*this);
     define_global(VERSION_GLOBAL_NAME, make_string(version_string()));
-    define_global(PRINT_GLOBAL_NAME, make_c_function(builtin_print, 1));
+    define_global(PRINT_GLOBAL_NAME, make_c_function(builtin_print, 0));
     define_global(CALL_GLOBAL_NAME, make_c_function(builtin_call, 1));
     define_global(GC_GLOBAL_NAME, make_c_function(builtin_gc, 0));
     register_loaders(*this);
@@ -2305,6 +2310,32 @@ void VM::run_until(std::size_t call_depth) {
                 break;
             }
 
+            case Op::CallMemberResults: {
+                const int result = GET_A(ins);
+                const int receiver_slot = result + 1;
+                const int explicit_count = stack.size() - (stack.fp + receiver_slot + 1);
+                if (explicit_count > static_cast<int>(MASK_C)) {
+                    error = "ip=" + std::to_string(ip) + ": too many expanded member arguments";
+                    return;
+                }
+                const int name_index = GET_Bx(ins);
+                const StringValue name = StringValue::from_value(constant(static_cast<std::size_t>(name_index)));
+                const Value receiver = stack._local(receiver_slot);
+                Value callee = Value::null();
+                bool pass_receiver = false;
+                if (!resolve_member_call_hashed(
+                        receiver, name, active_function.constant_hashes[name_index], callee, pass_receiver)) {
+                    return;
+                }
+                const int argument_base = pass_receiver ? receiver_slot : receiver_slot + 1;
+                const int argument_count = explicit_count + (pass_receiver ? 1 : 0);
+                if (!begin_value_call(thread, argument_base, result, callee, argument_count)) {
+                    return;
+                }
+                refresh_active_function();
+                break;
+            }
+
             case Op::Eq:
                 if (!execute_comparison_instruction<Op::Eq>(stack, ip, ins)) {
                     return;
@@ -2632,6 +2663,21 @@ void VM::run_until(std::size_t call_depth) {
                 }
                 const int nargs = fixed_count + vararg_count;
                 if (!begin_value_call(thread, base, base, callee, nargs)) {
+                    return;
+                }
+                refresh_active_function();
+                break;
+            }
+
+            case Op::CallValueResults: {
+                const int function = GET_A(ins);
+                const int nargs = stack.size() - (stack.fp + function + 1);
+                if (nargs > static_cast<int>(MASK_C)) {
+                    error = "ip=" + std::to_string(ip) + ": too many expanded function arguments";
+                    return;
+                }
+                const Value callee = stack._local(function);
+                if (!begin_value_call(thread, function + 1, function, callee, nargs)) {
                     return;
                 }
                 refresh_active_function();

@@ -21,7 +21,7 @@ print(type(iterator) == type(print))
 print(iterator())
 print(array.from(iterator).to_string())
 print(array.from(iterator).to_string())
-# An ordinary argument expression adjusts zero results to one null.
+# A final call argument expands zero results into zero arguments.
 print(result_count(iterator()))
 print(iterator() == null)
 

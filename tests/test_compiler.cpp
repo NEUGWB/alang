@@ -829,7 +829,7 @@ static void test_range() {
         "0",
         "[1, 2]",
         "[]",
-        "1",
+        "0",
         "true",
         "0",
         "0",
@@ -839,7 +839,7 @@ static void test_range() {
         "6",
         "1",
         "3",
-        "1",
+        "0",
         "2",
         "[9, 0, 1, 2]",
         "range errors ok",
@@ -990,8 +990,8 @@ static void test_flexible_function_arguments() {
         "tag",
         "8",
         "9",
-        "null",
-        "first",
+        "",
+        "first\tignored",
     };
     assert(output.lines() == expected);
 }
@@ -1024,6 +1024,32 @@ static void test_return_call_results() {
     const int zero_result = vm.loadstring("fun empty() { return }\nreturn empty()");
     assert(vm.call(zero_result));
     assert(vm.current_thread()->stack.size() == zero_result);
+}
+
+static void test_call_argument_expansion() {
+    VM vm;
+    register_array(vm);
+    StdoutCapture output(vm);
+    assert(dofile(vm, "compiler/call_argument_expansion.al"));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{
+                                  "10\t20\t30",
+                                  "10",
+                                  "1\t10\t20\t30",
+                                  "10\t7",
+                                  "",
+                                  "null",
+                                  "10\t20",
+                                  "null\tnull",
+                                  "5\t10",
+                                  "[10, 20, 30]",
+                                  "10\t20",
+                                  "10\t20",
+                                  "10\t20",
+                                  "10\t20\t30",
+                                  "1\t2",
+                                  "99",
+                              }));
 }
 
 static void test_variadic_c_functions_and_methods() {
@@ -1065,7 +1091,7 @@ static void test_function_implicit_return_and_call_statement() {
     const std::vector<std::string> expected = {
         "called",
         "returned",
-        "null",
+        "",
     };
     assert(output.lines() == expected);
 }
@@ -1831,7 +1857,7 @@ static void test_builtin_print() {
     assert(print->type == ValueType::CFunction);
     assert(print->is_c_function());
     assert(print->as_c_function() == builtin_print);
-    assert(print->as_closure()->arity == 1);
+    assert(print->as_closure()->arity == 0);
     const std::string print_name = print_text(*print);
     assert(print_name.rfind("cfunction@0x", 0) == 0);
     assert(value_text(*print) == "type=cfunction " + print_name);
@@ -3316,6 +3342,7 @@ int main() {
     test_flexible_function_arguments();
     test_variadic_functions_and_forwarding();
     test_return_call_results();
+    test_call_argument_expansion();
     test_variadic_c_functions_and_methods();
     test_recursive_function();
     test_function_implicit_return_and_call_statement();

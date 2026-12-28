@@ -1006,7 +1006,9 @@ int Compiler::compile_member_call(const MemberExpr& member,
     const std::vector<std::unique_ptr<Expr>>& argument_expressions, std::size_t result_count, bool adjust_results) {
     const bool expands_varargs = !argument_expressions.empty() &&
         argument_expressions.back()->type == ExprType::Varargs && !argument_expressions.back()->parenthesized;
-    const std::size_t fixed_count = argument_expressions.size() - (expands_varargs ? 1 : 0);
+    const bool expands_call = !argument_expressions.empty() &&
+        argument_expressions.back()->type == ExprType::Call && !argument_expressions.back()->parenthesized;
+    const std::size_t fixed_count = argument_expressions.size() - (expands_varargs || expands_call ? 1 : 0);
     if (fixed_count > MASK_C) {
         throw CompileError("too many member arguments");
     }
@@ -1014,36 +1016,53 @@ int Compiler::compile_member_call(const MemberExpr& member,
         throw CompileError("'...' can only be used inside a variadic function");
     }
 
-    // base 同时保存 receiver 和返回值；调用处写出的参数从 base+1 开始。
-    // receiver 和参数直接生成到保留区；各自额外产生的临时槽会立即回收。
     const int result_base = active_context->next_register;
-    const std::size_t span = std::max<std::size_t>(1 + fixed_count, std::max<std::size_t>(1, result_count));
-    const int base = allocate_registers(span);
-    compile_expr_into(*member.object, base);
-    for (std::size_t i = 0; i < fixed_count; ++i) {
-        compile_expr_into(*argument_expressions[i], base + 1 + static_cast<int>(i));
-    }
-    const int name_constant = add_string_constant(member.name);
-    if (name_constant <= static_cast<int>(MASK_B)) {
-        emit(expands_varargs ? iCallMemberVarargConst(base, name_constant, static_cast<int>(fixed_count))
-                             : iCallMemberConst(base, name_constant, static_cast<int>(fixed_count)));
+    if (expands_call) {
+        allocate_register(); // Result slot precedes the receiver and dynamically sized arguments.
+        const int receiver = allocate_register();
+        compile_expr_into(*member.object, receiver);
+        for (std::size_t i = 0; i < fixed_count; ++i) {
+            const int argument = allocate_register();
+            compile_expr_into(*argument_expressions[i], argument);
+        }
+        (void)compile_call(static_cast<const CallExpr&>(*argument_expressions.back()), 0, false);
+        emit(iCallMemberResults(result_base, add_string_constant(member.name)));
     } else {
-        const int name = allocate_register();
-        emit(iLoadConst(name, name_constant));
-        emit(expands_varargs ? iCallMemberVararg(base, name, static_cast<int>(fixed_count))
-                             : iCallMember(base, name, static_cast<int>(fixed_count)));
+        // base holds the receiver/results; explicit arguments start at base+1.
+        const std::size_t span = std::max<std::size_t>(1 + fixed_count, std::max<std::size_t>(1, result_count));
+        const int base = allocate_registers(span);
+        compile_expr_into(*member.object, base);
+        for (std::size_t i = 0; i < fixed_count; ++i) {
+            compile_expr_into(*argument_expressions[i], base + 1 + static_cast<int>(i));
+        }
+        const int name_constant = add_string_constant(member.name);
+        if (name_constant <= static_cast<int>(MASK_B)) {
+            emit(expands_varargs ? iCallMemberVarargConst(base, name_constant, static_cast<int>(fixed_count))
+                                 : iCallMemberConst(base, name_constant, static_cast<int>(fixed_count)));
+        } else {
+            const int name = allocate_register();
+            emit(iLoadConst(name, name_constant));
+            emit(expands_varargs ? iCallMemberVararg(base, name, static_cast<int>(fixed_count))
+                                 : iCallMember(base, name, static_cast<int>(fixed_count)));
+        }
     }
     if (adjust_results) {
-        emit(iAdjustResults(base, static_cast<int>(result_count)));
+        emit(iAdjustResults(result_base, static_cast<int>(result_count)));
     }
-    restore_register_top(result_base + static_cast<int>(result_count));
+    const int result_top = result_base + static_cast<int>(result_count);
+    if (active_context->next_register < result_top) {
+        allocate_registers(result_top - active_context->next_register);
+    }
+    restore_register_top(result_top);
     return result_base;
 }
 
 int Compiler::compile_call(const CallExpr& expression, std::size_t result_count, bool adjust_results) {
     const bool expands_varargs = !expression.arguments.empty() &&
         expression.arguments.back()->type == ExprType::Varargs && !expression.arguments.back()->parenthesized;
-    const std::size_t fixed_count = expression.arguments.size() - (expands_varargs ? 1 : 0);
+    const bool expands_call = !expression.arguments.empty() &&
+        expression.arguments.back()->type == ExprType::Call && !expression.arguments.back()->parenthesized;
+    const std::size_t fixed_count = expression.arguments.size() - (expands_varargs || expands_call ? 1 : 0);
     if (fixed_count > MASK_C) {
         throw CompileError("too many function arguments");
     }
@@ -1055,30 +1074,45 @@ int Compiler::compile_call(const CallExpr& expression, std::size_t result_count,
             result_count, adjust_results);
     }
     const int result_base = active_context->next_register;
-    const std::size_t span = std::max<std::size_t>(fixed_count, std::max<std::size_t>(1, result_count));
-    const int base = allocate_registers(span);
+    if (expands_call) {
+        const int function = allocate_register();
+        compile_expr_into(*expression.callee, function);
+        for (std::size_t i = 0; i < fixed_count; ++i) {
+            const int argument = allocate_register();
+            compile_expr_into(*expression.arguments[i], argument);
+        }
+        (void)compile_call(static_cast<const CallExpr&>(*expression.arguments.back()), 0, false);
+        emit(iCallValueResults(result_base));
+    } else {
+        const std::size_t span = std::max<std::size_t>(fixed_count, std::max<std::size_t>(1, result_count));
+        const int base = allocate_registers(span);
 
-    // callee 必须先于参数求值，并在所有参数求值期间保持稳定。
-    const int function_base = active_context->next_register;
-    int function = compile_expr(*expression.callee);
-    const bool arguments_may_change_variables = std::any_of(expression.arguments.begin(),
-        expression.arguments.begin() + static_cast<std::ptrdiff_t>(fixed_count),
-        [](const std::unique_ptr<Expr>& argument) { return may_change_variables(*argument); });
-    if (function < function_base && arguments_may_change_variables) {
-        const int snapshot = allocate_register();
-        emit(iMove(snapshot, function));
-        function = snapshot;
-    }
+        // Callee is evaluated before arguments and preserved if they can modify its local.
+        const int function_base = active_context->next_register;
+        int function = compile_expr(*expression.callee);
+        const bool arguments_may_change_variables = std::any_of(expression.arguments.begin(),
+            expression.arguments.begin() + static_cast<std::ptrdiff_t>(fixed_count),
+            [](const std::unique_ptr<Expr>& argument) { return may_change_variables(*argument); });
+        if (function < function_base && arguments_may_change_variables) {
+            const int snapshot = allocate_register();
+            emit(iMove(snapshot, function));
+            function = snapshot;
+        }
 
-    for (std::size_t i = 0; i < fixed_count; ++i) {
-        compile_expr_into(*expression.arguments[i], base + static_cast<int>(i));
+        for (std::size_t i = 0; i < fixed_count; ++i) {
+            compile_expr_into(*expression.arguments[i], base + static_cast<int>(i));
+        }
+        emit(expands_varargs ? iCallValueVararg(base, function, static_cast<int>(fixed_count))
+                             : iCallValue(base, function, static_cast<int>(fixed_count)));
     }
-    emit(expands_varargs ? iCallValueVararg(base, function, static_cast<int>(fixed_count))
-                         : iCallValue(base, function, static_cast<int>(fixed_count)));
     if (adjust_results) {
-        emit(iAdjustResults(base, static_cast<int>(result_count)));
+        emit(iAdjustResults(result_base, static_cast<int>(result_count)));
     }
-    restore_register_top(result_base + static_cast<int>(result_count));
+    const int result_top = result_base + static_cast<int>(result_count);
+    if (active_context->next_register < result_top) {
+        allocate_registers(result_top - active_context->next_register);
+    }
+    restore_register_top(result_top);
     return result_base;
 }
 

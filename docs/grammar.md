@@ -511,7 +511,9 @@ Function 和 CFunction 可直接作为 iterator。Object 若按“实例 field �
 
 函数参数按位置宽松绑定。函数声明的 `arity` 只表示命名形参数量，不再限制调用时的实参数量：实参不足时，未绑定的形参为 `null`；实参过多时，普通函数只通过命名形参访问前面的值，多余实参被忽略。函数体可使用表达式列表返回零个、一个或多个值。裸 `return` 和执行到函数体末尾产生零个返回值，在要求单值或多个值的调用位置会按上述规则补成 `null`。函数调用本身是表达式，也允许单独作为语句使用，此时返回值被忽略。普通单值表达式上下文只取函数的第一个返回值。每段顶层代码也会被编译成 chunk closure，因此顶层 `return` 合法，可把零个、一个或多个结果返回给宿主，后续可用作模块导出值。
 
-`return` 表达式列表末尾的直接调用会展开其全部实际结果，包括零结果：`return f()` 原样转发，`return 1, f()` 先返回 `1` 再转发。非末尾调用只提供第一个值；运算表达式始终是单值，因此 `return f() * 2` 只返回一个值。括号把内部调用强制成单值，`return (f())` 也只返回第一个结果；同一规则适用于声明和赋值右侧的末尾调用。当前普通调用的末尾实参不会自动展开另一调用的多结果，因此 `print(f())` 仍只把 `f` 的第一个结果传给单参数 `print`。
+`return` 表达式列表末尾的直接调用会展开其全部实际结果，包括零结果：`return f()` 原样转发，`return 1, f()` 先返回 `1` 再转发。非末尾调用只提供第一个值；运算表达式始终是单值，因此 `return f() * 2` 只返回一个值。括号把内部调用强制成单值，`return (f())` 也只返回第一个结果；同一规则适用于声明和赋值右侧的末尾调用。
+
+实参列表末尾的直接调用也会展开全部实际结果，与被调函数是否声明 `...` 无关。例如 `fun pair(a, b) { return a, b }` 调用 `pair(f())` 时，若 `f()` 返回三个值，`pair` 接收前两个；若 `f()` 返回零值，两个形参均补 `null`。`pair(1, f())` 保留前缀实参，`pair(f(), 2)` 中的非末尾调用只贡献第一个值。括号同样强制单值：`pair((f()))` 只从 `f()` 取得第一个结果，零返回值则补为一个 `null`。普通函数、CFunction、成员调用和可调用对象遵守相同规则。
 
 `yield` 是与 `return` 相同值列表形式的语句，可以产出零个、一个或多个值；末尾的 `...` 会展开当前函数的全部变参。区别是 `yield` 不结束函数、不弹出调用帧，也不关闭 open upvalue，而是保存当前 Thread 的完整执行现场并把状态改为 `Suspended`。下一次无参调用该 Thread 的 `run()` 后，从 `yield` 后一条指令继续执行。当前 `yield` 不是表达式，因此恢复参数没有接收位置；向 Suspended Thread 的 `run` 传参会产生运行时错误。编译器允许在任意函数或 chunk 中生成 `yield`，最终若运行在 main thread 上则由 VM 报错。普通 CFunction 的宿主调用帧不能被 VM 保存，因此不能从正在同步回调脚本的 CFunction 内跨帧 yield；这种情况会报告 `cannot yield across a C function call`。`loadfile` 只返回 closure，它的 CFunction 帧在 closure 真正执行前已经返回，所以加载所得 chunk 可以在 worker Thread 中正常 yield。Thread 之间通过 `thread.run` 切换也不受 CFunction 帧限制，因为被运行 Thread 保存的是自己独立的 VM 栈。
 
@@ -691,7 +693,7 @@ if (failure is error) {
 }
 ```
 
-每个 VM 默认注册字符串 global `__version__`，内容采用 `alang 0.1.0 (build date, build time) [compiler architecture] on platform` 格式；例如在 VS 2022 的 64 位 Windows 构建中，`print(__version__)` 会输出类似 `alang 0.1.0 (Dec  9 2026, 18:00:00) [MSC v.1944 64 bit (AMD64)] on win32`。完整启动展示文本可以称为 interpreter banner，这个可查询的值本身称为 version string。VM 还注册单参数 `print` CFunction；string 直接输出内容，其他 Value 输出其普通文本表示，例如 `null`、`true`、`42`、`1.5`、`function@12`、`cfunction@0x7ff...`、`class Counter`、`object of Counter` 或纯字段对象的 `object`，最后写入换行。CFunction 后的十六进制数是实际宿主函数入口地址；`object of Counter` 明确表示该值是 `Counter` Class 的 Object 实例。`print` 返回零个值，因而在单值上下文中，`var result = print('text')` 由调用后的 `AdjustResults(1)` 补成 `null`。globals 可保存字符串、基本值、字节码 closure、CFunction、Class 或 Object，后续内置函数和加载入口沿用同一张表。
+每个 VM 默认注册字符串 global `__version__`，内容采用 `alang 0.1.0 (build date, build time) [compiler architecture] on platform` 格式；例如在 VS 2022 的 64 位 Windows 构建中，`print(__version__)` 会输出类似 `alang 0.1.0 (Dec  9 2026, 18:00:00) [MSC v.1944 64 bit (AMD64)] on win32`。完整启动展示文本可以称为 interpreter banner，这个可查询的值本身称为 version string。VM 还注册变参 `print` CFunction；零个参数只输出换行，多个参数按顺序输出并用制表符分隔。string 直接输出内容，其他 Value 输出其普通文本表示，例如 `null`、`true`、`42`、`1.5`、`function@12`、`cfunction@0x7ff...`、`class Counter`、`object of Counter` 或纯字段对象的 `object`，最后写入换行。`print(f())` 会输出 `f` 的全部返回值；`print((f()))` 只输出第一个。CFunction 后的十六进制数是实际宿主函数入口地址；`object of Counter` 明确表示该值是 `Counter` Class 的 Object 实例。`print` 返回零个值，因而在单值上下文中，`var result = print('text')` 由调用后的 `AdjustResults(1)` 补成 `null`。globals 可保存字符串、基本值、字节码 closure、CFunction、Class 或 Object，后续内置函数和加载入口沿用同一张表。
 
 一次编译若失败，尚未发布的 `CompiledUnit` 会失去临时 GC 根，后续收集即可整体回收，因此同一个 Compiler 与 VM 可以继续编译下一段代码。不同 chunk 当前不直接共享词法变量或编译存储，只共享 VM globals；通过 `import` 加载的 chunk 另由 VM 的模块缓存保留其返回的 Object。模块名搜索、资源包来源与热重载仍未实现。
 
@@ -703,7 +705,7 @@ if (failure is error) {
 
 函数表达式的函数体编译到独立的 `FunctionPrototype::code`，外层函数只生成 `MakeClosure`，不再需要用跳转越过内嵌函数体。所有 `Jump` 目标都是当前函数内的指令下标，不是整个 chunk 或 VM 的绝对地址；`Jump` 使用 25 位 `Ax`，条件分支统一展开为 `TestFalse`/`TestTrue` 加长 `Jump`。命名语法糖和显式匿名函数变量初始化共用这条编译路径。调用表达式先预留连续实参／结果区，再按源码顺序求值 callee 和实参；receiver 与普通实参尽量直接生成到保留区，各自额外产生的临时槽随后即可复用。若实参可能调用函数或进行成员访问，local callee 会在求值实参前快照；全部实参均无副作用时则直接读取原 local，省略该 `Move`。调用指令使用连续区创建新调用帧，实际参数成为新帧的命名 local 或栈内变参区；VM 根据 closure 的 `arity` 把缺少的命名参数槽显式填成 `null`，但不截断多余实参。
 
-普通调用统一生成 `CallValue` 或 `CallMember`；展开 `...` 时使用 `CallValueVararg` 或 `CallMemberVararg`。被调用者始终把实际返回值数量保留在调用方的结果区；普通调用后紧跟的 `AdjustResults` 再按接收者数量截断或补 `null`。零个、一个和多个固定数量的返回都使用 `ReturnValue`；末尾直接调用则跳过 `AdjustResults`，由 `ReturnCall` 根据当前栈顶转发固定前缀和该调用的实际结果。`FrameInfo` 只保存恢复调用者所需的栈帧与执行上下文，不保存接收数量。迭代器的 `TestNoResults` 在 `AdjustResults` 之前检查实际结果数量，因此仍能区分零返回值和一个真实的 `null`。所有数量的结果都直接存在 Value 栈中，不创建临时 `std::vector<Value>`。
+固定实参调用生成 `CallValue` 或 `CallMember`；展开 `...` 时使用 `CallValueVararg` 或 `CallMemberVararg`；末尾实参是未加括号的调用时，内层调用不执行结果调整，外层使用 `CallValueResults` 或 `CallMemberResults` 从当前栈顶算出实参数量。动态调用把 callee 或结果槽放在连续实参区之前，内层调用的返回值可直接成为外层实参，无须创建临时 `std::vector<Value>`；成员调用还保留 receiver 并使用预哈希的名字常量。被调用者始终把实际返回值数量保留在调用方的结果区；普通调用后紧跟的 `AdjustResults` 再按接收者数量截断或补 `null`。零个、一个和多个固定数量的返回都使用 `ReturnValue`；末尾直接调用则跳过 `AdjustResults`，由 `ReturnCall` 根据当前栈顶转发固定前缀和该调用的实际结果。`FrameInfo` 只保存恢复调用者所需的栈帧与执行上下文，不保存接收数量。迭代器的 `TestNoResults` 在 `AdjustResults` 之前检查实际结果数量，因此仍能区分零返回值和一个真实的 `null`。所有数量的结果都直接存在 Value 栈中，不创建临时 `std::vector<Value>`。
 
 编译器在每次分配 local 或临时寄存器时记录该函数达到过的最大寄存器顶部，并把结果保存为 `FunctionPrototype::stack_size`。字节码函数进入时，VM 按这个值一次性预留完整寄存器窗口；动态展开的变参若超过静态上限，再由对应调用指令显式追加预留。预留只改变 capacity，不推进逻辑 `top`，也不把整帧初始化为 `null`。某条指令首次写到 `top` 之上且跨过尚未使用的槽时，只把这些空洞补成 `null`，保证 GC 扫描区间内始终都是有效 `Value`。
 

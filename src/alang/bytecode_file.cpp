@@ -225,7 +225,7 @@ void write_constant(Writer& writer, const RuntimeFunctionPrototype& function, st
 void write_unit(Writer& writer, const CompiledUnit& unit) {
     writer.raw(MAGIC, sizeof(MAGIC));
     writer.u32(FORMAT_VERSION);
-    writer.u32(static_cast<std::uint32_t>(Op::ReturnCall) + 1);
+    writer.u32(static_cast<std::uint32_t>(Op::CallMemberResults) + 1);
     writer.name(unit.source_name);
     writer.count(unit.function_prototype_count);
     writer.count(unit.class_prototype_count);
@@ -314,7 +314,8 @@ void read_unit(Reader& reader, VM& vm, CompiledUnitBuilder& unit) {
     if (format != FORMAT_VERSION || (opcode_count != static_cast<std::uint32_t>(Op::YieldVararg) + 1 &&
                                         opcode_count != static_cast<std::uint32_t>(Op::SubInt) + 1 &&
                                         opcode_count != static_cast<std::uint32_t>(Op::TestCompare) + 1 &&
-                                        opcode_count != static_cast<std::uint32_t>(Op::ReturnCall) + 1)) {
+                                        opcode_count != static_cast<std::uint32_t>(Op::ReturnCall) + 1 &&
+                                        opcode_count != static_cast<std::uint32_t>(Op::CallMemberResults) + 1)) {
         bad_file("unsupported version or instruction set");
     }
     unit.source_name = vm.make_string_value(reader.name());
@@ -593,6 +594,16 @@ void validate_unit(const CompiledUnitBuilder& unit) {
                     reg(a);
                     reg(b);
                     range(a, c);
+                    break;
+                case Op::CallValueResults:
+                    reg(a);
+                    break;
+                case Op::CallMemberResults:
+                    reg(a + 1);
+                    if (static_cast<std::size_t>(bx) >= function.constants.size() ||
+                        !function.constants[bx].is_string()) {
+                        bad_file("member name is not a string");
+                    }
                     break;
                 case Op::AdjustResults:
                     range(a, b);

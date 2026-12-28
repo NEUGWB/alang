@@ -109,10 +109,12 @@ enum class Op : uint8_t {
     SubInt,           // iABC  A,B,C  : integer fast path for local[B] - local[C]
     TestCompare,      // iABC  A,B,C  : A=comparison index (0..5) + 6 when jumping on true; B op C
     ReturnCall,       // iABC  A,B    : return B fixed values followed by the last call's actual results
+    CallValueResults, // iABC  A      : call local[A] with arguments through stack top; results start at A
+    CallMemberResults, // iABx  A,Bx   : call local[A+1][constants[Bx]] with arguments through stack top
 };
 
 static_assert(POS_OP + SIZE_OP == 32, "instruction fields must fill 32 bits");
-static_assert(static_cast<Instruction>(Op::ReturnCall) < (1u << SIZE_OP), "opcode field is too small");
+static_assert(static_cast<Instruction>(Op::CallMemberResults) < (1u << SIZE_OP), "opcode field is too small");
 static_assert(static_cast<int>(Op::Ge) - static_cast<int>(Op::Eq) == 5,
     "TestCompare encoding requires contiguous comparison opcodes");
 
@@ -215,6 +217,8 @@ inline Instruction iCallValue(int base, int function, int nargs) {
 inline Instruction iCallValueVararg(int base, int function, int fixed_count) {
     return makeABC(Op::CallValueVararg, base, function, fixed_count);
 }
+inline Instruction iCallValueResults(int function) { return makeABC(Op::CallValueResults, function, 0, 0); }
+inline Instruction iCallMemberResults(int result, int name) { return makeABx(Op::CallMemberResults, result, name); }
 inline Instruction iPrepareIterator(int iterator, int callable) {
     return makeABC(Op::PrepareIterator, iterator, callable, 0);
 }

@@ -144,6 +144,7 @@ void arrange(const CompiledUnitBuilder& builder, CompiledUnit* unit, Layout& lay
                 switch (GET_OP(instruction)) {
                     case Op::GetMemberConst:
                     case Op::GetGlobalConst: index = static_cast<std::size_t>(GET_Bx(instruction)); break;
+                    case Op::CallMemberResults: index = static_cast<std::size_t>(GET_Bx(instruction)); break;
                     case Op::CallMember:
                     case Op::CallMemberVararg:
                         if (!GET_K(instruction))

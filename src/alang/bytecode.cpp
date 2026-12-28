@@ -118,6 +118,10 @@ const char* op_name(Op op) {
             return "ReturnVararg";
         case Op::ReturnCall:
             return "ReturnCall";
+        case Op::CallValueResults:
+            return "CallValueResults";
+        case Op::CallMemberResults:
+            return "CallMemberResults";
         case Op::YieldValue:
             return "YieldValue";
         case Op::YieldVararg:
@@ -283,6 +287,12 @@ static void dump_function(const RuntimeFunctionPrototype& prototype, std::size_t
                 break;
             case Op::CallValueVararg:
                 std::fprintf(output, "base=r%d, function=r%d, fixed=%d", a, b, c);
+                break;
+            case Op::CallValueResults:
+                std::fprintf(output, "function=r%d, args=r%d..top", a, a + 1);
+                break;
+            case Op::CallMemberResults:
+                std::fprintf(output, "result=r%d, receiver=r%d, name=K%d, args=r%d..top", a, a + 1, bx, a + 2);
                 break;
             case Op::PrepareIterator:
                 std::fprintf(output, "iterator=r%d, callable=r%d", a, b);

@@ -141,6 +141,17 @@ void test_bytecode_file(const std::filesystem::path& executable) {
     assert(forwarded_listing.exit_code == 0);
     assert(forwarded_listing.output.find("ReturnCall") != std::string::npos);
 
+    const std::string expanded_source =
+        "fun values() { return 1, 2, 3 }; print(values()); "
+        "var box = {.take: fun(a, b) { return a, b }}; print(box.take(values()))";
+    assert(run_process(executable, {"-o", output.string(), "-c", expanded_source}, true).exit_code == 0);
+    const ProcessResult expanded_run = run_process(executable, {output.string()}, true);
+    assert(expanded_run.exit_code == 0 && expanded_run.output == "1\t2\t3\n1\t2\n");
+    const ProcessResult expanded_listing = run_process(executable, {"-s", output.string()}, true);
+    assert(expanded_listing.exit_code == 0);
+    assert(expanded_listing.output.find("CallValueResults") != std::string::npos);
+    assert(expanded_listing.output.find("CallMemberResults") != std::string::npos);
+
     assert(run_process(executable, {"-o", output.string(), "-c", "return 42"}, true).exit_code == 0);
     const std::string import_code = "print(import('" + output.generic_string() + "'))";
     const ProcessResult imported = run_process(executable, {"-c", import_code}, true);
