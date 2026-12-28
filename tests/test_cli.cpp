@@ -152,6 +152,14 @@ void test_bytecode_file(const std::filesystem::path& executable) {
     assert(expanded_listing.output.find("CallValueResults") != std::string::npos);
     assert(expanded_listing.output.find("CallMemberResults") != std::string::npos);
 
+    assert(run_process(executable, {"-o", output.string(), "-c", "print(false ?? 3); print(null ?? 7)"}, true)
+               .exit_code == 0);
+    const ProcessResult coalesced_run = run_process(executable, {output.string()}, true);
+    assert(coalesced_run.exit_code == 0 && coalesced_run.output == "false\n7\n");
+    const ProcessResult coalesced_listing = run_process(executable, {"-s", output.string()}, true);
+    assert(coalesced_listing.exit_code == 0);
+    assert(coalesced_listing.output.find("TestNotNull") != std::string::npos);
+
     assert(run_process(executable, {"-o", output.string(), "-c", "return 42"}, true).exit_code == 0);
     const std::string import_code = "print(import('" + output.generic_string() + "'))";
     const ProcessResult imported = run_process(executable, {"-c", import_code}, true);

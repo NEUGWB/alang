@@ -111,10 +111,11 @@ enum class Op : uint8_t {
     ReturnCall,       // iABC  A,B    : return B fixed values followed by the last call's actual results
     CallValueResults, // iABC  A      : call local[A] with arguments through stack top; results start at A
     CallMemberResults, // iABx  A,Bx   : call local[A+1][constants[Bx]] with arguments through stack top
+    TestNotNull,      // iABC  A      : non-null executes next Jump, null skips it
 };
 
 static_assert(POS_OP + SIZE_OP == 32, "instruction fields must fill 32 bits");
-static_assert(static_cast<Instruction>(Op::CallMemberResults) < (1u << SIZE_OP), "opcode field is too small");
+static_assert(static_cast<Instruction>(Op::TestNotNull) < (1u << SIZE_OP), "opcode field is too small");
 static_assert(static_cast<int>(Op::Ge) - static_cast<int>(Op::Eq) == 5,
     "TestCompare encoding requires contiguous comparison opcodes");
 
@@ -192,6 +193,7 @@ inline Instruction iIs(int dst, int value, int type) { return makeABC(Op::Is, ds
 inline Instruction iJump(int target) { return makeAx(Op::Jump, target); }
 inline Instruction iTestFalse(int src) { return makeABC(Op::TestFalse, src, 0, 0); }
 inline Instruction iTestTrue(int src) { return makeABC(Op::TestTrue, src, 0, 0); }
+inline Instruction iTestNotNull(int src) { return makeABC(Op::TestNotNull, src, 0, 0); }
 inline Instruction iTestEqInt(int src, int immediate) { return makeABx(Op::TestEqInt, src, immediate); }
 inline Instruction iTestLtIntK(int src, int constant) { return makeABx(Op::TestLtIntK, src, constant); }
 inline Instruction iTestCompare(int comparison, int lhs, int rhs, bool jump_on_true = false) {

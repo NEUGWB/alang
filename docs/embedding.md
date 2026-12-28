@@ -340,6 +340,8 @@ alang::CallResult less = runtime.compare(
 
 当前 VM 已支持相应的 `__band`、`__bor`、`__bxor`、`__shl`、`__shr`、`__pos`、`__neg`、`__bnot` 和 `__not` 元方法，因此宿主接口也会触发它们；元方法缺失时沿用脚本侧的类型错误或默认真值规则。
 
+宿主需要与脚本条件完全相同的真值判断时调用 `VM::to_bool(value, result)`；它会按对象自身、所属 Class 和基类链查找 `__bool(self)`，要求元方法返回 Bool，失败时返回 `false` 并在当前 Thread 上设置错误。独立的 `bool_eval` 只执行不调用脚本的内建转换，不分派 `__bool`，不适合替代脚本条件语义。
+
 ## Thread 和迭代器
 
 `current_thread()` 返回当前主 Thread 的 Value。`create_thread(function)` 创建 Ready Thread，`run_thread(thread, arguments)` 第一次运行时将参数交给入口 closure；yield 或最终 return 的零个、一个或多个值都原样出现在 `CallResult::values()` 中。当前语言语义不允许向 Suspended Thread 的恢复过程传参，因此第二次及后续 `run_thread` 不应传 arguments。Thread 运行失败时，Error 保存在该 Thread 中，同时作为失败的 `CallResult::error()` 返回；即使随后清除 Thread 错误或回收 Thread，仍存活的结果也会保活 Error。

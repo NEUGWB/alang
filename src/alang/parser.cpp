@@ -489,6 +489,16 @@ std::unique_ptr<Expr> Parser::parse_subexpr(std::uint8_t limit) {
         priority = current_binary_priority();
     }
 
+    if (limit == 0 && is_op("?")) {
+        const Token token = tokens.consume();
+        std::unique_ptr<Expr> true_branch = parse_subexpr(0);
+        consume_newlines();
+        expect_op(":");
+        std::unique_ptr<Expr> false_branch = parse_subexpr(0);
+        left = at(std::make_unique<ConditionalExpr>(
+                      std::move(left), std::move(true_branch), std::move(false_branch)), token);
+    }
+
     return left;
 }
 

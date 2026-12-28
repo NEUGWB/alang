@@ -235,7 +235,7 @@ Value bool_eval(const Value& value, const char*& out_error) {
         case ValueType::Class:
         case ValueType::Object:
         case ValueType::PlainObject:
-            // 普通对象当前恒为真；以后可在这里接入显式 __bool__ 协议。
+            // The VM checks __bool before using this built-in fallback.
             return Value(true);
         case ValueType::Function:
         case ValueType::CFunction:
@@ -1696,37 +1696,56 @@ template <Op operation> bool VM::unary_impl(const Value& operand, Value& result)
 }
 
 template <> bool VM::unary_impl<Op::Not>(const Value& operand, Value& result) {
-    Thread& thread = *active_thread;
-    ErrorSink error(thread);
-    const int caller_ip = thread.ip;
-
-    if (!operand.is_dynamic_object()) {
-        const char* conversion_error = nullptr;
-        const Value boolean = bool_eval(operand, conversion_error);
-        if (conversion_error != nullptr) {
-            error = "ip=" + std::to_string(caller_ip) + ": " + conversion_error;
+    if (operand.is_dynamic_object()) {
+        bool found = false;
+        if (!invoke_unary_metamethod(MetaMethod::Not, "unary", operand, result, found)) {
             return false;
         }
-        result = Value(!boolean.as_bool());
-        return true;
+        if (found) {
+            bool negated = false;
+            if (!to_bool(result, negated)) {
+                return false;
+            }
+            result = Value(negated);
+            return true;
+        }
     }
 
-    bool found = false;
-    if (!invoke_unary_metamethod(MetaMethod::Not, "unary", operand, result, found)) {
+    bool boolean = false;
+    if (!to_bool(operand, boolean)) {
         return false;
     }
-    if (!found) {
-        // Object instances are truthy by default, so their logical negation is false.
-        result = Value(false);
+    result = Value(!boolean);
+    return true;
+}
+
+bool VM::to_bool(const Value& input, bool& result) {
+    const Value value = input;
+    const Value* method = dynamic_object_metamethod(value, MetaMethod::Bool);
+    if (value.is_class()) {
+        method = value.as_class()->find_metamethod(MetaMethod::Bool);
+    }
+    if (method != nullptr) {
+        const Value callable = *method;
+        Value converted = Value::null();
+        if (!invoke_metamethod(callable, MetaMethod::Bool, "boolean conversion", &value, 1, converted)) {
+            return false;
+        }
+        if (!converted.is_bool()) {
+            active_thread->set_error("ip=" + std::to_string(active_thread->ip) + ": '__bool' must return bool");
+            return false;
+        }
+        result = converted.as_bool();
         return true;
     }
 
     const char* conversion_error = nullptr;
-    result = bool_eval(result, conversion_error);
+    const Value converted = bool_eval(value, conversion_error);
     if (conversion_error != nullptr) {
-        error = "ip=" + std::to_string(caller_ip) + ": logical-not metamethod result " + conversion_error;
+        active_thread->set_error("ip=" + std::to_string(active_thread->ip) + ": " + conversion_error);
         return false;
     }
+    result = converted.as_bool();
     return true;
 }
 
@@ -1798,12 +1817,11 @@ template <Op operation> bool VM::compare_impl(const Value& lhs, const Value& rhs
         return false;
     }
     if (found) {
-        const char* conversion_error = nullptr;
-        result = bool_eval(metamethod_result, conversion_error);
-        if (conversion_error != nullptr) {
-            error = "ip=" + std::to_string(caller_ip) + ": comparison metamethod result " + conversion_error;
+        bool converted = false;
+        if (!to_bool(metamethod_result, converted)) {
             return false;
         }
+        result = Value(converted);
         if constexpr (operation == Op::Ne) {
             result = Value(!result.as_bool());
         }
@@ -2390,19 +2408,25 @@ void VM::run_until(std::size_t call_depth) {
 
             case Op::TestFalse:
             case Op::TestTrue: {
-                const Value& condition = stack._local(GET_A(ins));
-                const char* err = nullptr;
-                const Value boolean = bool_eval(condition, err);
-                if (err != nullptr) {
-                    char buf[128];
-                    std::snprintf(buf, sizeof(buf), "ip=%d: %s", ip, err);
-                    error = buf;
+                const Value condition = stack._local(GET_A(ins));
+                bool boolean = false;
+                if (!to_bool(condition, boolean)) {
                     return;
                 }
-                const bool execute_jump = GET_OP(ins) == Op::TestTrue ? boolean.as_bool() : !boolean.as_bool();
+                const bool execute_jump = GET_OP(ins) == Op::TestTrue ? boolean : !boolean;
                 if (execute_jump) {
                     // Test instructions are always emitted immediately before their Jump. Read its long target
                     // directly so a taken conditional branch does not require another VM dispatch.
+                    const Instruction jump = active_function.code[static_cast<std::size_t>(ip + 1)];
+                    ip = GET_Ax(jump);
+                } else {
+                    ip += 2;
+                }
+                break;
+            }
+
+            case Op::TestNotNull: {
+                if (!stack._local(GET_A(ins)).is_null()) {
                     const Instruction jump = active_function.code[static_cast<std::size_t>(ip + 1)];
                     ip = GET_Ax(jump);
                 } else {

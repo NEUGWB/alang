@@ -74,6 +74,8 @@ const char* op_name(Op op) {
             return "TestFalse";
         case Op::TestTrue:
             return "TestTrue";
+        case Op::TestNotNull:
+            return "TestNotNull";
         case Op::MakeClosure:
             return "MakeClosure";
         case Op::MakeClass:
@@ -240,6 +242,7 @@ static void dump_function(const RuntimeFunctionPrototype& prototype, std::size_t
                 break;
             case Op::TestFalse:
             case Op::TestTrue:
+            case Op::TestNotNull:
                 std::fprintf(output, "r%d", a);
                 break;
             case Op::TestEqInt:

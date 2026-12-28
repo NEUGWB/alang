@@ -22,26 +22,27 @@ struct BinaryPriority {
 
 // 不写数组长度，增加运算符时只需追加一项。
 inline constexpr BinaryPriority BINARY_PRIORITIES[] = {
-    {"+", 10, 10},
-    {"-", 10, 10},
-    {"*", 11, 11},
-    {"%", 11, 11},
-    {"/", 11, 11},
-    {"//", 11, 11},
-    {"&", 6, 6},
-    {"|", 4, 4},
-    {"~", 5, 5},
-    {"<<", 7, 7},
-    {">>", 7, 7},
-    {"==", 3, 3},
-    {"<", 3, 3},
-    {"<=", 3, 3},
-    {"!=", 3, 3},
-    {">", 3, 3},
-    {">=", 3, 3},
-    {"is", 3, 3},
-    {"and", 2, 2},
-    {"or", 1, 1},
+    {"+", 12, 12},
+    {"-", 12, 12},
+    {"*", 13, 13},
+    {"%", 13, 13},
+    {"/", 13, 13},
+    {"//", 13, 13},
+    {"&", 8, 8},
+    {"|", 6, 6},
+    {"~", 7, 7},
+    {"<<", 9, 9},
+    {">>", 9, 9},
+    {"==", 5, 5},
+    {"<", 5, 5},
+    {"<=", 5, 5},
+    {"!=", 5, 5},
+    {">", 5, 5},
+    {">=", 5, 5},
+    {"is", 5, 5},
+    {"and", 4, 4},
+    {"or", 3, 3},
+    {"??", 2, 1},
 };
 
 inline constexpr std::string_view UNARY_OPERATORS[] = {
@@ -51,7 +52,7 @@ inline constexpr std::string_view UNARY_OPERATORS[] = {
     "!",
 };
 
-inline constexpr std::uint8_t UNARY_PRIORITY = 12;
+inline constexpr std::uint8_t UNARY_PRIORITY = 14;
 
 enum class ExprType {
     Literal,
@@ -62,6 +63,7 @@ enum class ExprType {
     Function,
     Unary,
     Binary,
+    Conditional,
     Member,
     Index,
     Call,
@@ -131,6 +133,17 @@ struct BinaryExpr final : Expr {
     std::string op;
     std::unique_ptr<Expr> left;
     std::unique_ptr<Expr> right;
+};
+
+struct ConditionalExpr final : Expr {
+    ConditionalExpr(std::unique_ptr<Expr> condition, std::unique_ptr<Expr> true_branch,
+        std::unique_ptr<Expr> false_branch)
+        : Expr(ExprType::Conditional), condition(std::move(condition)), true_branch(std::move(true_branch)),
+          false_branch(std::move(false_branch)) {}
+
+    std::unique_ptr<Expr> condition;
+    std::unique_ptr<Expr> true_branch;
+    std::unique_ptr<Expr> false_branch;
 };
 
 struct MemberExpr final : Expr {

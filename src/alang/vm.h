@@ -293,6 +293,9 @@ public:
 
     bool unary(Op op, const Value& operand, Value& result);
 
+    // __bool must return Bool; other values retain the built-in conversion rules.
+    bool to_bool(const Value& value, bool& result);
+
     // Run a fresh thread to completion. On success its return values are
     // appended to the caller thread's stack and result_count reports how many.
     // A runtime failure remains in thread.error and does not overwrite the

@@ -449,6 +449,7 @@ enum class MetaMethod : std::uint8_t {
     LessEqual,
     Get,
     Set,
+    Bool,
     Count,
 };
 
@@ -474,6 +475,7 @@ inline constexpr char LESS_METAMETHOD_NAME[] = "__lt";
 inline constexpr char LESS_EQUAL_METAMETHOD_NAME[] = "__le";
 inline constexpr char GET_METAMETHOD_NAME[] = "__get";
 inline constexpr char SET_METAMETHOD_NAME[] = "__set";
+inline constexpr char BOOL_METAMETHOD_NAME[] = "__bool";
 
 const char* metamethod_name(MetaMethod method) noexcept;
 bool metamethod_from_name(std::string_view name, MetaMethod& method) noexcept;

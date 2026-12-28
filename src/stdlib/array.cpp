@@ -337,15 +337,9 @@ bool call_predicate(VM& vm, const Value& predicate, const Value& value, bool& re
     }
 
     const Value predicate_result = result_count == 0 ? Value::null() : thread.stack.at(function_slot);
-    const char* conversion_error = nullptr;
-    const Value boolean = bool_eval(predicate_result, conversion_error);
+    const bool converted = vm.to_bool(predicate_result, result);
     thread.stack.truncate(saved_top);
-    if (conversion_error != nullptr) {
-        array_runtime_error(vm, std::string("array predicate ") + conversion_error);
-        return false;
-    }
-    result = boolean.as_bool();
-    return true;
+    return converted;
 }
 
 bool call_sort_comparator(VM& vm, const Value& comparator, const Value& left, const Value& right, bool& result) {
@@ -363,15 +357,9 @@ bool call_sort_comparator(VM& vm, const Value& comparator, const Value& left, co
     }
 
     const Value comparator_result = result_count == 0 ? Value::null() : thread.stack.at(function_slot);
-    const char* conversion_error = nullptr;
-    const Value boolean = bool_eval(comparator_result, conversion_error);
+    const bool converted = vm.to_bool(comparator_result, result);
     thread.stack.truncate(saved_top);
-    if (conversion_error != nullptr) {
-        array_runtime_error(vm, std::string("array.sort comparator result ") + conversion_error);
-        return false;
-    }
-    result = boolean.as_bool();
-    return true;
+    return converted;
 }
 
 bool call_sort_key(VM& vm, const Value& key_function, const Value& value, Value& result) {

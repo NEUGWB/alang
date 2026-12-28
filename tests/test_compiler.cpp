@@ -217,6 +217,39 @@ static void test_object_boolean_conversion() {
     assert(object_result.is_bool() && object_result.as_bool());
 }
 
+static void test_conditional_expression_and_bool_metamethod() {
+    VM vm;
+    register_array(vm);
+    StdoutCapture output(vm);
+    assert(dofile(vm, "compiler/conditional_expression.al"));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{
+                                  "yes", "no", "2", "2", "1", "10", "2", "2", "11", "1", "14", "2", "6",
+                                  "4", "off", "on", "true", "false", "not override", "1", "2", "false", "true",
+                                  "2", "2", "1", "[1, 2, 3]", "8\tnull",
+                              }));
+
+    const auto expect_error = [](std::string_view file, std::string_view text) {
+        VM failed_vm;
+        assert(!dofile(failed_vm, file));
+        assert(failed_vm.current_thread()->error.trace_text().find(text) != std::string::npos);
+    };
+    expect_error("compiler/runtime_errors/bool_metamethod_non_function.al", "'__bool' field must be function");
+    expect_error("compiler/runtime_errors/bool_metamethod_non_bool.al", "'__bool' must return bool");
+    expect_error("compiler/runtime_errors/conditional_numeric_condition.al", "number cannot be converted to bool");
+}
+
+static void test_null_coalescing() {
+    VM vm;
+    StdoutCapture output(vm);
+    assert(dofile(vm, "compiler/null_coalescing.al"));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{
+                                  "false", "", "0", "fallback", "object", "0", "0", "0", "17", "1",
+                                  "false", "1", "17", "2", "false", "2", "7", "5", "9", "1",
+                              }));
+}
+
 static void test_if_statement() {
     VM vm;
     StdoutCapture output(vm);
@@ -3323,6 +3356,8 @@ int main() {
     test_boolean_operations();
     test_number_cannot_convert_to_bool();
     test_object_boolean_conversion();
+    test_conditional_expression_and_bool_metamethod();
+    test_null_coalescing();
     test_if_statement();
     test_block_scopes_and_closed_upvalues();
     test_returns_close_upvalues_only_when_compiled();

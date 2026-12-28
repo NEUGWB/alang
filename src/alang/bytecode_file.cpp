@@ -225,7 +225,7 @@ void write_constant(Writer& writer, const RuntimeFunctionPrototype& function, st
 void write_unit(Writer& writer, const CompiledUnit& unit) {
     writer.raw(MAGIC, sizeof(MAGIC));
     writer.u32(FORMAT_VERSION);
-    writer.u32(static_cast<std::uint32_t>(Op::CallMemberResults) + 1);
+    writer.u32(static_cast<std::uint32_t>(Op::TestNotNull) + 1);
     writer.name(unit.source_name);
     writer.count(unit.function_prototype_count);
     writer.count(unit.class_prototype_count);
@@ -305,7 +305,7 @@ Value read_constant(Reader& reader, VM& vm) {
     }
 }
 
-void read_unit(Reader& reader, VM& vm, CompiledUnitBuilder& unit) {
+std::uint32_t read_unit(Reader& reader, VM& vm, CompiledUnitBuilder& unit) {
     if (std::memcmp(reader.raw(sizeof(MAGIC)), MAGIC, sizeof(MAGIC)) != 0) {
         bad_file("wrong magic");
     }
@@ -315,7 +315,8 @@ void read_unit(Reader& reader, VM& vm, CompiledUnitBuilder& unit) {
                                         opcode_count != static_cast<std::uint32_t>(Op::SubInt) + 1 &&
                                         opcode_count != static_cast<std::uint32_t>(Op::TestCompare) + 1 &&
                                         opcode_count != static_cast<std::uint32_t>(Op::ReturnCall) + 1 &&
-                                        opcode_count != static_cast<std::uint32_t>(Op::CallMemberResults) + 1)) {
+                                        opcode_count != static_cast<std::uint32_t>(Op::CallMemberResults) + 1 &&
+                                        opcode_count != static_cast<std::uint32_t>(Op::TestNotNull) + 1)) {
         bad_file("unsupported version or instruction set");
     }
     unit.source_name = vm.make_string_value(reader.name());
@@ -379,9 +380,10 @@ void read_unit(Reader& reader, VM& vm, CompiledUnitBuilder& unit) {
         }
     }
     reader.verify_checksum();
+    return opcode_count;
 }
 
-void validate_unit(const CompiledUnitBuilder& unit) {
+void validate_unit(const CompiledUnitBuilder& unit, std::uint32_t opcode_count) {
     if (!unit.function_prototypes.front().upvalues.empty())
         bad_file("chunk has upvalues");
     if (unit.function_prototypes.front().entry != 0)
@@ -427,6 +429,8 @@ void validate_unit(const CompiledUnitBuilder& unit) {
         for (std::size_t pc = 0; pc < code_size; ++pc) {
             const Instruction instruction = function.code[pc];
             const Op op = GET_OP(instruction);
+            if (static_cast<std::uint32_t>(op) >= opcode_count)
+                bad_file("opcode out of range");
             const int a = GET_A(instruction);
             const int b = GET_B(instruction);
             const int c = GET_C(instruction);
@@ -545,6 +549,7 @@ void validate_unit(const CompiledUnitBuilder& unit) {
                     break;
                 case Op::TestFalse:
                 case Op::TestTrue:
+                case Op::TestNotNull:
                 case Op::TestNoResults:
                     if (op == Op::TestNoResults)
                         range(a, 0);
@@ -668,8 +673,8 @@ int VM::load_bytecode_file(std::string_view filename) {
     const CompiledUnitBuilder* previous = compiling_unit;
     compiling_unit = &builder;
     try {
-        read_unit(reader, *this, builder);
-        validate_unit(builder);
+        const std::uint32_t opcode_count = read_unit(reader, *this, builder);
+        validate_unit(builder, opcode_count);
         CompiledUnit* compiled = pack_compiled_unit(builder);
         auto root = gc.root(compiled);
         const int slot = push_compiled_closure(compiled, 0);

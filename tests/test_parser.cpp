@@ -37,6 +37,11 @@ static const BinaryExpr& binary(const Expr& expr, const char* op) {
     return result;
 }
 
+static const ConditionalExpr& conditional(const Expr& expr) {
+    assert(expr.type == ExprType::Conditional);
+    return static_cast<const ConditionalExpr&>(expr);
+}
+
 static const MemberExpr& member(const Expr& expr, const char* name) {
     assert(expr.type == ExprType::Member);
     const auto& result = static_cast<const MemberExpr&>(expr);
@@ -76,6 +81,48 @@ static void test_precedence() {
     assert(std::get<std::int64_t>(literal(*multiply.right).value) == 3);
     assert(std::get<std::int64_t>(literal(*divide.left).value) == 4);
     assert(std::get<std::int64_t>(literal(*divide.right).value) == 2);
+}
+
+static void test_conditional_precedence() {
+    const auto first = Parser("a or b ? c : d").parse_exp();
+    const auto& outer = conditional(*first);
+    binary(*outer.condition, "or");
+    identifier(*outer.true_branch, "c");
+    identifier(*outer.false_branch, "d");
+
+    const auto right = Parser("a ? b : c ? d : e").parse_exp();
+    identifier(*conditional(*right).condition, "a");
+    identifier(*conditional(*conditional(*right).false_branch).condition, "c");
+
+    const auto middle = Parser("a ? b ? c : d : e").parse_exp();
+    identifier(*conditional(*conditional(*middle).true_branch).condition, "b");
+
+    const auto grouped = Parser("(a ? b : c) + d").parse_exp();
+    assert(binary(*grouped, "+").left->parenthesized);
+
+    bool missing_colon = false;
+    try {
+        (void)Parser("a ? b").parse_exp();
+    } catch (const ParseError&) {
+        missing_colon = true;
+    }
+    assert(missing_colon);
+}
+
+static void test_null_coalescing_precedence() {
+    const auto chained = Parser("a ?? b ?? c").parse_exp();
+    identifier(*binary(*chained, "??").left, "a");
+    identifier(*binary(*binary(*chained, "??").right, "??").left, "b");
+
+    const auto logical = Parser("a or b ?? c and d").parse_exp();
+    const auto& coalesce = binary(*logical, "??");
+    binary(*coalesce.left, "or");
+    binary(*coalesce.right, "and");
+
+    const auto ternary = Parser("a ?? b ? c : d").parse_exp();
+    binary(*conditional(*ternary).condition, "??");
+    const auto branch = Parser("a ? b ?? c : d").parse_exp();
+    binary(*conditional(*branch).true_branch, "??");
 }
 
 static void test_parentheses_unary_and_number_conversion() {
@@ -931,6 +978,8 @@ static void test_errors() {
 
 int main() {
     test_precedence();
+    test_conditional_precedence();
+    test_null_coalescing_precedence();
     test_parentheses_unary_and_number_conversion();
     test_literals();
     test_decoded_literals();

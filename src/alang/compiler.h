@@ -203,6 +203,8 @@ private:
 
     int compile_binary(const BinaryExpr& expression, int destination);
 
+    int compile_conditional(const ConditionalExpr& expression, int destination);
+
     int compile_logical(const BinaryExpr& expression, int destination);
 
     int compile_member(const MemberExpr& expression, int destination);

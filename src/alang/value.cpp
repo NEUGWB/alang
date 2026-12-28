@@ -75,6 +75,7 @@ const char* const METAMETHOD_NAMES[] = {
     LESS_EQUAL_METAMETHOD_NAME,
     GET_METAMETHOD_NAME,
     SET_METAMETHOD_NAME,
+    BOOL_METAMETHOD_NAME,
 };
 
 static_assert(sizeof(METAMETHOD_NAMES) / sizeof(METAMETHOD_NAMES[0]) == static_cast<std::size_t>(MetaMethod::Count));

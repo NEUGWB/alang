@@ -165,6 +165,11 @@ bool may_change_variables(const Expr& expression) {
             const BinaryExpr& binary = static_cast<const BinaryExpr&>(expression);
             return may_change_variables(*binary.left) || may_change_variables(*binary.right);
         }
+        case ExprType::Conditional: {
+            const auto& conditional = static_cast<const ConditionalExpr&>(expression);
+            return may_change_variables(*conditional.condition) || may_change_variables(*conditional.true_branch) ||
+                may_change_variables(*conditional.false_branch);
+        }
         case ExprType::Member:
         case ExprType::Index:
         case ExprType::Call:
@@ -538,7 +543,8 @@ void Compiler::finalize_returns() {
 }
 
 std::size_t Compiler::emit_test_jump(Op test, int source) {
-    if (test != Op::TestFalse && test != Op::TestTrue && test != Op::TestNoResults) {
+    if (test != Op::TestFalse && test != Op::TestTrue && test != Op::TestNotNull &&
+        test != Op::TestNoResults) {
         throw CompileError("invalid test opcode");
     }
     emit(makeABC(test, source, 0, 0));
@@ -548,18 +554,14 @@ std::size_t Compiler::emit_test_jump(Op test, int source) {
 std::vector<std::size_t> Compiler::emit_condition_jumps(const Expr& expression, bool jump_on_true) {
     last_source_line = expression.line;
     const SourceLineGuard source_line(current_line, expression.line);
-    if (expression.type == ExprType::Unary) {
-        const auto& unary = static_cast<const UnaryExpr&>(expression);
-        if (unary.op == "!")
-            return emit_condition_jumps(*unary.operand, !jump_on_true);
-    }
     if (expression.type == ExprType::Binary) {
         const auto& binary = static_cast<const BinaryExpr&>(expression);
         if (binary.op == "and" || binary.op == "or") {
             const bool collect_both = (binary.op == "and") != jump_on_true;
+            const int condition_top = active_context->next_register;
             std::vector<std::size_t> left = emit_condition_jumps(*binary.left,
                 collect_both ? jump_on_true : !jump_on_true);
-            release_temporaries();
+            restore_register_top(condition_top);
             std::vector<std::size_t> right = emit_condition_jumps(*binary.right, jump_on_true);
             if (collect_both) {
                 left.insert(left.end(), right.begin(), right.end());
@@ -753,6 +755,8 @@ int Compiler::compile_expr_raw(const Expr& expression, int destination) {
             return compile_unary(static_cast<const UnaryExpr&>(expression), destination);
         case ExprType::Binary:
             return compile_binary(static_cast<const BinaryExpr&>(expression), destination);
+        case ExprType::Conditional:
+            return compile_conditional(static_cast<const ConditionalExpr&>(expression), destination);
         case ExprType::Member:
             return compile_member(static_cast<const MemberExpr&>(expression), destination);
         case ExprType::Index:
@@ -877,6 +881,14 @@ int Compiler::compile_binary(const BinaryExpr& expression, int destination) {
     if (expression.op == "and" || expression.op == "or") {
         return compile_logical(expression, destination);
     }
+    if (expression.op == "??") {
+        const int result = destination >= active_context->local_register_top ? destination : allocate_register();
+        compile_expr_into(*expression.left, result);
+        const std::size_t short_circuit = emit_test_jump(Op::TestNotNull, result);
+        compile_expr_into(*expression.right, result);
+        patch_jump(short_circuit, active_code().size());
+        return result;
+    }
     const int result_base = active_context->next_register;
     int left = compile_expr(*expression.left);
     const std::optional<int> immediate = immediate_integer(*expression.right);
@@ -947,6 +959,21 @@ int Compiler::compile_binary(const BinaryExpr& expression, int destination) {
         emit(iIs(result, left, right));
     else
         throw CompileError("unsupported binary operator '" + op + "'");
+    return result;
+}
+
+int Compiler::compile_conditional(const ConditionalExpr& expression, int destination) {
+    const int result = destination >= active_context->local_register_top ? destination : allocate_register();
+    const int branch_top = active_context->next_register;
+    const std::vector<std::size_t> false_jumps = emit_condition_jumps(*expression.condition, false);
+    restore_register_top(branch_top);
+    compile_expr_into(*expression.true_branch, result);
+    const std::size_t end_jump = emit(iJump(0));
+    for (const std::size_t jump : false_jumps) {
+        patch_jump(jump, active_code().size());
+    }
+    compile_expr_into(*expression.false_branch, result);
+    patch_jump(end_jump, active_code().size());
     return result;
 }
 
