@@ -17,7 +17,7 @@ namespace alang {
 //  iAx:  [ opcode : 7 ][ Ax : 25 ]
 //          bit 25-31      0-24
 //
-// K 在 iABC/iABx 中预留给以后区分寄存器与常量操作数，当前始终为 0。
+// 对二元算数、比较、位运算和 TestCompare，K=1 表示 C 是 0..255 的整数立即数；其他指令 K=0。
 // ============================================================================
 using Instruction = uint32_t;
 
@@ -101,10 +101,19 @@ enum class Op : uint8_t {
     ReturnVararg,     // iABC  A,B    : 返回 B 个固定值，随后展开当前 ...
     YieldValue,       // iABC  A,B    : 暂停并产出 local[A..A+B)
     YieldVararg,      // iABC  A,B    : 暂停并产出 B 个固定值，随后展开当前 ...
+    AddI,             // iABC  A,B,C  : local[A] = local[B] + int(C)
+    ModI,             // iABC  A,B,C  : local[A] = local[B] % int(C)
+    TestEqInt,        // iABx  A,Bx   : local[A] == int(Bx), then consume the following Jump
+    TestLtIntK,       // iABx  A,Bx   : local[A] < integer constants[Bx], then consume the following Jump
+    AddInt,           // iABC  A,B,C  : integer fast path for local[B] + local[C]
+    SubInt,           // iABC  A,B,C  : integer fast path for local[B] - local[C]
+    TestCompare,      // iABC  A,B,C  : A=comparison index (0..5) + 6 when jumping on true; B op C
 };
 
 static_assert(POS_OP + SIZE_OP == 32, "instruction fields must fill 32 bits");
-static_assert(static_cast<Instruction>(Op::YieldVararg) < (1u << SIZE_OP), "opcode field is too small");
+static_assert(static_cast<Instruction>(Op::TestCompare) < (1u << SIZE_OP), "opcode field is too small");
+static_assert(static_cast<int>(Op::Ge) - static_cast<int>(Op::Eq) == 5,
+    "TestCompare encoding requires contiguous comparison opcodes");
 
 // ---- 编码 ----
 inline Instruction makeABC(Op op, int a, int b, int c) {
@@ -121,6 +130,9 @@ inline Instruction makeAx(Op op, int ax) {
     return static_cast<Instruction>(op) << POS_OP | (static_cast<Instruction>(ax) & MASK_Ax);
 }
 
+// For arithmetic, bitwise, comparison and TestCompare, K changes C from a register to an unsigned int8 literal.
+inline Instruction withImmediateC(Instruction instruction) { return instruction | MASK_K; }
+
 // ---- 解码 ----
 inline Op GET_OP(Instruction i) { return static_cast<Op>((i & MASK_OP) >> POS_OP); }
 inline int GET_A(Instruction i) { return static_cast<uint8_t>(i >> POS_A); }
@@ -128,11 +140,16 @@ inline int GET_B(Instruction i) { return static_cast<uint8_t>(i >> POS_B); }
 inline int GET_C(Instruction i) { return static_cast<uint8_t>(i); }
 inline int GET_Bx(Instruction i) { return static_cast<int>(i & MASK_Bx); }
 inline int GET_Ax(Instruction i) { return static_cast<int>(i & MASK_Ax); }
+inline bool GET_K(Instruction i) { return (i & MASK_K) != 0; }
 
 // ---- 指令工厂（便于手写字节码） ----
 inline Instruction iMove(int dst, int src) { return makeABC(Op::Move, dst, src, 0); }
 inline Instruction iLoadConst(int dst, int kidx) { return makeABx(Op::LoadConst, dst, kidx); }
 inline Instruction iLoadInt(int dst, int value) { return makeABx(Op::LoadInt, dst, value); }
+inline Instruction iAddI(int dst, int src, int immediate) { return makeABC(Op::AddI, dst, src, immediate); }
+inline Instruction iModI(int dst, int src, int immediate) { return makeABC(Op::ModI, dst, src, immediate); }
+inline Instruction iAddInt(int dst, int lhs, int rhs) { return makeABC(Op::AddInt, dst, lhs, rhs); }
+inline Instruction iSubInt(int dst, int lhs, int rhs) { return makeABC(Op::SubInt, dst, lhs, rhs); }
 inline Instruction iAdd(int dst, int lhs, int rhs) { return makeABC(Op::Add, dst, lhs, rhs); }
 inline Instruction iSub(int dst, int lhs, int rhs) { return makeABC(Op::Sub, dst, lhs, rhs); }
 inline Instruction iMul(int dst, int lhs, int rhs) { return makeABC(Op::Mul, dst, lhs, rhs); }
@@ -166,6 +183,11 @@ inline Instruction iIs(int dst, int value, int type) { return makeABC(Op::Is, ds
 inline Instruction iJump(int target) { return makeAx(Op::Jump, target); }
 inline Instruction iTestFalse(int src) { return makeABC(Op::TestFalse, src, 0, 0); }
 inline Instruction iTestTrue(int src) { return makeABC(Op::TestTrue, src, 0, 0); }
+inline Instruction iTestEqInt(int src, int immediate) { return makeABx(Op::TestEqInt, src, immediate); }
+inline Instruction iTestLtIntK(int src, int constant) { return makeABx(Op::TestLtIntK, src, constant); }
+inline Instruction iTestCompare(int comparison, int lhs, int rhs, bool jump_on_true = false) {
+    return makeABC(Op::TestCompare, comparison + (jump_on_true ? 6 : 0), lhs, rhs);
+}
 inline Instruction iMakeClosure(int dst, int prototype) { return makeABx(Op::MakeClosure, dst, prototype); }
 inline Instruction iMakeClass(int dst, int prototype) { return makeABx(Op::MakeClass, dst, prototype); }
 inline Instruction iSetClassBase(int class_value, int base_value) {

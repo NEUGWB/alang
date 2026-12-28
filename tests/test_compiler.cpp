@@ -564,11 +564,11 @@ return integer1 + integer2
     const std::size_t load_one_count =
         static_cast<std::size_t>(std::count_if(constants_function.code, constants_function.code + constants_function.code_size,
             [](Instruction instruction) { return GET_OP(instruction) == Op::LoadInt && GET_Bx(instruction) == 1; }));
-    assert(load_one_count == 4);
+    assert(load_one_count == 2);
     assert(std::count_if(constants_function.code, constants_function.code + constants_function.code_size,
-               [](Instruction instruction) { return GET_OP(instruction) == Op::Sub; }) == 1);
+               [](Instruction instruction) { return GET_OP(instruction) == Op::Sub && GET_K(instruction) && GET_C(instruction) == 1; }) == 1);
     assert(std::count_if(constants_function.code, constants_function.code + constants_function.code_size,
-               [](Instruction instruction) { return GET_OP(instruction) == Op::Le; }) == 1);
+               [](Instruction instruction) { return GET_OP(instruction) == Op::Le && GET_K(instruction) && GET_C(instruction) == 1; }) == 1);
     // Builder 的堆字符串等待 GC；运行期 unit 只持有自身的字符串池和 closure。
     assert(constants_vm.gc.object_count() == permanent_objects + 4);
     constants_vm.gc.collect();
@@ -586,6 +586,52 @@ return integer1 + integer2
     assert(constants_vm.call(constants_chunk));
     assert(constants_vm.current_thread()->error.empty());
     assert(constants_vm.current_thread()->stack.local(constants_chunk).as_int() == 2);
+}
+
+static void test_immediate_and_direct_test() {
+    VM vm;
+    Compiler compiler(vm);
+    const int slot = loadfile(compiler, "compiler/immediate_and_direct_test.al");
+    const RuntimeFunctionPrototype& function = compiled_unit(vm, slot).function_prototypes[0];
+    int direct_tests = 0;
+    int immediate_operations = 0;
+    for (std::size_t i = 0; i < function.code_size; ++i) {
+        const Instruction instruction = function.code[i];
+        const Op op = GET_OP(instruction);
+        if (op == Op::TestCompare) {
+            ++direct_tests;
+            assert(i + 1 < function.code_size && GET_OP(function.code[i + 1]) == Op::Jump);
+        }
+        if (GET_K(instruction) && ((op >= Op::Add && op <= Op::Shr) || (op >= Op::Eq && op <= Op::Ge)))
+            ++immediate_operations;
+    }
+    assert(direct_tests >= 10);
+    assert(immediate_operations >= 18);
+    for (const Op operation : {Op::Add, Op::Sub, Op::Mul, Op::Div, Op::IDiv, Op::Mod, Op::BitAnd,
+             Op::BitOr, Op::BitXor, Op::Shl, Op::Shr, Op::Eq, Op::Ne, Op::Lt, Op::Le, Op::Gt, Op::Ge}) {
+        assert(std::any_of(function.code, function.code + function.code_size,
+            [operation](Instruction instruction) { return GET_OP(instruction) == operation && GET_K(instruction); }));
+    }
+    for (int comparison = 0; comparison < 6; ++comparison) {
+        assert(std::any_of(function.code, function.code + function.code_size, [comparison](Instruction instruction) {
+            return GET_OP(instruction) == Op::TestCompare && GET_A(instruction) % 6 == comparison;
+        }));
+    }
+
+    assert(vm.call(slot));
+    assert(vm.current_thread()->error.empty());
+    const auto& stack = vm.current_thread()->stack;
+    const std::int64_t integers[] = {10, 2, 12, 8, 20, 2, 2, 2, 2, 11, 9, 20, 5};
+    for (std::size_t i = 0; i < std::size(integers); ++i) {
+        assert(stack.local(slot + static_cast<int>(i)).is_int());
+        assert(stack.local(slot + static_cast<int>(i)).as_int() == integers[i]);
+    }
+    const bool comparisons[] = {true, false, false, true, false, true};
+    for (std::size_t i = 0; i < std::size(comparisons); ++i)
+        assert(stack.local(slot + 13 + static_cast<int>(i)).as_bool() == comparisons[i]);
+    assert(stack.local(slot + 19).as_float() == 3.5);
+    assert(stack.local(slot + 20).as_int() == 266);
+    assert(stack.local(slot + 21).as_int() == 9);
 }
 
 static void test_packed_string_escape() {
@@ -3084,6 +3130,7 @@ int main() {
     test_runtime_error_unwind_closes_upvalues();
     test_register_reuse();
     test_target_registers_and_constant_reuse();
+    test_immediate_and_direct_test();
     test_packed_string_escape();
     test_while_break_and_continue();
     test_nested_while();

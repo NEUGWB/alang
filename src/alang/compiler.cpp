@@ -65,6 +65,46 @@ private:
     std::size_t previous;
 };
 
+std::optional<int> immediate_integer(const Expr& expression) {
+    if (expression.type != ExprType::Literal)
+        return std::nullopt;
+    const auto& literal = static_cast<const LiteralExpr&>(expression);
+    if (!std::holds_alternative<std::int64_t>(literal.value))
+        return std::nullopt;
+    const std::int64_t value = std::get<std::int64_t>(literal.value);
+    if (value < 0 || value > MASK_C)
+        return std::nullopt;
+    return static_cast<int>(value);
+}
+
+std::optional<Op> binary_opcode(std::string_view op) {
+    if (op == "+") return Op::Add;
+    if (op == "-") return Op::Sub;
+    if (op == "*") return Op::Mul;
+    if (op == "/") return Op::Div;
+    if (op == "//") return Op::IDiv;
+    if (op == "%") return Op::Mod;
+    if (op == "&") return Op::BitAnd;
+    if (op == "|") return Op::BitOr;
+    if (op == "~") return Op::BitXor;
+    if (op == "<<") return Op::Shl;
+    if (op == ">>") return Op::Shr;
+    if (op == "==") return Op::Eq;
+    if (op == "!=") return Op::Ne;
+    if (op == "<") return Op::Lt;
+    if (op == "<=") return Op::Le;
+    if (op == ">") return Op::Gt;
+    if (op == ">=") return Op::Ge;
+    return std::nullopt;
+}
+
+std::optional<int> comparison_index(std::string_view op) {
+    const std::optional<Op> operation = binary_opcode(op);
+    if (!operation || *operation < Op::Eq || *operation > Op::Ge)
+        return std::nullopt;
+    return static_cast<int>(*operation) - static_cast<int>(Op::Eq);
+}
+
 template <typename T> void append_constant_key(std::string& key, const T& value) {
     key.append(reinterpret_cast<const char*>(&value), sizeof(value));
 }
@@ -502,6 +542,51 @@ std::size_t Compiler::emit_test_jump(Op test, int source) {
     return emit(iJump(0));
 }
 
+std::vector<std::size_t> Compiler::emit_condition_jumps(const Expr& expression, bool jump_on_true) {
+    last_source_line = expression.line;
+    const SourceLineGuard source_line(current_line, expression.line);
+    if (expression.type == ExprType::Unary) {
+        const auto& unary = static_cast<const UnaryExpr&>(expression);
+        if (unary.op == "!")
+            return emit_condition_jumps(*unary.operand, !jump_on_true);
+    }
+    if (expression.type == ExprType::Binary) {
+        const auto& binary = static_cast<const BinaryExpr&>(expression);
+        if (binary.op == "and" || binary.op == "or") {
+            const bool collect_both = (binary.op == "and") != jump_on_true;
+            std::vector<std::size_t> left = emit_condition_jumps(*binary.left,
+                collect_both ? jump_on_true : !jump_on_true);
+            release_temporaries();
+            std::vector<std::size_t> right = emit_condition_jumps(*binary.right, jump_on_true);
+            if (collect_both) {
+                left.insert(left.end(), right.begin(), right.end());
+                return left;
+            }
+            for (const std::size_t jump : left)
+                patch_jump(jump, active_code().size());
+            return right;
+        }
+        if (const std::optional<int> comparison = comparison_index(binary.op)) {
+            const int base = active_context->next_register;
+            int left = compile_expr(*binary.left);
+            const std::optional<int> immediate = immediate_integer(*binary.right);
+            if (!immediate && left < base && may_change_variables(*binary.right)) {
+                const int snapshot = allocate_register();
+                emit(iMove(snapshot, left));
+                left = snapshot;
+            }
+            const int right = immediate ? *immediate : compile_expr(*binary.right);
+            Instruction test = iTestCompare(*comparison, left, right, jump_on_true);
+            if (immediate)
+                test = withImmediateC(test);
+            emit(test);
+            return {emit(iJump(0))};
+        }
+    }
+    const int condition = compile_expr(expression);
+    return {emit_test_jump(jump_on_true ? Op::TestTrue : Op::TestFalse, condition)};
+}
+
 void Compiler::patch_jump(std::size_t position, std::size_t target) {
     if (target > MASK_Ax)
         throw CompileError("jump target is too large");
@@ -791,6 +876,13 @@ int Compiler::compile_binary(const BinaryExpr& expression, int destination) {
     }
     const int result_base = active_context->next_register;
     int left = compile_expr(*expression.left);
+    const std::optional<int> immediate = immediate_integer(*expression.right);
+    const std::optional<Op> operation = binary_opcode(expression.op);
+    if (immediate && operation) {
+        const int result = destination >= 0 ? destination : left >= result_base ? left : allocate_register();
+        emit(withImmediateC(makeABC(*operation, result, left, *immediate)));
+        return result;
+    }
     if (left < result_base && may_change_variables(*expression.right)) {
         const int snapshot = allocate_register();
         emit(iMove(snapshot, left));
@@ -1196,12 +1288,12 @@ void Compiler::compile_index_assignment(const IndexAssignStatement& statement) {
 void Compiler::compile_if(const IfStatement& statement) {
     std::vector<std::size_t> exit_jumps;
     for (const IfBranch& branch : statement.branches) {
-        const int condition = compile_expr(*branch.condition);
-        const std::size_t next_branch = emit_test_jump(Op::TestFalse, condition);
+        const std::vector<std::size_t> next_branch = emit_condition_jumps(*branch.condition, false);
         release_temporaries();
         compile_scoped_statements(branch.body);
         exit_jumps.push_back(emit(iJump(0)));
-        patch_jump(next_branch, active_code().size());
+        for (const std::size_t jump : next_branch)
+            patch_jump(jump, active_code().size());
     }
     if (statement.else_body)
         compile_scoped_statements(*statement.else_body);
@@ -1211,8 +1303,7 @@ void Compiler::compile_if(const IfStatement& statement) {
 
 void Compiler::compile_while(const WhileStatement& statement) {
     const std::size_t condition_start = active_code().size();
-    const int condition = compile_expr(*statement.condition);
-    const std::size_t exit_jump = emit_test_jump(Op::TestFalse, condition);
+    const std::vector<std::size_t> exit_jumps = emit_condition_jumps(*statement.condition, false);
     release_temporaries();
     active_context->loops.push_back({condition_start, active_context->scopes.size(), {}});
     try {
@@ -1224,7 +1315,8 @@ void Compiler::compile_while(const WhileStatement& statement) {
     const std::size_t continue_jump = emit(iJump(0));
     patch_jump(continue_jump, condition_start);
     const std::size_t loop_end = active_code().size();
-    patch_jump(exit_jump, loop_end);
+    for (const std::size_t jump : exit_jumps)
+        patch_jump(jump, loop_end);
     for (const std::size_t jump : active_context->loops.back().break_jumps) {
         patch_jump(jump, loop_end);
     }

@@ -1527,7 +1527,16 @@ bool VM::execute_arithmetic_instruction(Stack& stack, int& ip, Instruction instr
     const int b = GET_B(instruction);
     const int c = GET_C(instruction);
     const Value left = stack._local(b);
-    const Value right = stack._local(c);
+    const Value right = GET_K(instruction) ? Value(static_cast<std::int64_t>(c)) : stack._local(c);
+    if (GET_K(instruction) && left.is_int()) {
+        const char* operation_error = nullptr;
+        const Value fast_result = IntegerOperation(left.as_int(), static_cast<std::int64_t>(c), operation_error);
+        if (operation_error == nullptr) {
+            stack._set_local(a, fast_result);
+            ++ip;
+            return true;
+        }
+    }
     Value result = Value::null();
     if (!arithmetic_impl<operation, IntegerOperation, FloatingOperation>(left, right, result)) {
         return false;
@@ -1604,7 +1613,8 @@ bool VM::bitwise(Op op, const Value& lhs, const Value& rhs, Value& result) {
 template <Op operation> bool VM::execute_bitwise_instruction(Stack& stack, int& ip, Instruction instruction) {
     const int a = GET_A(instruction);
     const Value left = stack._local(GET_B(instruction));
-    const Value right = stack._local(GET_C(instruction));
+    const Value right = GET_K(instruction) ? Value(static_cast<std::int64_t>(GET_C(instruction)))
+                                           : stack._local(GET_C(instruction));
     Value result = Value::null();
     if (!bitwise_impl<operation>(left, right, result)) {
         return false;
@@ -1819,7 +1829,8 @@ bool VM::compare(Op op, const Value& lhs, const Value& rhs, Value& result) {
 template <Op operation> bool VM::execute_comparison_instruction(Stack& stack, int& ip, Instruction instruction) {
     const int a = GET_A(instruction);
     const Value left = stack._local(GET_B(instruction));
-    const Value right = stack._local(GET_C(instruction));
+    const Value right = GET_K(instruction) ? Value(static_cast<std::int64_t>(GET_C(instruction)))
+                                           : stack._local(GET_C(instruction));
     Value result = Value::null();
     if (!compare_impl<operation>(left, right, result)) {
         return false;
@@ -2012,6 +2023,77 @@ void VM::run_until(std::size_t call_depth) {
             case Op::LoadInt: {
                 const int destination = GET_A(ins);
                 stack._set_local_int(destination, static_cast<std::int64_t>(GET_Bx(ins)));
+                ++ip;
+                break;
+            }
+
+            case Op::AddI: {
+                const int destination = GET_A(ins);
+                const Value& source = stack._local(GET_B(ins));
+                const std::int64_t immediate = GET_C(ins);
+                if (source.is_int()) {
+                    stack._set_local_int(destination, source.as_int() + immediate);
+                } else {
+                    Value result = Value::null();
+                    if (!arithmetic_impl<Op::Add, arithmetic_add<std::int64_t>, arithmetic_add<double>>(source,
+                            Value(immediate), result)) {
+                        return;
+                    }
+                    stack._set_local(destination, result);
+                }
+                ++ip;
+                break;
+            }
+
+            case Op::ModI: {
+                const int destination = GET_A(ins);
+                const Value& source = stack._local(GET_B(ins));
+                const std::int64_t immediate = GET_C(ins);
+                if (source.is_int() && immediate != 0) {
+                    const std::int64_t remainder = source.as_int() % immediate;
+                    stack._set_local_int(destination, remainder < 0 ? remainder + immediate : remainder);
+                } else {
+                    Value result = Value::null();
+                    if (!arithmetic_impl<Op::Mod, arithmetic_modulo<std::int64_t>, arithmetic_modulo<double>>(source,
+                            Value(immediate), result)) {
+                        return;
+                    }
+                    stack._set_local(destination, result);
+                }
+                ++ip;
+                break;
+            }
+
+            case Op::AddInt: {
+                const Value& left = stack._local(GET_B(ins));
+                const Value& right = stack._local(GET_C(ins));
+                if (left.is_int() && right.is_int()) {
+                    stack._set_local_int(GET_A(ins), left.as_int() + right.as_int());
+                } else {
+                    Value result = Value::null();
+                    if (!arithmetic_impl<Op::Add, arithmetic_add<std::int64_t>, arithmetic_add<double>>(left, right,
+                            result)) {
+                        return;
+                    }
+                    stack._set_local(GET_A(ins), result);
+                }
+                ++ip;
+                break;
+            }
+
+            case Op::SubInt: {
+                const Value& left = stack._local(GET_B(ins));
+                const Value& right = stack._local(GET_C(ins));
+                if (left.is_int() && right.is_int()) {
+                    stack._set_local_int(GET_A(ins), left.as_int() - right.as_int());
+                } else {
+                    Value result = Value::null();
+                    if (!arithmetic_impl<Op::Sub, arithmetic_subtract<std::int64_t>, arithmetic_subtract<double>>(left,
+                            right, result)) {
+                        return;
+                    }
+                    stack._set_local(GET_A(ins), result);
+                }
                 ++ip;
                 break;
             }
@@ -2277,6 +2359,73 @@ void VM::run_until(std::size_t call_depth) {
                 } else {
                     ip += 2;
                 }
+                break;
+            }
+
+            case Op::TestCompare: {
+                const int encoded = GET_A(ins);
+                const Op comparison = static_cast<Op>(static_cast<int>(Op::Eq) + encoded % 6);
+                const Value left = stack._local(GET_B(ins));
+                const Value right = GET_K(ins) ? Value(static_cast<std::int64_t>(GET_C(ins)))
+                                               : stack._local(GET_C(ins));
+                bool matched;
+                if (left.is_int() && right.is_int()) {
+                    const std::int64_t lhs = left.as_int();
+                    const std::int64_t rhs = right.as_int();
+                    switch (comparison) {
+                        case Op::Eq: matched = lhs == rhs; break;
+                        case Op::Ne: matched = lhs != rhs; break;
+                        case Op::Lt: matched = lhs < rhs; break;
+                        case Op::Le: matched = lhs <= rhs; break;
+                        case Op::Gt: matched = lhs > rhs; break;
+                        case Op::Ge: matched = lhs >= rhs; break;
+                        default: matched = false; break;
+                    }
+                } else {
+                    Value result = Value::null();
+                    if (!compare(comparison, left, right, result)) {
+                        return;
+                    }
+                    matched = result.as_bool();
+                }
+                const bool take_jump = matched == (encoded >= 6);
+                ip = take_jump ? GET_Ax(active_function.code[static_cast<std::size_t>(ip + 1)]) : ip + 2;
+                break;
+            }
+
+            case Op::TestEqInt: {
+                const Value& source = stack._local(GET_A(ins));
+                const std::int64_t immediate = GET_Bx(ins);
+                bool equal;
+                if (source.is_int()) {
+                    equal = source.as_int() == immediate;
+                } else {
+                    const Value operand = source;
+                    Value result = Value::null();
+                    if (!compare_impl<Op::Eq>(operand, Value(immediate), result)) {
+                        return;
+                    }
+                    equal = result.as_bool();
+                }
+                ip = equal ? ip + 2 : GET_Ax(active_function.code[static_cast<std::size_t>(ip + 1)]);
+                break;
+            }
+
+            case Op::TestLtIntK: {
+                const Value& source = stack._local(GET_A(ins));
+                const Value& bound = active_function.constants[GET_Bx(ins)];
+                bool less;
+                if (source.is_int()) {
+                    less = source.as_int() < bound.as_int();
+                } else {
+                    const Value operand = source;
+                    Value result = Value::null();
+                    if (!compare_impl<Op::Lt>(operand, bound, result)) {
+                        return;
+                    }
+                    less = result.as_bool();
+                }
+                ip = less ? ip + 2 : GET_Ax(active_function.code[static_cast<std::size_t>(ip + 1)]);
                 break;
             }
 

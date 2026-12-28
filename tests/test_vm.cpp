@@ -296,6 +296,70 @@ static void test_int64_arithmetic_and_comparison_precision() {
     assert(comparison.as_bool());
 }
 
+static Value run_integer_fast_unit(const std::vector<Instruction>& code, const std::vector<Value>& constants,
+    const Value& first, const Value& second = Value::null()) {
+    VM vm;
+    CompiledUnitBuilder builder;
+    FunctionPrototype& prototype = builder.function_prototypes.front();
+    prototype.arity = 2;
+    prototype.stack_size = 3;
+    prototype.code = code;
+    prototype.constants = constants;
+    vm.current_thread()->stack.push(make_test_function(vm, builder));
+    vm.current_thread()->stack.push(first);
+    vm.current_thread()->stack.push(second);
+    assert(vm.call(0, 2));
+    assert(vm.current_thread()->stack.size() == 1);
+    return vm.current_thread()->stack.at(0);
+}
+
+static void test_integer_fast_instructions() {
+    const Value five(std::int64_t{5});
+    assert(run_integer_fast_unit({iAddI(2, 0, 2), iReturnValue(2)}, {}, five).as_int() == 7);
+    assert(run_integer_fast_unit({iAddI(2, 0, 2), iReturnValue(2)}, {}, Value(1.5)).as_float() == 3.5);
+    assert(run_integer_fast_unit({iModI(2, 0, 2), iReturnValue(2)}, {}, Value(std::int64_t{-5})).as_int() == 1);
+    assert(run_integer_fast_unit({iModI(2, 0, 2), iReturnValue(2)}, {}, Value(-5.5)).as_float() == 0.5);
+    assert(run_integer_fast_unit({iAddInt(2, 0, 1), iReturnValue(2)}, {}, five, Value(std::int64_t{3})).as_int() == 8);
+    assert(run_integer_fast_unit({iAddInt(2, 0, 1), iReturnValue(2)}, {}, Value(1.5), five).as_float() == 6.5);
+    assert(run_integer_fast_unit({iSubInt(2, 0, 1), iReturnValue(2)}, {}, five, Value(std::int64_t{3})).as_int() == 2);
+    assert(run_integer_fast_unit({iSubInt(2, 0, 1), iReturnValue(2)}, {}, Value(1.5), five).as_float() == -3.5);
+
+    const std::vector<Instruction> equal_code = {
+        iTestEqInt(0, 2),
+        iJump(4),
+        iLoadInt(2, 1),
+        iReturnValue(2),
+        iLoadInt(2, 0),
+        iReturnValue(2),
+    };
+    assert(run_integer_fast_unit(equal_code, {}, Value(std::int64_t{2})).as_int() == 1);
+    assert(run_integer_fast_unit(equal_code, {}, Value(2.0)).as_int() == 1);
+    assert(run_integer_fast_unit(equal_code, {}, Value(std::int64_t{3})).as_int() == 0);
+
+    const std::vector<Instruction> less_code = {
+        iTestLtIntK(0, 0),
+        iJump(4),
+        iLoadInt(2, 1),
+        iReturnValue(2),
+        iLoadInt(2, 0),
+        iReturnValue(2),
+    };
+    const std::vector<Value> bound = {Value(std::int64_t{3})};
+    assert(run_integer_fast_unit(less_code, bound, Value(std::int64_t{2})).as_int() == 1);
+    assert(run_integer_fast_unit(less_code, bound, Value(3.5)).as_int() == 0);
+    const std::vector<Value> large_bound = {Value(std::int64_t{9007199254740993LL})};
+    assert(run_integer_fast_unit(less_code, large_bound, Value(std::int64_t{9007199254740992LL})).as_int() == 1);
+
+    VM vm;
+    CompiledUnitBuilder builder;
+    FunctionPrototype& prototype = builder.function_prototypes.front();
+    prototype.stack_size = 2;
+    prototype.code = {iLoadInt(0, 7), iModI(1, 0, 0), iReturnValue(1)};
+    vm.current_thread()->stack.push(make_test_function(vm, builder));
+    assert(!vm.call(0));
+    assert(!vm.current_thread()->error.empty());
+}
+
 static void test_host_call_api() {
     VM vm;
     CompiledUnitBuilder builder;
@@ -688,6 +752,7 @@ int main() {
     test_stack_storage();
     test_instruction_layout();
     test_int64_arithmetic_and_comparison_precision();
+    test_integer_fast_instructions();
     test_host_call_api();
     test_host_call_flexible_arity();
     test_c_function_call_paths();

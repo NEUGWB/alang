@@ -225,7 +225,7 @@ void write_constant(Writer& writer, const RuntimeFunctionPrototype& function, st
 void write_unit(Writer& writer, const CompiledUnit& unit) {
     writer.raw(MAGIC, sizeof(MAGIC));
     writer.u32(FORMAT_VERSION);
-    writer.u32(static_cast<std::uint32_t>(Op::YieldVararg) + 1);
+    writer.u32(static_cast<std::uint32_t>(Op::TestCompare) + 1);
     writer.name(unit.source_name);
     writer.count(unit.function_prototype_count);
     writer.count(unit.class_prototype_count);
@@ -309,7 +309,11 @@ void read_unit(Reader& reader, VM& vm, CompiledUnitBuilder& unit) {
     if (std::memcmp(reader.raw(sizeof(MAGIC)), MAGIC, sizeof(MAGIC)) != 0) {
         bad_file("wrong magic");
     }
-    if (reader.u32() != FORMAT_VERSION || reader.u32() != static_cast<std::uint32_t>(Op::YieldVararg) + 1) {
+    const std::uint32_t format = reader.u32();
+    const std::uint32_t opcode_count = reader.u32();
+    if (format != FORMAT_VERSION || (opcode_count != static_cast<std::uint32_t>(Op::YieldVararg) + 1 &&
+                                        opcode_count != static_cast<std::uint32_t>(Op::SubInt) + 1 &&
+                                        opcode_count != static_cast<std::uint32_t>(Op::TestCompare) + 1)) {
         bad_file("unsupported version or instruction set");
     }
     unit.source_name = vm.make_string_value(reader.name());
@@ -426,7 +430,10 @@ void validate_unit(const CompiledUnitBuilder& unit) {
             const int c = GET_C(instruction);
             const int bx = GET_Bx(instruction);
             // Jump uses iAx, where bit 24 is part of the target, not K.
-            if (op != Op::Jump && (instruction & MASK_K) != 0)
+            const bool immediate_c = GET_K(instruction);
+            const bool supports_immediate_c =
+                (op >= Op::Add && op <= Op::Shr) || (op >= Op::Eq && op <= Op::Ge) || op == Op::TestCompare;
+            if (op != Op::Jump && immediate_c && !supports_immediate_c)
                 bad_file("unsupported K bit");
             switch (op) {
                 case Op::Move:
@@ -446,8 +453,27 @@ void validate_unit(const CompiledUnitBuilder& unit) {
                 case Op::LoadInt:
                     reg(a);
                     break;
+                case Op::AddI:
+                case Op::ModI:
+                    reg(a);
+                    reg(b);
+                    break;
+                case Op::TestEqInt:
+                    reg(a);
+                    if (pc + 2 >= code_size || GET_OP(function.code[pc + 1]) != Op::Jump)
+                        bad_file("test must be followed by jump and continuation");
+                    break;
+                case Op::TestLtIntK:
+                    reg(a);
+                    if (static_cast<std::size_t>(bx) >= function.constants.size() || !function.constants[bx].is_int())
+                        bad_file("integer bound constant required");
+                    if (pc + 2 >= code_size || GET_OP(function.code[pc + 1]) != Op::Jump)
+                        bad_file("test must be followed by jump and continuation");
+                    break;
                 case Op::Add:
                 case Op::Sub:
+                case Op::AddInt:
+                case Op::SubInt:
                 case Op::Mul:
                 case Op::Div:
                 case Op::IDiv:
@@ -467,7 +493,17 @@ void validate_unit(const CompiledUnitBuilder& unit) {
                 case Op::Is:
                     reg(a);
                     reg(b);
-                    reg(c);
+                    if (!immediate_c)
+                        reg(c);
+                    break;
+                case Op::TestCompare:
+                    if (a >= 12)
+                        bad_file("invalid comparison test");
+                    reg(b);
+                    if (!immediate_c)
+                        reg(c);
+                    if (pc + 2 >= code_size || GET_OP(function.code[pc + 1]) != Op::Jump)
+                        bad_file("test must be followed by jump and continuation");
                     break;
                 case Op::Positive:
                 case Op::Negative:

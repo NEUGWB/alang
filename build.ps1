@@ -29,6 +29,7 @@ param(
         "test-cli",
         "benchmark-fibonacci",
         "benchmark-fibonacci-immediates",
+        "benchmark-integer-loop",
         "benchmark-value-payload",
         "all-tests"
     )]
@@ -257,6 +258,17 @@ function Build-BenchmarkFibonacciImmediates {
     Invoke-Native "cl.exe" $arguments
 }
 
+function Build-BenchmarkIntegerLoop {
+    Build-Library -Release
+    $arguments = @(Get-CommonCompilerArguments -Release)
+    $arguments += @(
+        "/Febenchmark_integer_loop.exe",
+        (Join-Path $projectRoot "benchmarks\benchmark_integer_loop.cpp"),
+        "alang_release.lib"
+    )
+    Invoke-Native "cl.exe" $arguments
+}
+
 function Build-BenchmarkValuePayload {
     $arguments = @(Get-CommonCompilerArguments -Release)
     $arguments += @(
@@ -296,6 +308,7 @@ try {
         "test-cli" { Build-Test "cli" }
         "benchmark-fibonacci" { Build-BenchmarkFibonacci }
         "benchmark-fibonacci-immediates" { Build-BenchmarkFibonacciImmediates }
+        "benchmark-integer-loop" { Build-BenchmarkIntegerLoop }
         "benchmark-value-payload" { Build-BenchmarkValuePayload }
         "all-tests" {
             Build-Test "value"

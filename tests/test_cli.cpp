@@ -120,6 +120,15 @@ void test_bytecode_file(const std::filesystem::path& executable) {
     const ProcessResult string_run = run_process(executable, {output.string()}, true);
     assert(string_run.exit_code == 0 && string_run.output == "binary only\n");
 
+    assert(run_process(executable,
+               {"-o", output.string(), "-c", "if (1 < 2 and 4 >= 3) { print(10 % 3 + 2) }"}, true)
+               .exit_code == 0);
+    const ProcessResult immediate_run = run_process(executable, {output.string()}, true);
+    assert(immediate_run.exit_code == 0 && immediate_run.output == "3\n");
+    const ProcessResult immediate_listing = run_process(executable, {"-s", output.string()}, true);
+    assert(immediate_listing.exit_code == 0);
+    assert(immediate_listing.output.find("TestCompare") != std::string::npos);
+
     assert(run_process(executable, {"-o", output.string(), "-c", "return 42"}, true).exit_code == 0);
     const std::string import_code = "print(import('" + output.generic_string() + "'))";
     const ProcessResult imported = run_process(executable, {"-c", import_code}, true);

@@ -159,6 +159,8 @@ private:
 
     std::size_t emit_test_jump(Op test, int source);
 
+    std::vector<std::size_t> emit_condition_jumps(const Expr& expression, bool jump_on_true);
+
     void patch_jump(std::size_t position, std::size_t target);
 
     int add_upvalue(FunctionContext& context, bool from_local, int index, std::string_view name);

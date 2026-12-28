@@ -120,6 +120,20 @@ const char* op_name(Op op) {
             return "YieldValue";
         case Op::YieldVararg:
             return "YieldVararg";
+        case Op::AddI:
+            return "AddI";
+        case Op::ModI:
+            return "ModI";
+        case Op::TestEqInt:
+            return "TestEqInt";
+        case Op::TestLtIntK:
+            return "TestLtIntK";
+        case Op::AddInt:
+            return "AddInt";
+        case Op::SubInt:
+            return "SubInt";
+        case Op::TestCompare:
+            return "TestCompare";
     }
     return "?";
 }
@@ -156,8 +170,14 @@ static void dump_function(const RuntimeFunctionPrototype& prototype, std::size_t
             case Op::LoadInt:
                 std::fprintf(output, "r%d, %d", a, bx);
                 break;
+            case Op::AddI:
+            case Op::ModI:
+                std::fprintf(output, "r%d, r%d, %d", a, b, c);
+                break;
             case Op::Add:
             case Op::Sub:
+            case Op::AddInt:
+            case Op::SubInt:
             case Op::Mul:
             case Op::Div:
             case Op::IDiv:
@@ -174,8 +194,17 @@ static void dump_function(const RuntimeFunctionPrototype& prototype, std::size_t
             case Op::Gt:
             case Op::Ge:
             case Op::Is:
-                std::fprintf(output, "r%d, r%d, r%d", a, b, c);
+                if (GET_K(instruction))
+                    std::fprintf(output, "r%d, r%d, #%d", a, b, c);
+                else
+                    std::fprintf(output, "r%d, r%d, r%d", a, b, c);
                 break;
+            case Op::TestCompare: {
+                static constexpr const char* names[] = {"==", "!=", "<", "<=", ">", ">="};
+                std::fprintf(output, "r%d %s %s%d, jump-if-%s", b, names[a % 6], GET_K(instruction) ? "#" : "r",
+                    c, a >= 6 ? "true" : "false");
+                break;
+            }
             case Op::Positive:
             case Op::Negative:
             case Op::BitNot:
@@ -206,6 +235,12 @@ static void dump_function(const RuntimeFunctionPrototype& prototype, std::size_t
             case Op::TestFalse:
             case Op::TestTrue:
                 std::fprintf(output, "r%d", a);
+                break;
+            case Op::TestEqInt:
+                std::fprintf(output, "r%d, %d", a, bx);
+                break;
+            case Op::TestLtIntK:
+                std::fprintf(output, "r%d, K%d", a, bx);
                 break;
             case Op::MakeClosure:
                 std::fprintf(output, "r%d, P%d", a, bx);
