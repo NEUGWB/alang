@@ -247,6 +247,12 @@ static void test_instruction_layout() {
     const Instruction member_vararg = iCallMemberVararg(4, 5, 6);
     assert(GET_OP(member_vararg) == Op::CallMemberVararg);
     assert((member_vararg & MASK_K) == 0);
+    const Instruction member_const = iCallMemberConst(1, 2, 3);
+    assert(GET_OP(member_const) == Op::CallMember && GET_K(member_const));
+    assert(GET_A(member_const) == 1 && GET_B(member_const) == 2 && GET_C(member_const) == 3);
+    const Instruction member_vararg_const = iCallMemberVarargConst(4, 5, 6);
+    assert(GET_OP(member_vararg_const) == Op::CallMemberVararg && GET_K(member_vararg_const));
+    assert(GET_A(member_vararg_const) == 4 && GET_B(member_vararg_const) == 5 && GET_C(member_vararg_const) == 6);
 
     const Instruction abx = makeABx(Op::LoadConst, 0xAB, 0xCDEF);
     assert(GET_OP(abx) == Op::LoadConst);

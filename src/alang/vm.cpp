@@ -1249,8 +1249,11 @@ bool VM::set_member(const Value& receiver, const Value& key, const Value& value)
             return false;
         }
         ObjectInstance* instance = receiver.is_instance() ? receiver.as_instance() : nullptr;
-        if (object->find_field(key) != nullptr ||
-            (string_key && instance != nullptr && instance->find_method(name) != nullptr)) {
+        if (Value* field = object->find_field(key)) {
+            *field = value;
+            return true;
+        }
+        if (string_key && instance != nullptr && instance->find_method(name) != nullptr) {
             object->set_field(key, value);
             return true;
         }
@@ -2248,7 +2251,8 @@ void VM::run_until(std::size_t call_depth) {
                 const Op call_op = GET_OP(ins);
                 const bool expands_varargs = call_op == Op::CallMemberVararg;
                 const int base = GET_A(ins);
-                const Value name_value = stack._local(GET_B(ins));
+                const Value name_value = GET_K(ins) ? constant(static_cast<std::size_t>(GET_B(ins)))
+                                                     : stack._local(GET_B(ins));
                 if (!name_value.is_string()) {
                     error = "ip=" + std::to_string(ip) + ": member name must be string";
                     return;

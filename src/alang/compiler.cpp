@@ -1020,10 +1020,16 @@ int Compiler::compile_member_call(const MemberExpr& member,
     for (std::size_t i = 0; i < fixed_count; ++i) {
         compile_expr_into(*argument_expressions[i], base + 1 + static_cast<int>(i));
     }
-    const int name = allocate_register();
-    emit(iLoadConst(name, add_string_constant(member.name)));
-    emit(expands_varargs ? iCallMemberVararg(base, name, static_cast<int>(fixed_count))
-                         : iCallMember(base, name, static_cast<int>(fixed_count)));
+    const int name_constant = add_string_constant(member.name);
+    if (name_constant <= static_cast<int>(MASK_B)) {
+        emit(expands_varargs ? iCallMemberVarargConst(base, name_constant, static_cast<int>(fixed_count))
+                             : iCallMemberConst(base, name_constant, static_cast<int>(fixed_count)));
+    } else {
+        const int name = allocate_register();
+        emit(iLoadConst(name, name_constant));
+        emit(expands_varargs ? iCallMemberVararg(base, name, static_cast<int>(fixed_count))
+                             : iCallMember(base, name, static_cast<int>(fixed_count)));
+    }
     if (adjust_results) {
         emit(iAdjustResults(base, static_cast<int>(result_count)));
     }

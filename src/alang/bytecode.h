@@ -66,8 +66,8 @@ enum class Op : uint8_t {
     GetMemberConst,   // iABx  A,Bx   : in place: local[A] = local[A][constants[Bx]]
     SetMember,        // iABC  A,B,C  : local[A][local[C]] = local[B]
     SetField,         // iABC  A,B,C  : directly set local[A].fields[local[C]] = local[B]
-    CallMember,       // iABC  A,B,C  : call local[A][local[B]] with C arguments
-    CallMemberVararg, // iABC A,B,C : call member with C fixed arguments followed by ...
+    CallMember,       // iABC  A,B,C  : call local[A][name] with C arguments; K selects constants[B] over local[B]
+    CallMemberVararg, // iABC A,B,C : same name selection, with C fixed arguments followed by ...
     Eq,               // iABC  A,B,C  : local[A] = local[B] == local[C]
     Ne,               // iABC  A,B,C  : local[A] = local[B] != local[C]
     Lt,               // iABC  A,B,C  : local[A] = local[B] <  local[C]
@@ -170,8 +170,14 @@ inline Instruction iGetMemberConst(int target, int name) { return makeABx(Op::Ge
 inline Instruction iSetMember(int receiver, int src, int name) { return makeABC(Op::SetMember, receiver, src, name); }
 inline Instruction iSetField(int receiver, int src, int key) { return makeABC(Op::SetField, receiver, src, key); }
 inline Instruction iCallMember(int base, int name, int nargs) { return makeABC(Op::CallMember, base, name, nargs); }
+inline Instruction iCallMemberConst(int base, int name, int nargs) {
+    return iCallMember(base, name, nargs) | MASK_K;
+}
 inline Instruction iCallMemberVararg(int base, int name, int fixed_count) {
     return makeABC(Op::CallMemberVararg, base, name, fixed_count);
+}
+inline Instruction iCallMemberVarargConst(int base, int name, int fixed_count) {
+    return iCallMemberVararg(base, name, fixed_count) | MASK_K;
 }
 inline Instruction iEq(int dst, int lhs, int rhs) { return makeABC(Op::Eq, dst, lhs, rhs); }
 inline Instruction iNe(int dst, int lhs, int rhs) { return makeABC(Op::Ne, dst, lhs, rhs); }

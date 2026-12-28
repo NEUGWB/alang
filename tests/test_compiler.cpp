@@ -1031,6 +1031,10 @@ return a, b, c, d, e
                 found_value_call = found_value_call || op == Op::CallValue;
                 found_value_vararg = found_value_vararg || op == Op::CallValueVararg;
                 found_member_vararg = found_member_vararg || op == Op::CallMemberVararg;
+                if (op == Op::CallMemberVararg) {
+                    assert(GET_K(prototype.code[i]));
+                    assert(prototype.constants[GET_B(prototype.code[i])].as_string_view() == "invoke");
+                }
                 assert(i + 1 < prototype.code_size);
                 assert(GET_OP(prototype.code[i + 1]) == Op::AdjustResults);
                 assert(GET_A(prototype.code[i]) == GET_A(prototype.code[i + 1]));
@@ -1244,13 +1248,9 @@ static void test_class_and_object_runtime() {
             if (GET_OP(instruction) != Op::CallMember && GET_OP(instruction) != Op::CallMemberVararg)
                 continue;
             ++member_call_count;
-            // Receiver lives at base, the member name is loaded into B, and
-            // this call's fixed argument count is encoded directly in C.
-            assert(i > 0);
-            const Instruction load_name = prototype.code[i - 1];
-            assert(GET_OP(load_name) == Op::LoadConst);
-            assert(GET_A(load_name) == GET_B(instruction));
-            assert(prototype.constants[GET_Bx(load_name)].is_string());
+            assert(GET_K(instruction));
+            assert(GET_B(instruction) < prototype.constant_count);
+            assert(prototype.constants[GET_B(instruction)].is_string());
         }
     }
     assert(member_call_count != 0);
@@ -1314,11 +1314,8 @@ item.use(1, 2)
             continue;
         }
         argument_counts.push_back(GET_C(instruction));
-        assert(i > 0);
-        const Instruction load_name = prototype.code[i - 1];
-        assert(GET_OP(load_name) == Op::LoadConst);
-        assert(GET_A(load_name) == GET_B(instruction));
-        assert(prototype.constants[GET_Bx(load_name)].as_string_view() == "use");
+        assert(GET_K(instruction));
+        assert(prototype.constants[GET_B(instruction)].as_string_view() == "use");
     }
     assert((argument_counts == std::vector<int>{0, 1, 2}));
 
@@ -1326,6 +1323,30 @@ item.use(1, 2)
         static_cast<std::size_t>(std::count_if(prototype.constants, prototype.constants + prototype.constant_count,
             [](const Value& value) { return value.is_string() && value.as_string_view() == "use"; }));
     assert(use_constants == 1);
+}
+
+static void test_member_call_large_constant_pool() {
+    VM vm;
+    Compiler compiler(vm);
+    std::string source = "var obj = {}\nvar ignored = null\n";
+    for (int i = 0; i < 260; ++i) {
+        source += "ignored = 'constant_" + std::to_string(i) + "'\n";
+    }
+    source += "obj.use = fun() { return 7 }\nreturn obj.use()\n";
+    const int chunk = compiler.compile(Parser(source).parse_program());
+    const RuntimeFunctionPrototype& prototype = compiled_unit(vm, chunk).function_prototypes[0];
+    const auto call = std::find_if(prototype.code, prototype.code + prototype.code_size,
+        [](Instruction instruction) { return GET_OP(instruction) == Op::CallMember; });
+    assert(call != prototype.code + prototype.code_size);
+    assert(!GET_K(*call));
+    assert(call != prototype.code);
+    const Instruction load_name = *(call - 1);
+    assert(GET_OP(load_name) == Op::LoadConst);
+    assert(GET_A(load_name) == GET_B(*call));
+    assert(GET_Bx(load_name) > MASK_B);
+    assert(prototype.constants[GET_Bx(load_name)].as_string_view() == "use");
+    assert(vm.call(chunk));
+    assert(vm.current_thread()->stack.at(chunk).as_int() == 7);
 }
 
 static void test_class_inheritance() {
@@ -3153,6 +3174,7 @@ int main() {
     test_string_library();
     test_class_and_object_runtime();
     test_member_call_argument_encoding();
+    test_member_call_large_constant_pool();
     test_class_inheritance();
     test_call_metamethod();
     test_member_metamethods();

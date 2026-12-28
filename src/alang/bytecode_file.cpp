@@ -433,7 +433,8 @@ void validate_unit(const CompiledUnitBuilder& unit) {
             const bool immediate_c = GET_K(instruction);
             const bool supports_immediate_c =
                 (op >= Op::Add && op <= Op::Shr) || (op >= Op::Eq && op <= Op::Ge) || op == Op::TestCompare;
-            if (op != Op::Jump && immediate_c && !supports_immediate_c)
+            if (op != Op::Jump && immediate_c && !supports_immediate_c && op != Op::CallMember &&
+                op != Op::CallMemberVararg)
                 bad_file("unsupported K bit");
             switch (op) {
                 case Op::Move:
@@ -526,7 +527,14 @@ void validate_unit(const CompiledUnitBuilder& unit) {
                 case Op::CallMember:
                 case Op::CallMemberVararg:
                     reg(a);
-                    reg(b);
+                    if (immediate_c) {
+                        if (static_cast<std::size_t>(b) >= function.constants.size() ||
+                            !function.constants[b].is_string()) {
+                            bad_file("member name constant must be a string");
+                        }
+                    } else {
+                        reg(b);
+                    }
                     range(a + 1, c);
                     break;
                 case Op::Jump:

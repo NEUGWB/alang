@@ -103,6 +103,8 @@ void test_bytecode_file(const std::filesystem::path& executable) {
     assert(listing.exit_code == 0);
     assert(listing.output.find("=== function prototypes") != std::string::npos);
     assert(listing.output.find(source.string()) != std::string::npos);
+    assert(listing.output.find("CallMember") != std::string::npos);
+    assert(listing.output.find("name=K") != std::string::npos);
 
     const std::filesystem::path error_source = script_path("runtime_error.al");
     assert(run_process(executable, {"-o", output.string(), error_source.string()}, true).exit_code == 0);

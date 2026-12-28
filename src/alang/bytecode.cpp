@@ -224,10 +224,10 @@ static void dump_function(const RuntimeFunctionPrototype& prototype, std::size_t
                 std::fprintf(output, "r%d, r%d, key=r%d", a, b, c);
                 break;
             case Op::CallMember:
-                std::fprintf(output, "base=r%d, name=r%d, nargs=%d", a, b, c);
+                std::fprintf(output, "base=r%d, name=%c%d, nargs=%d", a, GET_K(instruction) ? 'K' : 'r', b, c);
                 break;
             case Op::CallMemberVararg:
-                std::fprintf(output, "base=r%d, name=r%d, fixed=%d", a, b, c);
+                std::fprintf(output, "base=r%d, name=%c%d, fixed=%d", a, GET_K(instruction) ? 'K' : 'r', b, c);
                 break;
             case Op::Jump:
                 std::fprintf(output, "%d", ax);
