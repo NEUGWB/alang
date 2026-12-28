@@ -12,6 +12,24 @@ fun make_iterator(limit) {
 var generated = array.from(make_iterator(3))
 print(generated.to_string())
 
+print(array.from([1, null, 3]).to_string())
+print(array.from({0: 'a', 1: null, 3: 'later'}).to_string())
+print(array.from({}).to_string())
+
+var custom = {0: 99, .__iter: fun(self) { return make_iterator(2) }}
+print(array.from(custom).to_string())
+
+var calls = 0
+var callable = {0: 99, .__call: fun(self) {
+    calls += 1
+    if (calls > 1) {
+        return
+    }
+    return 7
+}}
+print(array.from(callable).to_string())
+print(call(fun() { array.from({0: 3, .__iter: null}) }) is error)
+
 var source = array.create(10, 20)
 var copied = array.from(source)
 print(copied.to_string())

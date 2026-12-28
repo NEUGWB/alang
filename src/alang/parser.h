@@ -430,6 +430,8 @@ private:
 
     std::unique_ptr<Expr> parse_object_expression();
 
+    std::unique_ptr<Expr> parse_array_expression();
+
     std::unique_ptr<Expr> parse_literal();
 
     TokenStream tokens;

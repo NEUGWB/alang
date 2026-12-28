@@ -550,6 +550,9 @@ std::unique_ptr<Expr> Parser::parse_primary_atom() {
     if (is_op("{")) {
         return parse_object_expression();
     }
+    if (is_op("[")) {
+        return parse_array_expression();
+    }
     if (is_op("...")) {
         const Token start = tokens.consume();
         return at(std::make_unique<VarargsExpr>(), start);
@@ -592,6 +595,27 @@ std::unique_ptr<Expr> Parser::parse_object_expression() {
         expect_op(",");
         consume_newlines();
         if (take_op("}")) {
+            break;
+        }
+    }
+    return at(std::make_unique<ObjectExpr>(std::move(fields)), start);
+}
+
+std::unique_ptr<Expr> Parser::parse_array_expression() {
+    const Token start = tokens.consume(); // [
+    std::vector<ObjectField> fields;
+    if (take_op("]")) {
+        return at(std::make_unique<ObjectExpr>(std::move(fields)), start);
+    }
+
+    while (true) {
+        const auto index = static_cast<std::int64_t>(fields.size());
+        fields.emplace_back(at(std::make_unique<LiteralExpr>(index), start), parse_subexpr(0));
+        if (take_op("]")) {
+            break;
+        }
+        expect_op(",");
+        if (take_op("]")) {
             break;
         }
     }

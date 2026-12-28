@@ -273,10 +273,14 @@ Primary        = Literal
                | VarargsExpression
                | NewExpression
                | FunctionExpression
+               | ObjectExpression
+               | ArrayExpression
                | "(", Exp, ")" ;
 NewExpression  = "new", Identifier ;
 FunctionExpression = "fun", "(", [ ParameterList | "..." ], ")", Block ;
 VarargsExpression = "..." ;
+ObjectExpression = "{", [ ObjectFieldList ], "}" ;
+ArrayExpression = "[", [ Exp, { ",", Exp }, [ "," ] ], "]" ;
 Literal        = Number | String | "null" | "true" | "false" ;
 ```
 
@@ -666,6 +670,8 @@ alang 的 Int 是有符号 64 位，因此 `bytes` 提供 `i64` 而不提供 `u6
 
 `src/stdlib/array.h` 提供可选的原生 Class `array`。裸 `VM` 不认识数组；宿主应在编译使用数组的脚本前显式执行 `register_array(vm)`，或通过 `register_standard_library(vm)` 加载当前实现的全部标准库，由扩展自行向 globals 注册类型，不修改 VM 实现。数组由 `array.create(values...)` 创建，初始元素按实参顺序保存，零参数时仍创建空数组；`array.from(iterable)` 依照统一迭代器协议把每轮第一个返回值收集到新数组。实例提供 `push(value)`、`extend(iterable)`、`pop()`、`set(index, value)`、`get(index)`、`size()`、`find(value)`、`find_if(predicate)`、`insert(index, value)`、`remove_at(index)`、`remove_if(predicate)`、`resize(size)`、`clear()`、`to_string()`、`sort([less])` 和 `sort_by(key)`。`push`、`extend`、`insert` 原地修改且不返回值；`extend` 接受任意 iterable，自身扩展自身时复制调用开始时的元素；`pop` 删除并返回末尾元素，空数组上调用会报错；`remove_at(index)` 按下标删除并返回指定元素；`remove_if(predicate)` 删除所有谓词为真的元素并返回删除数量。`find(value)` 使用 `==` 查找，`find`、`find_if` 都返回首个匹配元素的 0 基下标，未找到返回 `null`；predicate 接收一个元素，其第一个返回值按普通布尔转换规则处理，零返回值等价于 `null`。`find_if` 和 `remove_if` 的 predicate 及 `find` 的相等比较元方法不得改变数组长度。`insert` 的合法下标范围是 `0..size`，其余基于元素的下标要求是范围内的非负 `Int`。`set` 只替换已有元素，追加使用 `push`。`resize` 缩小时释放被移除的值，扩大时用 `null` 填充新位置。`to_string()` 返回 `[value1, value2]` 形式的浅层字符串，各元素使用与 `print` 相同的表示；嵌套 Array 暂不递归展开，后续可改为统一的字符串转换元方法。`sort()` 使用语言的 `<` 比较规则原地升序排列，`sort(less)` 则调用 `less(left, right)` 判断前者是否应排在后者之前，因此可以定义降序或其他顺序；`sort_by(key)` 先按原顺序对每个元素恰好调用一次 `key(value)`，缓存其第一个返回值，再使用这些 key 的 `<` 做排序，适合计算成本较高的映射。三种形式底层都使用 `std::stable_sort`，在比较规则或 key 下等价的元素保持原有先后顺序；key 函数不得改变数组长度。Array 自身实现 `==`、`<` 和 `<=` 元方法：相等比较要求长度相同且元素逐项 `==`，顺序比较逐项使用元素的 `<`，等价前缀之后由长度决定，因此 `!=`、`>` 和 `>=` 也自然获得字典序语义；与非 Array 比较是否相等为 `false`，顺序比较则报错。数组可保存任意 `Value`，变量复制数组时共享同一实例。Array 原生实现 `__iter`，所以可以直接写 `for (value in arrayValue) { ... }`；每次进入循环都会创建独立的 CFunction iterator closure，其 closed upvalue 保存目标 Array 和从 0 开始的当前下标，因此嵌套遍历互不干扰，数组中的真实 `null` 也会正常产出。`array.create` 与 `array.from` 是 Class 静态 CFunction 字段，不接收 receiver；其余操作是实例 method，VM 会把 Array Object 放入参数 0。原生实例沿用普通 Object 的成员分派，但由宿主派生的 `ArrayObject` 保存实际数据；`new array` 会在运行时报错，避免生成不带原生存储的普通 `ObjectInstance`。
 
+`array.from` 还接受没有 `__iter`、`__call` 的 `PlainObject`，包括方括号字面量：从 Int key `0` 开始逐项读取自身字段，遇到第一个不存在的 key 就停止。字段存在但值为 `null` 时会保留这个元素；更高下标即使有值，也不会跨过中间的缺口。读取自身字段不触发 `__get`。如果对象显式提供 `__iter` 或 `__call`，仍优先使用原有迭代器协议；非函数 `__iter` 仍报错。此回退仅用于 `array.from`，不改变 `for` 或 `array.extend` 的协议。
+
 Array 的 `a[index]`/`a[index] = value` 通过原生 `__get/__set` 访问元素，编译器和 VM 不依赖 Array，也没有新增指令。Int key 必须在 `0..size-1`，负数和越界报错；写入不追加。非整数 key 保留普通动态字段语义（包括 Float key，`0.0` 不作为下标 0）。原始 fields/methods 仍优先：`object.raw_set(a, 0, value)` 可以显式建立遮蔽元素的字段，删除后恢复元素访问；`object.has/keys/items` 只处理这些 fields，不枚举 Array 元素。冻结 Array 会拒绝下标赋值，现有 `push/set/resize` 等原生方法仍按原先规则操作内部存储，`freeze` 不表示深度冻结原生容器。C++ 可在 `stdlib/array.h` 使用 `make_array(vm)`、`as_array(value)`，Bytes 的同等入口是 `make_bytes(vm, size, byte_order)`、`as_bytes(value)`；返回 Value 在跨后续 GC 分配前需显式保活。
 
 内置 Class `thread` 使用相同的原生 Object 扩展方式，但由 VM 自动注册。`thread.create(function)` 接收字节码 closure 或 CFunction，并返回持有该入口函数的 Thread Object；`thread.current()` 返回正在执行调用的 Thread Object，在顶层代码中是 main thread，在 worker 入口及其普通函数调用中是该 worker。对应的 C++ API 是 `VM::current_thread()`。`new thread` 不合法。Ready Thread 的第一次 `threadObject.run(arguments...)` 把所有显式实参转交入口函数；执行到 `yield` 时，本次 `run` 得到 yield 的零个、一个或多个值，Thread 保留完整调用栈并进入 `Suspended`。对 Suspended Thread 执行无参 `run()` 会继续运行，最终入口函数 `return` 的值由最后一次 `run` 得到，状态进入 `Dead`。嵌套 `run` 返回后，`thread.current()` 会重新指向调用方。Dead 或正在 Running 的 Thread 不能再次运行。
@@ -809,6 +815,8 @@ ObjectFieldList ::= ObjectField (',' ObjectField)* ','?
 ```
 
 `.name: value` 把 `name` 直接作为 String key；`'name': value` 中字符串字面量自然也产生 String key。没有点号或引号时，冒号左侧是普通表达式并在运行时求值，所以 `{key: value}` 使用变量 `key` 的当前值，而不是字符串 `'key'`。冒号表示 key/value 对应关系，与对象创建后的赋值 `object.name = value` 明确区分。key 与 value 都严格从左到右求值；重复 key 由后面的项覆盖。初始化使用内部的直接字段写入，不触发新对象中先前字段定义的 `__set`。
+
+方括号字面量 `[first, second, ...]` 也创建 `PlainObject`，只是自动按从 0 开始的 Int key 写入字段：`[10, 20]` 等价于 `{0: 10, 1: 20}`。允许空字面量 `[]`、换行和末尾逗号；元素表达式从左到右各求值一次，作为单值存入。它与后缀下标访问可以组合，例如 `[10, 20][1]`。这不是标准库的 `array` 实例，因此没有 `push`、`size` 等 Array 方法，也不自动支持 `for` 迭代；需要原生 Array 时可以使用 `array.from([10, 20])`。
 
 动态下标使用 `object[key]` 读取、`object[key] = value` 写入，key 是任意可求值为 `Value` 的表达式。字符串 key 与点号成员共享同一个字段，例如 `object['name']` 与 `object.name` 互通；非字符串 key 只参与 fields 查找，不参与 Class method 名称查找。缺失字段仍按现有规则调用 `__get(self, key)` 或 `__set(self, key, value)`，传入的是未经转换的原始 key；冻结检查同样适用于下标赋值。Class 的非字符串静态字段沿单继承链读取，写入当前 Class 自身。`object[key]()` 先按普通下标取得值，再作为普通 callable 调用，不自动注入 receiver。编译器直接复用 `GetMember` 和 `SetMember`，点号访问继续使用字符串常量版本 `GetMemberConst`，没有增加方括号专用字节码。
 

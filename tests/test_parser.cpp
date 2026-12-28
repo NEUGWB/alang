@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -153,6 +154,35 @@ static void test_object_expression() {
         assignment_separator_rejected = std::string(error.what()).find("expected ':'") != std::string::npos;
     }
     assert(assignment_separator_rejected);
+}
+
+static void test_array_expression() {
+    const auto expression = Parser("[1, 2 + 3, [4],]").parse_exp();
+    const ObjectExpr& array = object(*expression, 3);
+    for (std::size_t i = 0; i < array.fields.size(); ++i) {
+        assert(std::get<std::int64_t>(literal(*array.fields[i].key).value) == static_cast<std::int64_t>(i));
+    }
+    assert(std::get<std::int64_t>(literal(*array.fields[0].value).value) == 1);
+    (void)binary(*array.fields[1].value, "+");
+    (void)object(*array.fields[2].value, 1);
+
+    const auto empty = Parser("[]").parse_exp();
+    (void)object(*empty, 0);
+
+    const auto indexed = Parser("[10,\n 20][1]").parse_exp();
+    const IndexExpr& access = index(*indexed);
+    (void)object(*access.object, 2);
+    assert(std::get<std::int64_t>(literal(*access.key).value) == 1);
+
+    for (const char* source : {"[1 2]", "[1,,2]"}) {
+        bool rejected = false;
+        try {
+            (void)Parser(source).parse_exp();
+        } catch (const ParseError&) {
+            rejected = true;
+        }
+        assert(rejected);
+    }
 }
 
 static void test_variable_declaration() {
@@ -906,6 +936,7 @@ int main() {
     test_decoded_literals();
     test_identifier_expression();
     test_object_expression();
+    test_array_expression();
     test_variable_declaration();
     test_assignment();
     test_compound_assignment();

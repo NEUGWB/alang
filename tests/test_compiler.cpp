@@ -1563,6 +1563,29 @@ static void test_object_literals_and_value_keys() {
     assert((output.lines() == std::vector<std::string>{"overwritten", "quoted", "old", "7"}));
 }
 
+static void test_array_literals() {
+    VM vm;
+    StdoutCapture output(vm);
+    Compiler compiler(vm);
+    const int result_slot = loadfile(compiler, "compiler/array_literals.al");
+    assert(vm.call(result_slot));
+    assert(vm.current_thread()->error.empty());
+
+    const Value& values_value = vm.current_thread()->stack.at(result_slot);
+    const Value& empty_value = vm.current_thread()->stack.at(result_slot + 1);
+    assert(values_value.is_plain_object());
+    assert(empty_value.is_plain_object());
+    const PlainObject* values = values_value.as_plain_object();
+    assert(values->fields.size() == 4);
+    assert(values->find_field(Value(std::int64_t{0}))->as_int() == 1);
+    assert(values->find_field(Value(std::int64_t{1}))->as_int() == 25);
+    assert(values->find_field(Value(std::int64_t{2}))->is_plain_object());
+    assert(values->find_field(Value(std::int64_t{3}))->is_plain_object());
+    assert(values->find_field("0") == nullptr);
+    assert(empty_value.as_plain_object()->fields.size() == 1);
+    assert((output.lines() == std::vector<std::string>{"1", "20", "4", "item", "2", "25", "false", "first", "8", "9"}));
+}
+
 static void test_object_index_access() {
     VM vm;
     StdoutCapture output(vm);
@@ -1856,6 +1879,12 @@ static void test_builtin_array_methods() {
     assert(vm.current_thread()->error.empty());
     assert((output.lines() == std::vector<std::string>{
                                   "[1, 2, 3]",
+                                  "[1, null, 3]",
+                                  "[a, null]",
+                                  "[]",
+                                  "[1, 2]",
+                                  "[7]",
+                                  "true",
                                   "[10, 20]",
                                   "[2, 3, 4]",
                                   "[1, 2, 3, 4]",
@@ -3273,6 +3302,7 @@ int main() {
     test_member_metamethods();
     test_plain_objects();
     test_object_literals_and_value_keys();
+    test_array_literals();
     test_object_index_access();
     test_freeze_and_unfreeze();
     test_binary_metamethods_and_stable_array_sort();

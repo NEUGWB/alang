@@ -570,6 +570,21 @@ int builtin_array_from(VM& vm) {
     }
     auto result_root = vm.gc.root(result);
     const Value source = thread.stack.local(0);
+    if (source.is_plain_object()) {
+        const PlainObject* object = source.as_plain_object();
+        if (object->find_metamethod(MetaMethod::Iter) == nullptr &&
+            object->find_metamethod(MetaMethod::Call) == nullptr) {
+            for (std::int64_t index = 0;; ++index) {
+                const Value* field = object->find_field(Value(index));
+                if (field == nullptr) {
+                    break;
+                }
+                array->push(*field);
+            }
+            thread.stack.set_local(0, result);
+            return 1;
+        }
+    }
     if (!visit_iterable(vm, source, [array](const Value& value) { array->push(value); })) {
         return 0;
     }
