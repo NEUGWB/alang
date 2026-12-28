@@ -1014,6 +1014,18 @@ static void test_variadic_functions_and_forwarding() {
     assert(output.lines() == expected);
 }
 
+static void test_return_call_results() {
+    VM vm;
+    StdoutCapture output(vm);
+    assert(dofile(vm, "compiler/return_call_results.al"));
+    assert(vm.current_thread()->error.empty());
+    assert(output.lines() == std::vector<std::string>(10, "true"));
+
+    const int zero_result = vm.loadstring("fun empty() { return }\nreturn empty()");
+    assert(vm.call(zero_result));
+    assert(vm.current_thread()->stack.size() == zero_result);
+}
+
 static void test_variadic_c_functions_and_methods() {
     VM vm;
     register_array(vm);
@@ -1087,6 +1099,7 @@ return a, b, c, d, e
     bool found_multiple_result_call = false;
     bool found_zero_return = false;
     bool found_one_return = false;
+    bool found_forwarded_return = false;
     const CompiledUnit& unit = compiled_unit(vm, chunk);
     for (const RuntimeFunctionPrototype& prototype : copied(unit.function_prototypes, unit.function_prototype_count)) {
         for (std::size_t i = 0; i < prototype.code_size; ++i) {
@@ -1101,6 +1114,12 @@ return a, b, c, d, e
                     assert(prototype.constants[GET_B(prototype.code[i])].as_string_view() == "invoke");
                 }
                 assert(i + 1 < prototype.code_size);
+                if (GET_OP(prototype.code[i + 1]) == Op::ReturnCall) {
+                    found_forwarded_return = true;
+                    assert(GET_A(prototype.code[i]) ==
+                        GET_A(prototype.code[i + 1]) + GET_B(prototype.code[i + 1]));
+                    continue;
+                }
                 assert(GET_OP(prototype.code[i + 1]) == Op::AdjustResults);
                 assert(GET_A(prototype.code[i]) == GET_A(prototype.code[i + 1]));
                 const int result_count = GET_B(prototype.code[i + 1]);
@@ -1122,6 +1141,7 @@ return a, b, c, d, e
     assert(found_multiple_result_call);
     assert(found_zero_return);
     assert(found_one_return);
+    assert(found_forwarded_return);
 
     assert(vm.call(chunk));
     assert(vm.current_thread()->error.empty());
@@ -3116,6 +3136,8 @@ static void test_type_system_and_error_objects() {
     assert(!type_vm.main_thread->frozen);
     assert(type_vm.find_global("null_t") == nullptr);
     assert(type_vm.type_of(Value::null()) == type_vm.null_class);
+    assert(type_vm.is_instance_of(Value::from_instance(type_vm.main_thread), type_vm.object_class));
+    assert(!type_vm.is_instance_of(Value::from_class(type_vm.object_class), type_vm.object_class));
     const int type_chunk =
         type_vm.loadstring("class Base {}\n"
                            "class Child extends Base {}\n"
@@ -3126,7 +3148,9 @@ static void test_type_system_and_error_objects() {
                            "1 is int, 1.5 is float, true is bool, null is string, null is type(null), "
                            "script_function is function, print is cfunction, print is function, "
                            "Child is class_t, type(Child) == class_t, type(error) == class_t, "
-                           "cfunction.inherits(function), function.inherits(cfunction)");
+                           "cfunction.inherits(function), function.inherits(cfunction), "
+                           "value is object, {} is object, [1] is object, thread.current() is object, "
+                           "Child is object, 'text' is object, null is object, Child.inherits(object)");
     assert(type_vm.call(type_chunk));
     constexpr bool expected_types[] = {
         true,
@@ -3149,6 +3173,14 @@ static void test_type_system_and_error_objects() {
         true,
         true,
         true,
+        false,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
         false,
     };
     for (std::size_t index = 0; index < std::size(expected_types); ++index) {
@@ -3283,6 +3315,7 @@ int main() {
     test_function_definition_and_call();
     test_flexible_function_arguments();
     test_variadic_functions_and_forwarding();
+    test_return_call_results();
     test_variadic_c_functions_and_methods();
     test_recursive_function();
     test_function_implicit_return_and_call_statement();

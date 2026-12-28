@@ -131,6 +131,16 @@ void test_bytecode_file(const std::filesystem::path& executable) {
     assert(immediate_listing.exit_code == 0);
     assert(immediate_listing.output.find("TestCompare") != std::string::npos);
 
+    const std::string forwarded_source =
+        "fun values() { return 1, 2, 3 }; fun forward() { return values() }; "
+        "var a, b, c = forward(); print(a == 1 and b == 2 and c == 3)";
+    assert(run_process(executable, {"-o", output.string(), "-c", forwarded_source}, true).exit_code == 0);
+    const ProcessResult forwarded_run = run_process(executable, {output.string()}, true);
+    assert(forwarded_run.exit_code == 0 && forwarded_run.output == "true\n");
+    const ProcessResult forwarded_listing = run_process(executable, {"-s", output.string()}, true);
+    assert(forwarded_listing.exit_code == 0);
+    assert(forwarded_listing.output.find("ReturnCall") != std::string::npos);
+
     assert(run_process(executable, {"-o", output.string(), "-c", "return 42"}, true).exit_code == 0);
     const std::string import_code = "print(import('" + output.generic_string() + "'))";
     const ProcessResult imported = run_process(executable, {"-c", import_code}, true);

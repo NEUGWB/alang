@@ -538,6 +538,7 @@ std::unique_ptr<Expr> Parser::parse_primary_atom() {
         if (!take_op(")")) {
             expected("')'");
         }
+        expression->parenthesized = true;
         return expression;
     }
     if (is_key("new")) {

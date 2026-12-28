@@ -2725,6 +2725,14 @@ void VM::run_until(std::size_t call_depth) {
                 break;
             }
 
+            case Op::ReturnCall: {
+                const int source = GET_A(ins);
+                const int count = stack.size() - (stack.fp + source);
+                finish_code_return(thread, source, count);
+                refresh_active_function();
+                break;
+            }
+
             case Op::YieldValue:
             case Op::YieldVararg: {
                 if (active_thread == main_thread) {

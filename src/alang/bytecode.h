@@ -108,10 +108,11 @@ enum class Op : uint8_t {
     AddInt,           // iABC  A,B,C  : integer fast path for local[B] + local[C]
     SubInt,           // iABC  A,B,C  : integer fast path for local[B] - local[C]
     TestCompare,      // iABC  A,B,C  : A=comparison index (0..5) + 6 when jumping on true; B op C
+    ReturnCall,       // iABC  A,B    : return B fixed values followed by the last call's actual results
 };
 
 static_assert(POS_OP + SIZE_OP == 32, "instruction fields must fill 32 bits");
-static_assert(static_cast<Instruction>(Op::TestCompare) < (1u << SIZE_OP), "opcode field is too small");
+static_assert(static_cast<Instruction>(Op::ReturnCall) < (1u << SIZE_OP), "opcode field is too small");
 static_assert(static_cast<int>(Op::Ge) - static_cast<int>(Op::Eq) == 5,
     "TestCompare encoding requires contiguous comparison opcodes");
 
@@ -225,6 +226,7 @@ inline Instruction iAdjustResults(int base, int count) { return makeABC(Op::Adju
 inline Instruction iRet(int nret) { return makeABC(Op::Ret, nret, 0, 0); }
 inline Instruction iReturnValues(int src, int count) { return makeABC(Op::ReturnValue, src, count, 0); }
 inline Instruction iReturnVarargs(int src, int fixed_count) { return makeABC(Op::ReturnVararg, src, fixed_count, 0); }
+inline Instruction iReturnCall(int src, int fixed_count) { return makeABC(Op::ReturnCall, src, fixed_count, 0); }
 inline Instruction iReturnValue(int src) { return iReturnValues(src, 1); }
 inline Instruction iYieldValues(int src, int count) { return makeABC(Op::YieldValue, src, count, 0); }
 inline Instruction iYieldVarargs(int src, int fixed_count) { return makeABC(Op::YieldVararg, src, fixed_count, 0); }

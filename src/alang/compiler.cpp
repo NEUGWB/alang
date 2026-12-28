@@ -1004,8 +1004,8 @@ int Compiler::compile_index(const IndexExpr& expression, int destination) {
 
 int Compiler::compile_member_call(const MemberExpr& member,
     const std::vector<std::unique_ptr<Expr>>& argument_expressions, std::size_t result_count, bool adjust_results) {
-    const bool expands_varargs =
-        !argument_expressions.empty() && argument_expressions.back()->type == ExprType::Varargs;
+    const bool expands_varargs = !argument_expressions.empty() &&
+        argument_expressions.back()->type == ExprType::Varargs && !argument_expressions.back()->parenthesized;
     const std::size_t fixed_count = argument_expressions.size() - (expands_varargs ? 1 : 0);
     if (fixed_count > MASK_C) {
         throw CompileError("too many member arguments");
@@ -1041,8 +1041,8 @@ int Compiler::compile_member_call(const MemberExpr& member,
 }
 
 int Compiler::compile_call(const CallExpr& expression, std::size_t result_count, bool adjust_results) {
-    const bool expands_varargs =
-        !expression.arguments.empty() && expression.arguments.back()->type == ExprType::Varargs;
+    const bool expands_varargs = !expression.arguments.empty() &&
+        expression.arguments.back()->type == ExprType::Varargs && !expression.arguments.back()->parenthesized;
     const std::size_t fixed_count = expression.arguments.size() - (expands_varargs ? 1 : 0);
     if (fixed_count > MASK_C) {
         throw CompileError("too many function arguments");
@@ -1089,8 +1089,9 @@ std::vector<int> Compiler::compile_value_list(const std::vector<std::unique_ptr<
 
     for (std::size_t i = 0; i < expressions.size(); ++i) {
         const Expr& expression = *expressions[i];
-        const bool expanding_call = i + 1 == expressions.size() && expression.type == ExprType::Call;
-        const bool expanding_varargs = i + 1 == expressions.size() && expression.type == ExprType::Varargs;
+        const bool expandable = i + 1 == expressions.size() && !expression.parenthesized;
+        const bool expanding_call = expandable && expression.type == ExprType::Call;
+        const bool expanding_varargs = expandable && expression.type == ExprType::Varargs;
         const std::size_t remaining = requested_count > values.size() ? requested_count - values.size() : 0;
         const std::size_t produced = expanding_call || expanding_varargs ? remaining : 1;
         if (expanding_call) {
@@ -1493,21 +1494,25 @@ void Compiler::compile_return(const ReturnStatement& statement) {
     if (!active_context->is_function) {
         throw CompileError("'return' can only be used inside a function");
     }
-    const bool expands_varargs = !statement.values.empty() && statement.values.back()->type == ExprType::Varargs;
-    if (expands_varargs) {
-        if (!active_context->variadic) {
+    const Expr* last = statement.values.empty() ? nullptr : statement.values.back().get();
+    const bool expands_varargs = last != nullptr && last->type == ExprType::Varargs && !last->parenthesized;
+    const bool expands_call = last != nullptr && last->type == ExprType::Call && !last->parenthesized;
+    if (expands_varargs || expands_call) {
+        if (expands_varargs && !active_context->variadic) {
             throw CompileError("'...' can only be used inside a variadic function");
         }
         const std::size_t fixed_count = statement.values.size() - 1;
-        std::vector<int> fixed_values;
-        fixed_values.reserve(fixed_count);
+        const int result_base = active_context->next_register;
         for (std::size_t i = 0; i < fixed_count; ++i) {
             const int destination = allocate_register();
             compile_expr_into(*statement.values[i], destination);
-            fixed_values.push_back(destination);
         }
-        const int result_base = fixed_values.empty() ? 0 : fixed_values.front();
-        emit_return(iReturnVarargs(result_base, static_cast<int>(fixed_count)));
+        if (expands_varargs) {
+            emit_return(iReturnVarargs(fixed_count == 0 ? 0 : result_base, static_cast<int>(fixed_count)));
+        } else {
+            const int call_base = compile_call(static_cast<const CallExpr&>(*last), 0, false);
+            emit_return(iReturnCall(fixed_count == 0 ? call_base : result_base, static_cast<int>(fixed_count)));
+        }
         return;
     }
 

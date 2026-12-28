@@ -116,6 +116,8 @@ const char* op_name(Op op) {
             return "ReturnValue";
         case Op::ReturnVararg:
             return "ReturnVararg";
+        case Op::ReturnCall:
+            return "ReturnCall";
         case Op::YieldValue:
             return "YieldValue";
         case Op::YieldVararg:
@@ -302,6 +304,9 @@ static void dump_function(const RuntimeFunctionPrototype& prototype, std::size_t
             case Op::YieldValue:
             case Op::YieldVararg:
                 std::fprintf(output, "base=r%d, count=%d", a, b);
+                break;
+            case Op::ReturnCall:
+                std::fprintf(output, "base=r%d, fixed=%d", a, b);
                 break;
         }
         std::fputc('\n', output);

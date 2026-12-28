@@ -511,6 +511,8 @@ Function 和 CFunction 可直接作为 iterator。Object 若按“实例 field �
 
 函数参数按位置宽松绑定。函数声明的 `arity` 只表示命名形参数量，不再限制调用时的实参数量：实参不足时，未绑定的形参为 `null`；实参过多时，普通函数只通过命名形参访问前面的值，多余实参被忽略。函数体可使用表达式列表返回零个、一个或多个值。裸 `return` 和执行到函数体末尾产生零个返回值，在要求单值或多个值的调用位置会按上述规则补成 `null`。函数调用本身是表达式，也允许单独作为语句使用，此时返回值被忽略。普通单值表达式上下文只取函数的第一个返回值。每段顶层代码也会被编译成 chunk closure，因此顶层 `return` 合法，可把零个、一个或多个结果返回给宿主，后续可用作模块导出值。
 
+`return` 表达式列表末尾的直接调用会展开其全部实际结果，包括零结果：`return f()` 原样转发，`return 1, f()` 先返回 `1` 再转发。非末尾调用只提供第一个值；运算表达式始终是单值，因此 `return f() * 2` 只返回一个值。括号把内部调用强制成单值，`return (f())` 也只返回第一个结果；同一规则适用于声明和赋值右侧的末尾调用。当前普通调用的末尾实参不会自动展开另一调用的多结果，因此 `print(f())` 仍只把 `f` 的第一个结果传给单参数 `print`。
+
 `yield` 是与 `return` 相同值列表形式的语句，可以产出零个、一个或多个值；末尾的 `...` 会展开当前函数的全部变参。区别是 `yield` 不结束函数、不弹出调用帧，也不关闭 open upvalue，而是保存当前 Thread 的完整执行现场并把状态改为 `Suspended`。下一次无参调用该 Thread 的 `run()` 后，从 `yield` 后一条指令继续执行。当前 `yield` 不是表达式，因此恢复参数没有接收位置；向 Suspended Thread 的 `run` 传参会产生运行时错误。编译器允许在任意函数或 chunk 中生成 `yield`，最终若运行在 main thread 上则由 VM 报错。普通 CFunction 的宿主调用帧不能被 VM 保存，因此不能从正在同步回调脚本的 CFunction 内跨帧 yield；这种情况会报告 `cannot yield across a C function call`。`loadfile` 只返回 closure，它的 CFunction 帧在 closure 真正执行前已经返回，所以加载所得 chunk 可以在 worker Thread 中正常 yield。Thread 之间通过 `thread.run` 切换也不受 CFunction 帧限制，因为被运行 Thread 保存的是自己独立的 VM 栈。
 
 Lua 风格变参函数把整个形参列表写成 `...`，例如 `fun collect(...) { return array.create(...) }`；当前不允许把命名形参与 `...` 混写。`...` 只允许出现在当前变参函数或变参方法的函数体内。它是多值表达式：位于实参列表末尾时展开给普通函数、变参函数、CFunction 或 member call；位于声明/赋值右侧末尾时按左侧目标数量提取，不足补 `null`、多余丢弃；位于 `return` 列表末尾时返回全部剩余值。非末尾或普通单值上下文只取第一个值。调用 `fun empty(...) { return ... }` 时若没有实参，`...` 表示零个值，而不是一个 `null`。
@@ -626,7 +628,7 @@ VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任�
 
 global `call(function, arguments...)` 提供脚本侧保护调用。成功时原样保留被调函数的零个、一个或多个实际返回值；失败时只展开被调函数及其内部调用帧，关闭这些帧的 open upvalue，清除 Thread 的待传播错误，然后只返回一个 `ErrorObject`，调用 `call` 的脚本帧继续执行。目标缺失、不可调用或 `__call` 分派失败同样作为受保护错误返回。接收方用 `result is error` 判断失败；零返回值在普通单变量接收位置会按既有规则补成 `null`。因此，通过 `call` 成功返回的第一个值不应是 Error，否则接收方无法把它与调用失败区分。它适合在没有结构化异常语法时执行清理，例如在失败分支中保存 Error、显式关闭文件，再用 `error.raise(errorObject)` 保留原始现场重新抛出。当前尚无 `try/catch/finally`；`call` 只捕获 VM 运行错误，不吞掉宿主 C++ 异常。列、完整 source span 和 CFunction 的注册名称仍留待后续诊断模型实现。
 
-global `type(value)` 返回描述该值运行时类型的 Class，而不是字符串。VM 默认暴露基本类型 Class `bool`、`int`、`float`、`function`、`cfunction`、`string`、`object` 和 `class_t`；短字符串与堆字符串都返回同一个由 `register_string` 注册的 `string` Class，CFunction 的 `cfunction` Class 继承 `function`，Class 值自身的类型是 `class_t`。ObjectInstance 返回它实际持有的 Class，因此 `type(new Child) == Child`；`error`、`thread` 和可选的 `array` 等原生 Object 也自然返回各自注册的 Class。纯字段对象没有负责 method 分派的 Class，但 `type(value)` 返回内建的类型描述 `object`，所以 `value is object` 成立。Null 对应一个内部 `null_t` Class，但该名字不放入 globals；`type(null)` 仍可取得这个 Class，用 `== null` 通常更直接。
+global `type(value)` 返回描述该值运行时类型的 Class，而不是字符串。VM 默认暴露基本类型 Class `bool`、`int`、`float`、`function`、`cfunction`、`string`、`object` 和 `class_t`；短字符串与堆字符串都返回同一个由 `register_string` 注册的 `string` Class，CFunction 的 `cfunction` Class 继承 `function`，Class 值自身的类型是 `class_t`。ObjectInstance 返回它实际持有的 Class，因此 `type(new Child) == Child`；`error`、`thread` 和可选的 `array` 等原生 Object 也自然返回各自注册的 Class。纯字段对象没有负责 method 分派的 Class，但 `type(value)` 返回内建的类型描述 `object`。在 `is` 判断中，`object` 是所有动态对象值的共同类别：纯字段对象、脚本 Class 实例和原生 Object 实例都满足 `value is object`，但 Class 值本身和 String 等基础值不满足。这不改变实际 Class 的继承链，`Child.inherits(object)` 只有在显式继承时才成立。Null 对应一个内部 `null_t` Class，但该名字不放入 globals；`type(null)` 仍可取得这个 Class，用 `== null` 通常更直接。
 
 `int.from(value)` 和 `float.from(value)` 是基本类型 Class 的静态转换函数，各接收一个 Int、Float 或 String。传入目标数值类型时原样返回；Int 转 Float 使用宿主 `double`，大整数可能损失精度；Float 转 Int 直接使用 C++ `static_cast<int64_t>`，有效范围内向零截断，NaN、无穷和范围外输入属于 C++ 未定义行为。String 转换分别调用 C++ `std::stoll` / `std::stod`，沿用宿主解析规则；解析失败或超范围时报运行时错误。这里不额外验证整个字符串是否被消费，因此合法数字后的尾随字符会被忽略。Bool 等其他类型不做隐式转换。这两个 Class 仍被冻结且不可 `new`。
 
@@ -664,7 +666,7 @@ alang 的 Int 是有符号 64 位，因此 `bytes` 提供 `i64` 而不提供 `u6
 
 `io.stdin`、`io.stdout`、`io.stderr` 是 VM 当前标准 `FILE*` 的借用包装，不能由脚本关闭。宿主可通过 `VM::set_input`、`set_output` 和 `set_error_output` 注入其他非空 `FILE*`，所有权仍属于宿主；内置 `print` 与 `io.stdout` 始终写入 VM 当前的 output。文件名、mode 和错误信息使用宿主 C 运行库语义，因此该最小版本暂不额外提供路径编码转换或大文件定位扩展。
 
-`value is Type` 是与比较运算符同优先级的二元运算，右操作数必须求值得到 Class。它把值的实际 Class 沿单继承链向上匹配，因此 `err is error`、`new Child is Base`、`'text' is string` 都成立，`null is string` 安全地返回 `false`。右操作数不是 Class 才会产生运行时错误；例如 `1 is 1` 非法。由于 `null_t` 不公开，通常不写 `null is null_t`，但 `null is type(null)` 仍为真。
+`value is Type` 是与比较运算符同优先级的二元运算，右操作数必须求值得到 Class。通常它把值的实际 Class 沿单继承链向上匹配，因此 `err is error`、`new Child is Base`、`'text' is string` 都成立；额外地，所有动态对象值都满足 `value is object`，无需显式继承内置 `object` Class。`null is string` 安全地返回 `false`。右操作数不是 Class 才会产生运行时错误；例如 `1 is 1` 非法。由于 `null_t` 不公开，通常不写 `null is null_t`，但 `null is type(null)` 仍为真。
 
 每个通过运行时标准入口创建的 Class 都有静态函数字段 `inherits`，用 `Child.inherits(Base)` 判断 Child 是否等于或派生自 Base；它只检查 Class 继承关系，不检查普通值。该字段是捕获所属 Class 的普通 CFunction，不接收隐式 receiver，参数必须是一个 Class。脚本定义、内置注册和嵌入 API 创建 Class 时都统一使用 `VM::make_class`，从而保证该字段存在；底层原生扩展也应使用此入口，而不是直接 `allocate<ClassObject>`。
 
@@ -701,7 +703,7 @@ if (failure is error) {
 
 函数表达式的函数体编译到独立的 `FunctionPrototype::code`，外层函数只生成 `MakeClosure`，不再需要用跳转越过内嵌函数体。所有 `Jump` 目标都是当前函数内的指令下标，不是整个 chunk 或 VM 的绝对地址；`Jump` 使用 25 位 `Ax`，条件分支统一展开为 `TestFalse`/`TestTrue` 加长 `Jump`。命名语法糖和显式匿名函数变量初始化共用这条编译路径。调用表达式先预留连续实参／结果区，再按源码顺序求值 callee 和实参；receiver 与普通实参尽量直接生成到保留区，各自额外产生的临时槽随后即可复用。若实参可能调用函数或进行成员访问，local callee 会在求值实参前快照；全部实参均无副作用时则直接读取原 local，省略该 `Move`。调用指令使用连续区创建新调用帧，实际参数成为新帧的命名 local 或栈内变参区；VM 根据 closure 的 `arity` 把缺少的命名参数槽显式填成 `null`，但不截断多余实参。
 
-普通调用统一生成 `CallValue` 或 `CallMember`；展开 `...` 时使用 `CallValueVararg` 或 `CallMemberVararg`。被调用者始终把实际返回值数量保留在调用方的结果区，调用后紧跟的 `AdjustResults` 再按接收者数量截断或补 `null`。零个、一个和多个普通返回都使用 `ReturnValue`；返回数和结果起始槽直接编码在指令中。`FrameInfo` 只保存恢复调用者所需的栈帧与执行上下文，不保存接收数量。迭代器的 `TestNoResults` 在 `AdjustResults` 之前检查实际结果数量，因此仍能区分零返回值和一个真实的 `null`。所有数量的结果都直接存在 Value 栈中，不创建临时 `std::vector<Value>`。
+普通调用统一生成 `CallValue` 或 `CallMember`；展开 `...` 时使用 `CallValueVararg` 或 `CallMemberVararg`。被调用者始终把实际返回值数量保留在调用方的结果区；普通调用后紧跟的 `AdjustResults` 再按接收者数量截断或补 `null`。零个、一个和多个固定数量的返回都使用 `ReturnValue`；末尾直接调用则跳过 `AdjustResults`，由 `ReturnCall` 根据当前栈顶转发固定前缀和该调用的实际结果。`FrameInfo` 只保存恢复调用者所需的栈帧与执行上下文，不保存接收数量。迭代器的 `TestNoResults` 在 `AdjustResults` 之前检查实际结果数量，因此仍能区分零返回值和一个真实的 `null`。所有数量的结果都直接存在 Value 栈中，不创建临时 `std::vector<Value>`。
 
 编译器在每次分配 local 或临时寄存器时记录该函数达到过的最大寄存器顶部，并把结果保存为 `FunctionPrototype::stack_size`。字节码函数进入时，VM 按这个值一次性预留完整寄存器窗口；动态展开的变参若超过静态上限，再由对应调用指令显式追加预留。预留只改变 capacity，不推进逻辑 `top`，也不把整帧初始化为 `null`。某条指令首次写到 `top` 之上且跨过尚未使用的槽时，只把这些空洞补成 `null`，保证 GC 扫描区间内始终都是有效 `Value`。
 

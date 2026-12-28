@@ -77,6 +77,7 @@ struct Expr {
     ExprType type;
     std::size_t line{1};
     std::size_t column{1};
+    bool parenthesized{false};
 };
 
 struct LiteralExpr final : Expr {

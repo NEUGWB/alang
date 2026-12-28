@@ -225,7 +225,7 @@ void write_constant(Writer& writer, const RuntimeFunctionPrototype& function, st
 void write_unit(Writer& writer, const CompiledUnit& unit) {
     writer.raw(MAGIC, sizeof(MAGIC));
     writer.u32(FORMAT_VERSION);
-    writer.u32(static_cast<std::uint32_t>(Op::TestCompare) + 1);
+    writer.u32(static_cast<std::uint32_t>(Op::ReturnCall) + 1);
     writer.name(unit.source_name);
     writer.count(unit.function_prototype_count);
     writer.count(unit.class_prototype_count);
@@ -313,7 +313,8 @@ void read_unit(Reader& reader, VM& vm, CompiledUnitBuilder& unit) {
     const std::uint32_t opcode_count = reader.u32();
     if (format != FORMAT_VERSION || (opcode_count != static_cast<std::uint32_t>(Op::YieldVararg) + 1 &&
                                         opcode_count != static_cast<std::uint32_t>(Op::SubInt) + 1 &&
-                                        opcode_count != static_cast<std::uint32_t>(Op::TestCompare) + 1)) {
+                                        opcode_count != static_cast<std::uint32_t>(Op::TestCompare) + 1 &&
+                                        opcode_count != static_cast<std::uint32_t>(Op::ReturnCall) + 1)) {
         bad_file("unsupported version or instruction set");
     }
     unit.source_name = vm.make_string_value(reader.name());
@@ -605,12 +606,15 @@ void validate_unit(const CompiledUnitBuilder& unit) {
                 case Op::YieldVararg:
                     range(a, b);
                     break;
+                case Op::ReturnCall:
+                    reg(a + b);
+                    break;
                 default:
                     bad_file("unknown opcode");
             }
         }
         const Op last = GET_OP(function.code.back());
-        if (last != Op::Ret && last != Op::ReturnValue && last != Op::ReturnVararg) {
+        if (last != Op::Ret && last != Op::ReturnValue && last != Op::ReturnVararg && last != Op::ReturnCall) {
             bad_file("function does not end with return");
         }
     }

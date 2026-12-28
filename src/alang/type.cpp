@@ -151,6 +151,9 @@ ClassObject* VM::type_of(const Value& value) const noexcept {
 }
 
 bool VM::is_instance_of(const Value& value, const ClassObject* class_value) const noexcept {
+    if (class_value == object_class && value.is_dynamic_object()) {
+        return true;
+    }
     const ClassObject* actual = type_of(value);
     return actual != nullptr && actual->inherits_from(class_value);
 }
