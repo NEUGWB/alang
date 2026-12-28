@@ -3,6 +3,34 @@
 namespace alang {
 namespace {
 
+struct CompoundOperator {
+    std::string_view token;
+    std::string_view binary;
+};
+
+constexpr CompoundOperator COMPOUND_OPERATORS[] = {
+    {"+=", "+"},
+    {"-=", "-"},
+    {"*=", "*"},
+    {"/=", "/"},
+    {"//=", "//"},
+    {"%=", "%"},
+    {"&=", "&"},
+    {"|=", "|"},
+    {"~=", "~"},
+    {"<<=", "<<"},
+    {">>=", ">>"},
+};
+
+std::string_view compound_binary_operator(std::string_view token) {
+    for (const CompoundOperator& item : COMPOUND_OPERATORS) {
+        if (item.token == token) {
+            return item.binary;
+        }
+    }
+    return {};
+}
+
 template <typename Node> std::unique_ptr<Node> at(std::unique_ptr<Node> node, const Token& token) {
     node->line = token.line;
     node->column = token.column;
@@ -199,7 +227,18 @@ std::unique_ptr<Statement> Parser::parse_assignment_or_expression_statement() {
         expect_op("=");
         return std::make_unique<AssignStatement>(std::move(names), parse_expression_list());
     }
-    if (take_op("=")) {
+    const std::string_view compound_op =
+        is_type(TokenType::Op) ? compound_binary_operator(tokens.get().text) : std::string_view{};
+    if (is_op("=") || !compound_op.empty()) {
+        tokens.next();
+        if (!compound_op.empty()) {
+            if (target->type != ExprType::Identifier && target->type != ExprType::Member &&
+                target->type != ExprType::Index) {
+                throw ParseError(start.line, start.column, "assignment target must be a variable, member, or index");
+            }
+            return std::make_unique<CompoundAssignStatement>(
+                std::move(target), std::string(compound_op), parse_subexpr(0));
+        }
         if (target->type == ExprType::Identifier) {
             std::string name = std::move(static_cast<IdentifierExpr&>(*target).name);
             std::vector<std::string> names;

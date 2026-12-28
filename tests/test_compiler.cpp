@@ -1169,6 +1169,32 @@ static void test_multiple_assignment_and_returns() {
     assert(output.lines() == expected);
 }
 
+static void test_compound_assignment() {
+    VM vm;
+    register_standard_library(vm);
+    StdoutCapture output(vm);
+    assert(dofile(vm, "compiler/compound_assignment.al"));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{
+                                  "24", "3", "3.5", "3", "1", "5", "5", "8", "12", "21", "true", "21", "7",
+                                  "4", "12", "1", "1", "1", "7", "90", "7", "90", "7", "9", "7",
+                              }));
+
+    Compiler compiler(vm);
+    for (const auto& [source, message] : {
+             std::pair<std::string_view, std::string_view>{"missing += 1", "undefined variable 'missing'"},
+             {"print += 1", "cannot assign to global 'print'"},
+         }) {
+        bool rejected = false;
+        try {
+            (void)compiler.compile(*Parser(source).parse_statement());
+        } catch (const CompileError& error) {
+            rejected = std::string_view(error.what()).find(message) != std::string_view::npos;
+        }
+        assert(rejected);
+    }
+}
+
 static void test_multiple_variable_declaration() {
     VM vm;
     StdoutCapture output(vm);
@@ -3234,6 +3260,7 @@ int main() {
     test_call_and_return_result_adjustment();
     test_anonymous_functions();
     test_multiple_assignment_and_returns();
+    test_compound_assignment();
     test_multiple_variable_declaration();
     test_lua_style_closures_and_multilevel_upvalues();
     test_string_members();

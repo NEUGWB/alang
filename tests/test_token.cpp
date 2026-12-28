@@ -406,10 +406,11 @@ static void test_newlines_inside_delimiters() {
 }
 
 static void test_all_operators() {
-    constexpr std::array<std::string_view, 56> expected = {{
+    constexpr std::array<std::string_view, 58> expected = {{
         "...",
         "<<=",
         ">>=",
+        "//=",
         "**=",
         "??=",
         "&&=",
@@ -428,6 +429,7 @@ static void test_all_operators() {
         "*=",
         "/=",
         "%=",
+        "~=",
         "->",
         "=>",
         "::",
@@ -464,8 +466,8 @@ static void test_all_operators() {
         "}",
         "@",
     }};
-    constexpr std::string_view source = "... <<= >>= **= ??= &&= ||= ::= == != <= >= && || ++ -- += -= "
-                                        "*= /= %= -> => :: << >> &= |= ?? ?. ** // + - * / % = < > ! "
+    constexpr std::string_view source = "... <<= >>= //= **= ??= &&= ||= ::= == != <= >= && || ++ -- += -= "
+                                        "*= /= %= ~= -> => :: << >> &= |= ?? ?. ** // + - * / % = < > ! "
                                         "& | ~ ? : . , ; ( ) [ ] { } @";
 
     TokenStream tokens(source);

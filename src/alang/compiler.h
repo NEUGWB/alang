@@ -221,6 +221,8 @@ private:
 
     void compile_assignment(const AssignStatement& statement);
 
+    void compile_compound_assignment(const CompoundAssignStatement& statement);
+
     void compile_member_assignment(const MemberAssignStatement& statement);
 
     void compile_index_assignment(const IndexAssignStatement& statement);

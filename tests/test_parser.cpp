@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <utility>
 
 using namespace alang;
 
@@ -198,6 +200,44 @@ static void test_assignment() {
     assert(swap.values.size() == 2);
     (void)identifier(*swap.values[0], "right");
     (void)identifier(*swap.values[1], "left");
+}
+
+static void test_compound_assignment() {
+    constexpr std::pair<std::string_view, std::string_view> operators[] = {
+        {"+=", "+"}, {"-=", "-"}, {"*=", "*"}, {"/=", "/"}, {"//=", "//"}, {"%=", "%"},
+        {"&=", "&"}, {"|=", "|"}, {"~=", "~"}, {"<<=", "<<"}, {">>=", ">>"},
+    };
+    for (const auto& [token, binary_op] : operators) {
+        const std::unique_ptr<Statement> statement = Parser("value " + std::string(token) + " 2").parse_statement();
+        assert(statement->type == StatementType::CompoundAssign);
+        const auto& assignment = static_cast<const CompoundAssignStatement&>(*statement);
+        (void)identifier(*assignment.target, "value");
+        assert(assignment.op == binary_op);
+        assert(std::get<std::int64_t>(literal(*assignment.value).value) == 2);
+    }
+
+    const auto member = Parser("object.field += 3").parse_statement();
+    assert(member->type == StatementType::CompoundAssign);
+    const auto& member_assignment = static_cast<const CompoundAssignStatement&>(*member);
+    assert(member_assignment.target->type == ExprType::Member);
+    assert(static_cast<const MemberExpr&>(*member_assignment.target).name == "field");
+
+    const auto index = Parser("object[key()] <<= 1").parse_statement();
+    assert(index->type == StatementType::CompoundAssign);
+    const auto& index_assignment = static_cast<const CompoundAssignStatement&>(*index);
+    assert(index_assignment.target->type == ExprType::Index);
+    const auto& indexed = static_cast<const IndexExpr&>(*index_assignment.target);
+    (void)call(*indexed.key, 0);
+
+    for (std::string_view source : {"left, right += 1", "(left + right) += 1", "value **= 2"}) {
+        bool rejected = false;
+        try {
+            (void)Parser(source).parse_statement();
+        } catch (const ParseError&) {
+            rejected = true;
+        }
+        assert(rejected);
+    }
 }
 
 static void test_call_statement_and_program() {
@@ -868,6 +908,7 @@ int main() {
     test_object_expression();
     test_variable_declaration();
     test_assignment();
+    test_compound_assignment();
     test_call_statement_and_program();
     test_block_statement();
     test_if_statement();

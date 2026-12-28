@@ -263,7 +263,7 @@ many_results()
 1 + 2
 var value = 40
 value + 2
-value = value + 1
+value += 1
 value
 fun fib(n) {
     if(n <= 1) {

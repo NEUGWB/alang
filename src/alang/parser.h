@@ -159,6 +159,7 @@ struct CallExpr final : Expr {
 enum class StatementType {
     VarDecl,
     Assign,
+    CompoundAssign,
     MemberAssign,
     IndexAssign,
     Block,
@@ -199,6 +200,16 @@ struct AssignStatement final : Statement {
 
     std::vector<std::string> names;
     std::vector<std::unique_ptr<Expr>> values;
+};
+
+struct CompoundAssignStatement final : Statement {
+    CompoundAssignStatement(std::unique_ptr<Expr> target, std::string op, std::unique_ptr<Expr> value)
+        : Statement(StatementType::CompoundAssign), target(std::move(target)), op(std::move(op)),
+          value(std::move(value)) {}
+
+    std::unique_ptr<Expr> target;
+    std::string op;
+    std::unique_ptr<Expr> value;
 };
 
 struct MemberAssignStatement final : Statement {

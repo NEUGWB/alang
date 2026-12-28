@@ -210,9 +210,9 @@ Token 的 `text` 保留原始文本，例如 `'it\'s'`；`value` 保存解码后
 当前合法运算符表为：
 
 ```text
-... <<= >>= **= ??= &&= ||= ::=
+... <<= >>= //= **= ??= &&= ||= ::=
 == != <= >= && || ++ -- += -=
-*= /= %= -> => :: << >> &= |=
+*= /= %= ~= -> => :: << >> &= |=
 ?? ?. ** //
 + - * / % = < > ! & | ~ ? : . , ;
 ( ) [ ] { } @
@@ -363,12 +363,15 @@ Program        = { Separator }, [ StatementList ], { Separator } ;
 StatementList  = Statement, { Separators, Statement } ;
 Separators     = Separator, { Separator } ;
 Separator      = Newline | ";" ;
-Statement      = VarDecl | Assign | MemberAssign | IndexAssign | BlockStatement | IfStatement
+Statement      = VarDecl | Assign | CompoundAssign | MemberAssign | IndexAssign | BlockStatement | IfStatement
                | WhileStatement | ForStatement | BreakStatement | ContinueStatement
                | FunctionDefinition | ClassDefinition | ReturnStatement | YieldStatement
                | ExpressionStatement ;
 VarDecl        = "var", IdentifierList, "=", ExpressionList ;
 Assign         = IdentifierList, "=", ExpressionList ;
+CompoundAssign = ( Identifier | MemberTarget | IndexTarget ), CompoundOp, Exp ;
+CompoundOp     = "+=" | "-=" | "*=" | "/=" | "//=" | "%=" | "&=" | "|="
+               | "~=" | "<<=" | ">>=" ;
 IdentifierList = Identifier, { ",", Identifier } ;
 ExpressionList = Exp, { ",", Exp } ;
 MemberAssign   = MemberTarget, "=", Exp ;
@@ -400,6 +403,8 @@ Identifier     = IdentifierStart, { IdentifierBody } ;
 ```
 
 赋值只属于语句语法，不属于 `Exp`，因此没有返回值，也不能嵌入下标、参数或其他表达式；`object[key] = value` 同样是一条独立的下标赋值语句。
+
+复合赋值只接受单个变量、点号成员或方括号成员目标，例如 `count += 1`、`object.total *= 2`、`array[index] -= 1`。它先求出目标位置并读取旧值，再求右侧表达式，使用对应的现有二元运算（包括已有的运算元方法）计算结果，成功后才写回；接收者和下标表达式各只求值一次。`~=` 对应按位异或 `~`，不等于仍写作 `!=`。不支持多目标复合赋值，也不提供 `**=`、`&&=`、`||=` 等尚无对应二元运算语义的形式。
 
 示例：
 

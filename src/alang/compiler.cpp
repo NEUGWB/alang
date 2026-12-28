@@ -269,6 +269,9 @@ void Compiler::compile_statement(const Statement& statement) {
         case StatementType::Assign:
             compile_assignment(static_cast<const AssignStatement&>(statement));
             break;
+        case StatementType::CompoundAssign:
+            compile_compound_assignment(static_cast<const CompoundAssignStatement&>(statement));
+            break;
         case StatementType::MemberAssign:
             compile_member_assignment(static_cast<const MemberAssignStatement&>(statement));
             break;
@@ -1253,6 +1256,75 @@ void Compiler::compile_assignment(const AssignStatement& statement) {
             set_repl_variable(statement.names[i], values[i]);
             restore_register_top(temporary_top);
         }
+    }
+}
+
+void Compiler::compile_compound_assignment(const CompoundAssignStatement& statement) {
+    const std::optional<Op> operation = binary_opcode(statement.op);
+    if (!operation) {
+        throw CompileError("unsupported compound assignment operator '" + statement.op + "='");
+    }
+
+    int receiver = -1;
+    int key = -1;
+    int current = -1;
+    std::optional<VariableRef> variable;
+    std::string_view name;
+
+    if (statement.target->type == ExprType::Identifier) {
+        name = static_cast<const IdentifierExpr&>(*statement.target).name;
+        variable = resolve_variable(name);
+        if (!variable) {
+            throw CompileError("undefined variable '" + std::string(name) + "'");
+        }
+        if (variable->kind == VariableKind::Global) {
+            throw CompileError("cannot assign to global '" + std::string(name) + "'");
+        }
+        current = allocate_register();
+        compile_identifier(name, current);
+    } else if (statement.target->type == ExprType::Member) {
+        const auto& member = static_cast<const MemberExpr&>(*statement.target);
+        receiver = allocate_register();
+        compile_expr_into(*member.object, receiver);
+        current = allocate_register();
+        emit(iMove(current, receiver));
+        emit(iGetMemberConst(current, add_string_constant(member.name)));
+        name = member.name;
+    } else if (statement.target->type == ExprType::Index) {
+        const auto& index = static_cast<const IndexExpr&>(*statement.target);
+        receiver = allocate_register();
+        compile_expr_into(*index.object, receiver);
+        key = allocate_register();
+        compile_expr_into(*index.key, key);
+        current = allocate_register();
+        emit(iGetMember(current, receiver, key));
+    } else {
+        throw CompileError("invalid compound assignment target");
+    }
+
+    const std::optional<int> immediate = immediate_integer(*statement.value);
+    const int right = immediate ? *immediate : compile_expr(*statement.value);
+    const int result = allocate_register();
+    Instruction binary = makeABC(*operation, result, current, right);
+    if (immediate) {
+        binary = withImmediateC(binary);
+    }
+    emit(binary);
+
+    if (variable) {
+        if (variable->kind == VariableKind::Local) {
+            emit(iMove(variable->index, result));
+        } else if (variable->kind == VariableKind::Upvalue) {
+            emit(iSetUpvalue(variable->index, result));
+        } else if (variable->kind == VariableKind::Repl) {
+            set_repl_variable(name, result);
+        }
+    } else {
+        if (key < 0) {
+            key = allocate_register();
+            emit(iLoadConst(key, add_string_constant(name)));
+        }
+        emit(iSetMember(receiver, result, key));
     }
 }
 
