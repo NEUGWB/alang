@@ -80,6 +80,11 @@ private:
     bool invoke_unary_metamethod(MetaMethod metamethod, std::string_view operation_kind, const Value& operand,
         Value& result, bool& found);
 
+    bool get_member_hashed(const Value& receiver, const Value& key, std::size_t hash, Value& result);
+
+    bool resolve_member_call_hashed(const Value& receiver, const StringValue& name, std::size_t hash, Value& callable,
+        bool& pass_receiver);
+
     template <Op operation, auto IntegerOperation, auto FloatingOperation>
     bool arithmetic_impl(const Value& lhs, const Value& rhs, Value& result);
 
@@ -156,6 +161,10 @@ public:
     bool is_instance_of(const Value& value, const ClassObject* class_value) const noexcept;
 
     const Value* find_global_value(const StringValue& name) const { return find_value_field(globals, name); }
+
+    const Value* find_global_value(const StringValue& name, std::size_t hash) const {
+        return find_value_field(globals, name.as_value(), hash);
+    }
 
     const Value* find_global(std::string_view name) const { return find_value_field(globals, name); }
 

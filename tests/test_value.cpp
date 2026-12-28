@@ -319,6 +319,7 @@ static void test_cached_result_values() {
     const StringValue zero_path = vm.make_string_value("a long module path with no results");
     modules.set(zero_path.as_value(), Value::null());
     assert(modules.find(zero_path.view()) != nullptr);
+    assert(modules.find(zero_path.as_value(), ValueHash{}(zero_path.as_value())) != nullptr);
     assert(modules.find(zero_path.view())->second.is_null());
     assert(modules.find("not imported") == nullptr);
     assert(modules.storage()->gc_size == sizeof(SlotBufferObject<ValueMapEntry>) +

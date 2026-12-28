@@ -1174,6 +1174,10 @@ bool VM::call_from_c_function(int function_slot, int nargs, int& result_count) {
 }
 
 bool VM::get_member(const Value& receiver, const Value& key, Value& result) {
+    return get_member_hashed(receiver, key, ValueHash{}(key), result);
+}
+
+bool VM::get_member_hashed(const Value& receiver, const Value& key, std::size_t hash, Value& result) {
     ErrorSink error(*active_thread);
     const int caller_ip = active_thread->ip;
     const bool string_key = key.is_string();
@@ -1182,11 +1186,11 @@ bool VM::get_member(const Value& receiver, const Value& key, Value& result) {
     if (receiver.is_dynamic_object()) {
         const FieldObject* object = receiver.as_dynamic_object();
         const ObjectInstance* instance = receiver.is_instance() ? receiver.as_instance() : nullptr;
-        if (const Value* field = object->find_field(key)) {
+        if (const Value* field = object->find_field(key, hash)) {
             result = *field;
             return true;
         }
-        if (string_key && instance != nullptr && instance->find_method(name) != nullptr) {
+        if (string_key && instance != nullptr && instance->find_method(name, hash) != nullptr) {
             error = "ip=" + std::to_string(caller_ip) + ": member '" + host_string(name) +
                     "' is a method and must be called";
             return false;
@@ -1206,11 +1210,11 @@ bool VM::get_member(const Value& receiver, const Value& key, Value& result) {
 
     if (receiver.is_class()) {
         const ClassObject* class_value = receiver.as_class();
-        if (string_key && class_value->find_class_member(name, result)) {
+        if (string_key && class_value->find_class_member(name, hash, result)) {
             return true;
         }
         if (!string_key) {
-            if (const Value* field = class_value->find_field(key)) {
+            if (const Value* field = class_value->find_field(key, hash)) {
                 result = *field;
                 return true;
             }
@@ -1224,7 +1228,7 @@ bool VM::get_member(const Value& receiver, const Value& key, Value& result) {
     }
 
     ClassObject* type = type_of(receiver);
-    if (string_key && type->find_method(name) != nullptr) {
+    if (string_key && type->find_method(name, hash) != nullptr) {
         error =
             "ip=" + std::to_string(caller_ip) + ": member '" + host_string(name) + "' is a method and must be called";
         return false;
@@ -1285,21 +1289,26 @@ bool VM::set_member(const Value& receiver, const Value& key, const Value& value)
 }
 
 bool VM::resolve_member_call(const Value& receiver, const StringValue& name, Value& callable, bool& pass_receiver) {
+    return resolve_member_call_hashed(receiver, name, ValueHash{}(name.as_value()), callable, pass_receiver);
+}
+
+bool VM::resolve_member_call_hashed(const Value& receiver, const StringValue& name, std::size_t hash, Value& callable,
+    bool& pass_receiver) {
     pass_receiver = false;
     ClosureObject* method = nullptr;
     if (receiver.is_instance()) {
-        method = receiver.as_instance()->find_method(name);
+        method = receiver.as_instance()->find_method(name, hash);
     } else if (!receiver.is_plain_object() && !receiver.is_class()) {
-        method = type_of(receiver)->find_method(name);
+        method = type_of(receiver)->find_method(name, hash);
     }
 
     // The declared method slot determines receiver injection, even when an
     // instance field overrides it. Ordinary callback fields receive no self.
     if (method != nullptr) {
-        const Value* field = receiver.is_instance() ? receiver.as_instance()->find_field(name) : nullptr;
+        const Value* field = receiver.is_instance() ? receiver.as_instance()->find_field(name.as_value(), hash) : nullptr;
         callable = field == nullptr ? Value::from_function(method) : *field;
         pass_receiver = true;
-    } else if (!get_member(receiver, name.as_value(), callable)) {
+    } else if (!get_member_hashed(receiver, name.as_value(), hash, callable)) {
         return false;
     }
 
@@ -2204,12 +2213,15 @@ void VM::run_until(std::size_t call_depth) {
                 const Value receiver = stack._local(member_op == Op::GetMemberConst ? destination : GET_B(ins));
                 const Value key = member_op == Op::GetMemberConst ? constant(static_cast<std::size_t>(GET_Bx(ins)))
                                                                   : stack._local(GET_C(ins));
+                const std::size_t key_hash = member_op == Op::GetMemberConst
+                                                 ? active_function.constant_hashes[GET_Bx(ins)]
+                                                 : ValueHash{}(key);
                 if (member_op == Op::GetMemberConst && !key.is_string()) {
                     error = "ip=" + std::to_string(ip) + ": member name must be string";
                     return;
                 }
                 Value result = Value::null();
-                if (!get_member(receiver, key, result)) {
+                if (!get_member_hashed(receiver, key, key_hash, result)) {
                     return;
                 }
                 stack._set_local(destination, result);
@@ -2258,6 +2270,8 @@ void VM::run_until(std::size_t call_depth) {
                     return;
                 }
                 const StringValue name = StringValue::from_value(name_value);
+                const std::size_t name_hash =
+                    GET_K(ins) ? active_function.constant_hashes[GET_B(ins)] : ValueHash{}(name_value);
                 std::size_t explicit_count = static_cast<std::size_t>(GET_C(ins));
                 if (expands_varargs) {
                     if (static_cast<std::size_t>(vararg_count) > MASK_C - explicit_count) {
@@ -2279,7 +2293,7 @@ void VM::run_until(std::size_t call_depth) {
                 const Value receiver = stack._local(base);
                 Value callee = Value::null();
                 bool pass_receiver = false;
-                if (!resolve_member_call(receiver, name, callee, pass_receiver)) {
+                if (!resolve_member_call_hashed(receiver, name, name_hash, callee, pass_receiver)) {
                     return;
                 }
                 const int argument_base = pass_receiver ? base : base + 1;
@@ -2550,7 +2564,10 @@ void VM::run_until(std::size_t call_depth) {
                     return;
                 }
                 const StringValue name = StringValue::from_value(name_value);
-                const Value* value = find_global_value(name);
+                const std::size_t name_hash = global_op == Op::GetGlobalConst
+                                                  ? active_function.constant_hashes[GET_Bx(ins)]
+                                                  : ValueHash{}(name_value);
+                const Value* value = find_global_value(name, name_hash);
                 if (value == nullptr) {
                     error = "ip=" + std::to_string(ip) + ": undefined global '" + host_string(name) + "'";
                     return;

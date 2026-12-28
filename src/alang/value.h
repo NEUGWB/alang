@@ -399,6 +399,9 @@ public:
     bool empty() const noexcept { return count == 0; }
     ValueMapEntry* find(const Value& key) noexcept;
     const ValueMapEntry* find(const Value& key) const noexcept;
+    // The supplied hash must be ValueHash{}(key), computed in this process.
+    ValueMapEntry* find(const Value& key, std::size_t hash) noexcept;
+    const ValueMapEntry* find(const Value& key, std::size_t hash) const noexcept;
     ValueMapEntry* find(std::string_view key) noexcept;
     const ValueMapEntry* find(std::string_view key) const noexcept;
     void set(const Value& key, const Value& value);
@@ -410,7 +413,7 @@ public:
 
 private:
     void rehash(std::size_t capacity);
-    std::size_t find_slot(const Value& key) const noexcept;
+    std::size_t find_slot(const Value& key, std::size_t hash) const noexcept;
     ValueMapEntry* data() const noexcept;
     std::size_t capacity() const noexcept;
 
@@ -491,6 +494,11 @@ inline const Value* find_value_field(const ValueFields& fields, const Value& key
     return found == nullptr ? nullptr : &found->second;
 }
 
+inline const Value* find_value_field(const ValueFields& fields, const Value& key, std::size_t hash) {
+    const ValueMapEntry* found = fields.find(key, hash);
+    return found == nullptr ? nullptr : &found->second;
+}
+
 inline Value* find_value_field(ValueFields& fields, const StringValue& name) {
     return find_value_field(fields, name.as_value());
 }
@@ -524,6 +532,7 @@ struct FieldObject : Object {
     }
 
     const Value* find_field(const Value& key) const { return find_value_field(fields, key); }
+    const Value* find_field(const Value& key, std::size_t hash) const { return find_value_field(fields, key, hash); }
     const Value* find_field(const StringValue& name) const { return find_value_field(fields, name); }
     const Value* find_field(std::string_view name) const { return find_value_field(fields, name); }
     template <std::size_t Size> const Value* find_field(const char (&name)[Size]) const {
@@ -558,11 +567,13 @@ struct ClassObject : FieldObject {
     bool can_use_new() const noexcept;
     void set_method(const StringValue& name, ClosureObject* closure);
     ClosureObject* find_method(const StringValue& name) const;
+    ClosureObject* find_method(const StringValue& name, std::size_t hash) const;
     ClosureObject* find_method(std::string_view name) const;
     template <std::size_t Size> ClosureObject* find_method(const char (&name)[Size]) const {
         return find_method(std::string_view(name, Size - 1));
     }
     bool find_class_member(const StringValue& name, Value& result) const;
+    bool find_class_member(const StringValue& name, std::size_t hash, Value& result) const;
     bool find_class_member(std::string_view name, Value& result) const;
     template <std::size_t Size> bool find_class_member(const char (&name)[Size], Value& result) const {
         return find_class_member(std::string_view(name, Size - 1), result);
@@ -574,6 +585,7 @@ struct ClassObject : FieldObject {
         return find_field(std::string_view(name, Size - 1));
     }
     const Value* find_field(const Value& key) const;
+    const Value* find_field(const Value& key, std::size_t hash) const;
     const Value* find_field(const StringValue& name) const;
     const Value* find_field(std::string_view name) const;
     template <std::size_t Size> const Value* find_field(const char (&name)[Size]) const {
@@ -591,6 +603,9 @@ struct ObjectInstance : FieldObject {
     void trace(GarbageCollector& collector) override;
 
     ClosureObject* find_method(const StringValue& name) const { return class_value->find_method(name); }
+    ClosureObject* find_method(const StringValue& name, std::size_t hash) const {
+        return class_value->find_method(name, hash);
+    }
     ClosureObject* find_method(std::string_view name) const { return class_value->find_method(name); }
     template <std::size_t Size> ClosureObject* find_method(const char (&name)[Size]) const {
         return find_method(std::string_view(name, Size - 1));

@@ -553,6 +553,7 @@ return integer1 + integer2
         short_string_constants += constant.is_string() && constant.as_string_view() == "same" ? 1 : 0;
         const RuntimeStringLiteral* literal = constants_function.constant_strings[i];
         long_string_constants += literal != nullptr && literal->view() == "a repeated string constant" ? 1 : 0;
+        assert(constants_function.constant_hashes[i] == 0);
     }
     assert(null_constants == 1);
     assert(small_integer_constants == 0);
@@ -586,6 +587,69 @@ return integer1 + integer2
     assert(constants_vm.call(constants_chunk));
     assert(constants_vm.current_thread()->error.empty());
     assert(constants_vm.current_thread()->stack.local(constants_chunk).as_int() == 2);
+}
+
+static void test_prehashed_lookup_constants() {
+    VM vm;
+    StdoutCapture output(vm);
+    Compiler compiler(vm);
+    const int chunk = compiler.compile(Parser(R"(
+var obj = {.name: 'stored value'}
+obj.method = fun() { return 7 }
+var unused = 'ordinary long string literal'
+var field = obj.name
+var direct = obj.method()
+fun forward(...) { return obj.method(...) }
+var result = forward()
+print(field)
+return result
+)")
+            .parse_program());
+    const CompiledUnit& unit = compiled_unit(vm, chunk);
+    bool member_read = false;
+    bool member_call = false;
+    bool vararg_member_call = false;
+    bool global_read = false;
+    bool unused_string = false;
+    for (const RuntimeFunctionPrototype& prototype : copied(unit.function_prototypes, unit.function_prototype_count)) {
+        std::vector<bool> lookup_names(prototype.constant_count, false);
+        for (std::size_t i = 0; i < prototype.code_size; ++i) {
+            const Instruction instruction = prototype.code[i];
+            switch (GET_OP(instruction)) {
+                case Op::GetMemberConst:
+                    lookup_names[GET_Bx(instruction)] = true;
+                    member_read = true;
+                    break;
+                case Op::GetGlobalConst:
+                    lookup_names[GET_Bx(instruction)] = true;
+                    global_read = true;
+                    break;
+                case Op::CallMember:
+                case Op::CallMemberVararg:
+                    assert(GET_K(instruction));
+                    lookup_names[GET_B(instruction)] = true;
+                    member_call |= GET_OP(instruction) == Op::CallMember;
+                    vararg_member_call |= GET_OP(instruction) == Op::CallMemberVararg;
+                    break;
+                default: break;
+            }
+        }
+        for (std::size_t i = 0; i < prototype.constant_count; ++i) {
+            const RuntimeStringLiteral* literal = prototype.constant_strings[i];
+            const Value& constant = prototype.constants[i];
+            if (!lookup_names[i]) {
+                assert(prototype.constant_hashes[i] == 0);
+                unused_string |= literal != nullptr || constant.is_string();
+            } else {
+                const std::string_view name = literal == nullptr ? constant.as_string_view() : literal->view();
+                assert(prototype.constant_hashes[i] == ValueHash{}(name));
+            }
+        }
+    }
+    assert(member_read && member_call && vararg_member_call && global_read && unused_string);
+    assert(vm.call(chunk));
+    assert(vm.current_thread()->stack.at(chunk).as_int() == 7);
+    assert((output.lines() == std::vector<std::string>{"stored value"}));
 }
 
 static void test_immediate_and_direct_test() {
@@ -651,6 +715,7 @@ static void test_packed_string_escape() {
     assert(inside_unit(prototype.lines));
     assert(inside_unit(prototype.constants));
     assert(inside_unit(prototype.constant_strings));
+    assert(inside_unit(prototype.constant_hashes));
     const auto literal = std::find_if(prototype.constant_strings,
         prototype.constant_strings + prototype.constant_count,
         [](const RuntimeStringLiteral* item) { return item != nullptr; });
@@ -1249,7 +1314,7 @@ static void test_class_and_object_runtime() {
                 continue;
             ++member_call_count;
             assert(GET_K(instruction));
-            assert(GET_B(instruction) < prototype.constant_count);
+            assert(static_cast<std::size_t>(GET_B(instruction)) < prototype.constant_count);
             assert(prototype.constants[GET_B(instruction)].is_string());
         }
     }
@@ -3153,6 +3218,7 @@ int main() {
     test_target_registers_and_constant_reuse();
     test_immediate_and_direct_test();
     test_packed_string_escape();
+    test_prehashed_lookup_constants();
     test_while_break_and_continue();
     test_nested_while();
     test_for_iterators();

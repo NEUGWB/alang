@@ -22,13 +22,13 @@ ValueMap::Iterator ValueMap::end() const noexcept {
     return Iterator(first == nullptr ? nullptr : first + capacity(), first == nullptr ? nullptr : first + capacity());
 }
 
-std::size_t ValueMap::find_slot(const Value& key) const noexcept {
+std::size_t ValueMap::find_slot(const Value& key, std::size_t hash) const noexcept {
     const std::size_t length = capacity();
     if (length == 0) {
         return 0;
     }
     const ValueMapEntry* entries = data();
-    std::size_t index = ValueHash{}(key) & (length - 1);
+    std::size_t index = hash & (length - 1);
     for (std::size_t checked = 0; checked < length; ++checked) {
         const ValueMapEntry& entry = entries[index];
         if (entry.state == 0) {
@@ -43,12 +43,20 @@ std::size_t ValueMap::find_slot(const Value& key) const noexcept {
 }
 
 ValueMapEntry* ValueMap::find(const Value& key) noexcept {
-    const std::size_t index = find_slot(key);
+    return find(key, ValueHash{}(key));
+}
+
+ValueMapEntry* ValueMap::find(const Value& key, std::size_t hash) noexcept {
+    const std::size_t index = find_slot(key, hash);
     return index == capacity() ? nullptr : data() + index;
 }
 
 const ValueMapEntry* ValueMap::find(const Value& key) const noexcept {
     return const_cast<ValueMap*>(this)->find(key);
+}
+
+const ValueMapEntry* ValueMap::find(const Value& key, std::size_t hash) const noexcept {
+    return const_cast<ValueMap*>(this)->find(key, hash);
 }
 
 ValueMapEntry* ValueMap::find(std::string_view key) noexcept {

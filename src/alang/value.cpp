@@ -355,8 +355,12 @@ void ClassObject::set_method(const StringValue& name, ClosureObject* closure) {
 }
 
 ClosureObject* ClassObject::find_method(const StringValue& name) const {
+    return find_method(name, ValueHash{}(name.as_value()));
+}
+
+ClosureObject* ClassObject::find_method(const StringValue& name, std::size_t hash) const {
     for (const ClassObject* current = this; current != nullptr; current = current->base) {
-        const ValueMapEntry* found = current->methods.find(name.as_value());
+        const ValueMapEntry* found = current->methods.find(name.as_value(), hash);
         if (found != nullptr) {
             return found->second.as_closure();
         }
@@ -374,12 +378,16 @@ ClosureObject* ClassObject::find_method(std::string_view name) const {
 }
 
 bool ClassObject::find_class_member(const StringValue& name, Value& result) const {
+    return find_class_member(name, ValueHash{}(name.as_value()), result);
+}
+
+bool ClassObject::find_class_member(const StringValue& name, std::size_t hash, Value& result) const {
     for (const ClassObject* current = this; current != nullptr; current = current->base) {
-        if (const Value* field = find_value_field(current->fields, name)) {
+        if (const Value* field = find_value_field(current->fields, name.as_value(), hash)) {
             result = *field;
             return true;
         }
-        const ValueMapEntry* method = current->methods.find(name.as_value());
+        const ValueMapEntry* method = current->methods.find(name.as_value(), hash);
         if (method != nullptr) {
             result = method->second;
             return true;
@@ -430,8 +438,12 @@ Value* ClassObject::find_field(std::string_view name) {
 }
 
 const Value* ClassObject::find_field(const Value& key) const {
+    return find_field(key, ValueHash{}(key));
+}
+
+const Value* ClassObject::find_field(const Value& key, std::size_t hash) const {
     for (const ClassObject* current = this; current != nullptr; current = current->base) {
-        if (const Value* field = current->FieldObject::find_field(key)) {
+        if (const Value* field = current->FieldObject::find_field(key, hash)) {
             return field;
         }
     }

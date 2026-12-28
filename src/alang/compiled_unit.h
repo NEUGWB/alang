@@ -97,6 +97,8 @@ struct RuntimeFunctionPrototype {
     const Value* constants;
     std::size_t constant_count;
     const RuntimeStringLiteral* const* constant_strings;
+    // Runtime-only hashes parallel to constants; bytecode files store no hashes.
+    const std::size_t* constant_hashes;
     Object** promoted_strings;
 };
 

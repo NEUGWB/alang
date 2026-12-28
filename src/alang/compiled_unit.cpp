@@ -37,6 +37,14 @@ struct Layout {
     unsigned char* storage;
     std::size_t offset{sizeof(CompiledUnit)};
 
+    template <typename T> static void begin_lifetime(T* target) noexcept {
+        ::new (static_cast<void*>(target)) T;
+    }
+
+    static void begin_lifetime(Value* target) noexcept {
+        ::new (static_cast<void*>(target)) Value(Value::null());
+    }
+
     void* reserve_bytes(std::size_t byte_count, std::size_t alignment) {
         if (byte_count == 0) {
             return nullptr;
@@ -56,14 +64,22 @@ struct Layout {
         if (count > std::numeric_limits<std::size_t>::max() / sizeof(T)) {
             throw std::bad_array_new_length();
         }
-        return static_cast<T*>(reserve_bytes(count * sizeof(T), alignof(T)));
+        T* result = static_cast<T*>(reserve_bytes(count * sizeof(T), alignof(T)));
+        if (result != nullptr) {
+            // C++17 requires each object lifetime to begin before assignment into raw storage.
+            for (std::size_t i = 0; i < count; ++i) {
+                begin_lifetime(result + i);
+            }
+        }
+        return result;
     }
 
     const RuntimeStringLiteral* literal(std::string_view text) {
         auto* result = static_cast<RuntimeStringLiteral*>(
             reserve_bytes(sizeof(RuntimeStringLiteral) + text.size(), alignof(RuntimeStringLiteral)));
         if (result != nullptr) {
-            new (result) RuntimeStringLiteral{text.size(), {}};
+            begin_lifetime(result);
+            result->length = text.size();
             std::memcpy(result->data, text.data(), text.size());
             result->data[text.size()] = '\0';
         }
@@ -103,21 +119,45 @@ void arrange(const CompiledUnitBuilder& builder, CompiledUnit* unit, Layout& lay
         RuntimeLocalDebugInfo* locals = layout.reserve<RuntimeLocalDebugInfo>(source.locals.size());
         Value* constants = layout.reserve<Value>(source.constants.size());
         auto* constant_strings = layout.reserve<const RuntimeStringLiteral*>(source.constants.size());
+        std::size_t* constant_hashes = layout.reserve<std::size_t>(source.constants.size());
         Object** promoted_strings = layout.reserve<Object*>(source.constants.size());
         if (unit != nullptr) {
-            new (&functions[i]) RuntimeFunctionPrototype{name, source.entry, source.arity, source.stack_size,
+            functions[i] = RuntimeFunctionPrototype{name, source.entry, source.arity, source.stack_size,
                 source.variadic, upvalues, source.upvalues.size(), code, source.code.size(), lines, source.lines.size(),
-                locals, source.locals.size(), constants, source.constants.size(), constant_strings, promoted_strings};
+                locals, source.locals.size(), constants, source.constants.size(), constant_strings, constant_hashes,
+                promoted_strings};
             for (std::size_t j = 0; j < source.code.size(); ++j) {
-                new (&code[j]) Instruction(source.code[j]);
+                code[j] = source.code[j];
             }
             for (std::size_t j = 0; j < source.lines.size(); ++j) {
-                new (&lines[j]) std::uint32_t(source.lines[j]);
+                lines[j] = source.lines[j];
             }
             for (std::size_t j = 0; j < source.constants.size(); ++j) {
                 const Value& item = source.constants[j];
-                new (&constants[j]) Value(item.is_string() && !item.is_short_string() ? Value::null() : item);
-                new (&promoted_strings[j]) Object*(nullptr);
+                constants[j] = item.is_string() && !item.is_short_string() ? Value::null() : item;
+                constant_hashes[j] = 0;
+                promoted_strings[j] = nullptr;
+            }
+            // Mark only constant names used by lookup instructions, then hash each once.
+            for (Instruction instruction : source.code) {
+                std::size_t index;
+                switch (GET_OP(instruction)) {
+                    case Op::GetMemberConst:
+                    case Op::GetGlobalConst: index = static_cast<std::size_t>(GET_Bx(instruction)); break;
+                    case Op::CallMember:
+                    case Op::CallMemberVararg:
+                        if (!GET_K(instruction))
+                            continue;
+                        index = static_cast<std::size_t>(GET_B(instruction));
+                        break;
+                    default: continue;
+                }
+                constant_hashes[index] = 1;
+            }
+            for (std::size_t j = 0; j < source.constants.size(); ++j) {
+                if (constant_hashes[j] != 0) {
+                    constant_hashes[j] = ValueHash{}(source.constants[j]);
+                }
             }
         }
         for (std::size_t j = 0; j < source.constants.size(); ++j) {
@@ -125,22 +165,21 @@ void arrange(const CompiledUnitBuilder& builder, CompiledUnit* unit, Layout& lay
             const RuntimeStringLiteral* text =
                 item.is_string() && !item.is_short_string() ? layout.literal(item.as_string_view()) : nullptr;
             if (unit != nullptr) {
-                new (&constant_strings[j]) const RuntimeStringLiteral*(text);
+                constant_strings[j] = text;
             }
         }
         for (std::size_t j = 0; j < source.upvalues.size(); ++j) {
             const UpvalueDescriptor& item = source.upvalues[j];
             const char* item_name = layout.string(item.name);
             if (unit != nullptr) {
-                new (&upvalues[j]) RuntimeUpvalueDescriptor{item.from_local, item.index, item_name};
+                upvalues[j] = RuntimeUpvalueDescriptor{item.from_local, item.index, item_name};
             }
         }
         for (std::size_t j = 0; j < source.locals.size(); ++j) {
             const LocalDebugInfo& item = source.locals[j];
             const char* item_name = layout.string(item.name);
             if (unit != nullptr) {
-                new (&locals[j]) RuntimeLocalDebugInfo{
-                    item_name, item.slot, item.start_pc, item.end_pc, item.scope_depth};
+                locals[j] = RuntimeLocalDebugInfo{item_name, item.slot, item.start_pc, item.end_pc, item.scope_depth};
             }
         }
     }
@@ -149,13 +188,13 @@ void arrange(const CompiledUnitBuilder& builder, CompiledUnit* unit, Layout& lay
         const char* name = layout.string(source.name);
         RuntimeClassMethodPrototype* methods = layout.reserve<RuntimeClassMethodPrototype>(source.methods.size());
         if (unit != nullptr) {
-            new (&classes[i]) RuntimeClassPrototype{name, methods, source.methods.size()};
+            classes[i] = RuntimeClassPrototype{name, methods, source.methods.size()};
         }
         for (std::size_t j = 0; j < source.methods.size(); ++j) {
             const ClassMethodPrototype& item = source.methods[j];
             const char* item_name = layout.string(item.name);
             if (unit != nullptr) {
-                new (&methods[j]) RuntimeClassMethodPrototype{item_name, item.function_prototype};
+                methods[j] = RuntimeClassMethodPrototype{item_name, item.function_prototype};
             }
         }
     }
