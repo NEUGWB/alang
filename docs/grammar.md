@@ -274,11 +274,14 @@ Primary        = Literal
                | VarargsExpression
                | NewExpression
                | FunctionExpression
+               | ArrowFunction
                | ObjectExpression
                | ArrayExpression
                | "(", Exp, ")" ;
 NewExpression  = "new", Identifier ;
 FunctionExpression = "fun", "(", [ ParameterList | "..." ], ")", FunctionBody ;
+ArrowFunction = Identifier, "=>", Exp
+              | "(", [ ParameterList | "..." ], ")", "=>", Exp ;
 FunctionBody   = Block | "=>", Exp ;
 VarargsExpression = "..." ;
 ObjectExpression = "{", [ ObjectFieldList ], "}" ;
@@ -518,7 +521,7 @@ Function 和 CFunction 可直接作为 iterator。Object 若按“实例 field �
 
 变量声明和普通变量赋值都支持逗号分隔的名字和值，例如 `var a, b = 1, 2` 和 `a, b = b, a`。右侧表达式严格从左到右完整求值并保存，然后才从左到右写入目标，因此目标和右值变量重合不会提前覆盖。非最后一个右侧表达式各提供一个值；最后一个表达式若是函数或方法调用，则展开以填充尚未赋值的目标。左侧较少时仍会执行所有右侧表达式及其副作用，只丢弃多余结果；左侧较多时用 `null` 补齐。多变量声明在编译时等价于先把所有名字声明并初始化为 `null`，再执行一次多重赋值，因此同一条声明的名字在右侧均已可见。当前多重赋值目标只支持普通变量，成员赋值仍是单独的 `object.name = Exp`。
 
-匿名函数表达式可写成 `fun(parameters) { statements }`，也可用单表达式形式 `fun(parameters) => expression`，例如 `var double = fun(x) => x * 2`。箭头形式等价于函数体中只有 `return expression`，仍创建普通 `Function` Value，支持闭包及现有返回值规则；若表达式是直接函数调用，会转发其全部返回值，需要单值时可写 `=> (call())`。`fun name(parameters) { statements }` 和 `fun name(parameters) => expression` 都是对应匿名函数赋给 `var name` 的语法糖；解析器对两者都生成只含一个名字和一个值的 `VarDeclStatement`，不存在单独的命名函数 AST 节点。声明名字会在初始值编译前进入当前作用域，因此两种写法都支持通过变量名自递归。立即调用箭头函数时可写 `(fun(x) => x * 2)(21)`。
+匿名函数表达式可写成 `fun(parameters) { statements }`，也可用单表达式形式 `fun(parameters) => expression`。单表达式形式还可省略 `fun`，写成 `x => expression`、`(x, y) => expression` 或 `() => expression`；变参写成 `(...) => expression`。例如 `var double = x => x * 2`。箭头形式等价于函数体中只有 `return expression`，仍创建普通 `Function` Value，支持闭包及现有返回值规则；若表达式是直接函数调用，会转发其全部返回值，需要单值时可写 `=> (call())`。只有括号内为合法形参列表且后面紧跟 `=>` 时，括号才表示箭头函数形参；否则仍按普通括号表达式解析。`fun name(parameters) { statements }` 和 `fun name(parameters) => expression` 都是对应匿名函数赋给 `var name` 的语法糖；解析器对两者都生成只含一个名字和一个值的 `VarDeclStatement`，不存在单独的命名函数 AST 节点。声明名字会在初始值编译前进入当前作用域，因此两种写法都支持通过变量名自递归。立即调用箭头函数时可写 `(x => x * 2)(21)`。
 
 函数参数按位置宽松绑定。函数声明的 `arity` 只表示命名形参数量，不再限制调用时的实参数量：实参不足时，未绑定的形参为 `null`；实参过多时，普通函数只通过命名形参访问前面的值，多余实参被忽略。函数体可使用表达式列表返回零个、一个或多个值。裸 `return` 和执行到函数体末尾产生零个返回值，在要求单值或多个值的调用位置会按上述规则补成 `null`。函数调用本身是表达式，也允许单独作为语句使用，此时返回值被忽略。普通单值表达式上下文只取函数的第一个返回值。每段顶层代码也会被编译成 chunk closure，因此顶层 `return` 合法，可把零个、一个或多个结果返回给宿主，后续可用作模块导出值。
 

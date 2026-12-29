@@ -387,14 +387,49 @@ std::unique_ptr<Expr> Parser::parse_function_after_keyword() {
     std::vector<std::string> parameters = parse_parameter_list(variadic);
     consume_newlines();
     if (is_op("=>")) {
-        const Token arrow = tokens.consume();
-        std::vector<std::unique_ptr<Expr>> results;
-        results.push_back(parse_subexpr(0));
-        StatementList body;
-        body.push_back(at(std::make_unique<ReturnStatement>(std::move(results)), arrow));
-        return std::make_unique<FunctionExpr>(std::move(parameters), variadic, std::move(body));
+        return parse_arrow_function_after_parameters(std::move(parameters), variadic);
     }
     return std::make_unique<FunctionExpr>(std::move(parameters), variadic, parse_block());
+}
+
+std::unique_ptr<Expr> Parser::parse_arrow_function_after_parameters(
+    std::vector<std::string> parameters, bool variadic) {
+    const Token arrow = tokens.consume(); // =>
+    std::vector<std::unique_ptr<Expr>> results;
+    results.push_back(parse_subexpr(0));
+    StatementList body;
+    body.push_back(at(std::make_unique<ReturnStatement>(std::move(results)), arrow));
+    return std::make_unique<FunctionExpr>(std::move(parameters), variadic, std::move(body));
+}
+
+bool Parser::is_parenthesized_arrow() const {
+    if (!is_op("(")) {
+        return false;
+    }
+    TokenStream lookahead = tokens;
+    lookahead.next(); // (
+    if (!lookahead.done() && lookahead.get().type == TokenType::Op && lookahead.get().text == "...") {
+        lookahead.next();
+    } else if (!lookahead.done() && lookahead.get().type == TokenType::Id) {
+        while (true) {
+            lookahead.next();
+            if (lookahead.done() || lookahead.get().type != TokenType::Op || lookahead.get().text != ",") {
+                break;
+            }
+            lookahead.next();
+            if (lookahead.done() || lookahead.get().type != TokenType::Id) {
+                return false;
+            }
+        }
+    }
+    if (lookahead.done() || lookahead.get().type != TokenType::Op || lookahead.get().text != ")") {
+        return false;
+    }
+    lookahead.next();
+    while (!lookahead.done() && lookahead.get().type == TokenType::Newline) {
+        lookahead.next();
+    }
+    return !lookahead.done() && lookahead.get().type == TokenType::Op && lookahead.get().text == "=>";
 }
 
 std::unique_ptr<Expr> Parser::parse_function_expression() {
@@ -552,6 +587,13 @@ std::unique_ptr<Expr> Parser::parse_priority_primary() {
 }
 
 std::unique_ptr<Expr> Parser::parse_primary_atom() {
+    if (is_parenthesized_arrow()) {
+        const Token start = tokens.get();
+        bool variadic = false;
+        std::vector<std::string> parameters = parse_parameter_list(variadic);
+        consume_newlines();
+        return at(parse_arrow_function_after_parameters(std::move(parameters), variadic), start);
+    }
     if (take_op("(")) {
         std::unique_ptr<Expr> expression = parse_subexpr(0);
         if (!take_op(")")) {
@@ -579,6 +621,9 @@ std::unique_ptr<Expr> Parser::parse_primary_atom() {
     }
     if (is_type(TokenType::Id)) {
         const Token start = tokens.consume();
+        if (is_op("=>")) {
+            return at(parse_arrow_function_after_parameters({start.text}, false), start);
+        }
         return at(std::make_unique<IdentifierExpr>(start.text), start);
     }
     return parse_literal();

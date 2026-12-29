@@ -432,6 +432,10 @@ private:
 
     std::unique_ptr<Expr> parse_function_after_keyword();
 
+    std::unique_ptr<Expr> parse_arrow_function_after_parameters(std::vector<std::string> parameters, bool variadic);
+
+    bool is_parenthesized_arrow() const;
+
     std::unique_ptr<Expr> parse_function_expression();
 
     ClassMethod parse_class_method();

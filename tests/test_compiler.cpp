@@ -1234,6 +1234,12 @@ static void test_anonymous_functions() {
     assert(output.lines() == expected);
 }
 
+static void test_arrow_function_shorthand() {
+    VM vm;
+    assert(dofile(vm, "compiler/arrow_function_shorthand.al"));
+    assert(vm.current_thread()->error.empty());
+}
+
 static void test_multiple_assignment_and_returns() {
     VM vm;
     StdoutCapture output(vm);
@@ -3411,6 +3417,7 @@ int main() {
     test_function_implicit_return_and_call_statement();
     test_call_and_return_result_adjustment();
     test_anonymous_functions();
+    test_arrow_function_shorthand();
     test_multiple_assignment_and_returns();
     test_compound_assignment();
     test_null_coalescing_assignment();

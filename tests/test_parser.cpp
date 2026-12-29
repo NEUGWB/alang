@@ -579,6 +579,41 @@ static void test_arrow_functions() {
     const auto immediate = Parser("(fun(x) => x * 2)(21)").parse_exp();
     assert(call(*immediate, 1).callee->type == ExprType::Function);
 
+    for (std::string_view source : {"x => x * 2", "(x) => x * 2"}) {
+        const auto shorthand = Parser(source).parse_exp();
+        const auto& shorthand_function = static_cast<const FunctionExpr&>(*shorthand);
+        assert(shorthand_function.parameters.size() == 1 && shorthand_function.parameters[0] == "x");
+        assert(!shorthand_function.variadic && shorthand_function.body.size() == 1);
+        const auto& shorthand_return = static_cast<const ReturnStatement&>(*shorthand_function.body[0]);
+        assert(shorthand_return.values.size() == 1);
+        assert(shorthand_return.values[0]->type == ExprType::Binary);
+    }
+
+    const auto zero = Parser("() => 42").parse_exp();
+    const auto& zero_function = static_cast<const FunctionExpr&>(*zero);
+    assert(zero_function.parameters.empty() && !zero_function.variadic);
+
+    const auto pair = Parser("(left, right) => left + right").parse_exp();
+    const auto& pair_function = static_cast<const FunctionExpr&>(*pair);
+    assert((pair_function.parameters == std::vector<std::string>{"left", "right"}));
+
+    const auto variadic = Parser("(...) => ...").parse_exp();
+    const auto& variadic_function = static_cast<const FunctionExpr&>(*variadic);
+    assert(variadic_function.parameters.empty() && variadic_function.variadic);
+
+    const auto nested_shorthand = Parser("x => y => x + y").parse_exp();
+    const auto& nested_return = static_cast<const ReturnStatement&>(
+        *static_cast<const FunctionExpr&>(*nested_shorthand).body[0]);
+    assert(nested_return.values[0]->type == ExprType::Function);
+
+    const auto immediate_shorthand = Parser("(x => x * 2)(21)").parse_exp();
+    assert(call(*immediate_shorthand, 1).callee->type == ExprType::Function);
+
+    const auto grouped = Parser("(x) + 1").parse_exp();
+    const auto& grouped_binary = binary(*grouped, "+");
+    assert(grouped_binary.left->parenthesized);
+    identifier(*grouped_binary.left, "x");
+
     bool missing_body = false;
     try {
         (void)Parser("fun(x) =>").parse_exp();
@@ -586,6 +621,16 @@ static void test_arrow_functions() {
         missing_body = true;
     }
     assert(missing_body);
+
+    for (std::string_view source : {"x =>", "() =>", "(x, y) =>"}) {
+        bool rejected = false;
+        try {
+            (void)Parser(source).parse_exp();
+        } catch (const ParseError&) {
+            rejected = true;
+        }
+        assert(rejected);
+    }
 }
 
 static void test_variadic_functions() {
