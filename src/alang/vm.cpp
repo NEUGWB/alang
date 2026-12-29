@@ -1261,10 +1261,18 @@ bool VM::set_member(const Value& receiver, const Value& key, const Value& value)
         }
         ObjectInstance* instance = receiver.is_instance() ? receiver.as_instance() : nullptr;
         if (Value* field = object->find_field(key)) {
+            if (const char* reason = object->weak_field_error(key, value)) {
+                error = "ip=" + std::to_string(caller_ip) + ": " + reason;
+                return false;
+            }
             *field = value;
             return true;
         }
         if (string_key && instance != nullptr && instance->find_method(name) != nullptr) {
+            if (const char* reason = object->weak_field_error(key, value)) {
+                error = "ip=" + std::to_string(caller_ip) + ": " + reason;
+                return false;
+            }
             object->set_field(key, value);
             return true;
         }
@@ -1275,6 +1283,10 @@ bool VM::set_member(const Value& receiver, const Value& key, const Value& value)
             return invoke_metamethod(*setter, MetaMethod::Set, "member set", arguments, 3, ignored);
         }
 
+        if (const char* reason = object->weak_field_error(key, value)) {
+            error = "ip=" + std::to_string(caller_ip) + ": " + reason;
+            return false;
+        }
         object->set_field(key, value);
         return true;
     }
@@ -1282,6 +1294,10 @@ bool VM::set_member(const Value& receiver, const Value& key, const Value& value)
     if (receiver.is_class()) {
         if (receiver.as_class()->frozen) {
             error = "ip=" + std::to_string(caller_ip) + ": cannot modify frozen object";
+            return false;
+        }
+        if (const char* reason = receiver.as_class()->weak_field_error(key, value)) {
+            error = "ip=" + std::to_string(caller_ip) + ": " + reason;
             return false;
         }
         receiver.as_class()->set_field(key, value);
@@ -2294,10 +2310,16 @@ void VM::run_until(std::size_t call_depth) {
                     error = "ip=" + std::to_string(ip) + ": field initialization target must be object";
                     return;
                 }
-                if (!receiver.as_dynamic_object()->set_field(stack._local(key_index), stack._local(source_index))) {
+                FieldObject* target = receiver.as_dynamic_object();
+                if (target->frozen) {
                     error = "ip=" + std::to_string(ip) + ": cannot modify frozen object";
                     return;
                 }
+                if (const char* reason = target->weak_field_error(stack._local(key_index), stack._local(source_index))) {
+                    error = "ip=" + std::to_string(ip) + ": " + reason;
+                    return;
+                }
+                target->set_field(stack._local(key_index), stack._local(source_index));
                 ++ip;
                 break;
             }

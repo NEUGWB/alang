@@ -228,8 +228,6 @@ public:
 
     // 是否是 GC 堆对象类型
     bool is_gc_object() const noexcept { return (value_type_bits(type) & VALUE_TYPE_GC_BIT) != 0; }
-    // Strings have value semantics and stay strong even in weak field tables.
-    bool is_weakly_collectable() const noexcept { return is_gc_object() && type != ValueType::String; }
 
     // ---- 值访问 ----
     int64_t as_int() const noexcept {
@@ -408,7 +406,9 @@ public:
     const ValueMapEntry* find(std::string_view key) const noexcept;
     void set(const Value& key, const Value& value);
     std::size_t erase(const Value& key) noexcept;
-    void set_weak_mode(bool keys, bool values) noexcept;
+    const char* weak_field_error(const Value& key, const Value& value) const noexcept;
+    // Returns an error without changing the mode if existing entries are invalid.
+    const char* set_weak_mode(bool keys, bool values) noexcept;
     Iterator begin() const noexcept;
     Iterator end() const noexcept;
     void trace(GarbageCollector& destination) const;
@@ -557,8 +557,11 @@ public:
     bool erase_field(const Value& key);
     bool has_weak_keys() const noexcept { return weak_keys; }
     bool has_weak_values() const noexcept { return weak_values; }
+    const char* weak_field_error(const Value& key, const Value& value) const noexcept {
+        return fields.weak_field_error(key, value);
+    }
     // Change the mode through this setter so the bucket tracer stays in sync.
-    void set_weak_mode(bool keys, bool values) noexcept;
+    const char* set_weak_mode(bool keys, bool values) noexcept;
     void set_field_unchecked(const Value& key, const Value& value);
     void set_field_unchecked(const StringValue& name, const Value& value);
 };

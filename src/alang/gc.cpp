@@ -279,7 +279,7 @@ void GarbageCollector::process_weak_fields() {
                 continue;
             }
             for (const ValueMapEntry& entry : object->fields) {
-                if (!entry.first.is_weakly_collectable() || entry.first.as_object()->gc_marked) {
+                if (!entry.first.is_gc_object() || entry.first.as_object()->gc_marked) {
                     mark(entry.second);
                 }
             }
@@ -294,9 +294,9 @@ void GarbageCollector::process_weak_fields() {
     // sweep would dereference freed storage (notably for heap strings).
     for (FieldObject* object : weak_fields) {
         for (const ValueMapEntry& entry : object->fields) {
-            const bool dead_key = object->has_weak_keys() && entry.first.is_weakly_collectable() &&
+            const bool dead_key = object->has_weak_keys() && entry.first.is_gc_object() &&
                                   !entry.first.as_object()->gc_marked;
-            const bool dead_value = object->has_weak_values() && entry.second.is_weakly_collectable() &&
+            const bool dead_value = object->has_weak_values() && entry.second.is_gc_object() &&
                                     !entry.second.as_object()->gc_marked;
             if (dead_key || dead_value) {
                 object->fields.erase(entry.first);

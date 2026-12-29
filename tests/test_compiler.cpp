@@ -1674,9 +1674,10 @@ static void test_weak_field_api() {
     assert(!stack.at(result_slot).as_plain_object()->has_weak_values());
     assert(!stack.at(result_slot + 1).as_instance()->has_weak_keys());
     assert(stack.at(result_slot + 1).as_instance()->has_weak_values());
-    assert(stack.at(result_slot + 2).as_class()->has_weak_keys());
-    assert(stack.at(result_slot + 2).as_class()->has_weak_values());
-    assert((output.lines() == std::vector<std::string>{"true\tfalse", "42", "false\ttrue", "true\ttrue"}));
+    assert(!stack.at(result_slot + 2).as_class()->has_weak_keys());
+    assert(!stack.at(result_slot + 2).as_class()->has_weak_values());
+    assert((output.lines() == std::vector<std::string>{"true\tfalse", "42", "false\ttrue", "true", "false\tfalse",
+                                 "true", "true", "true", "true", "true"}));
 }
 
 static void test_array_literals() {

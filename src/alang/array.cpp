@@ -665,6 +665,9 @@ int builtin_array_set_index(VM& vm) {
     const Value key = call.argument(1);
     if (!key.is_int()) {
         // Non-integer keys retain ordinary dynamic-field semantics.
+        if (const char* reason = array->weak_field_error(key, call.argument(2))) {
+            return call.error(reason);
+        }
         array->set_field(key, call.argument(2));
         return 0;
     }

@@ -107,9 +107,13 @@ int builtin_object_raw_set(VM& vm) {
     if (object == nullptr) {
         return 0;
     }
-    if (!object->set_field(call.argument(1), call.argument(2))) {
+    if (object->frozen) {
         return call.error("cannot modify frozen object");
     }
+    if (const char* reason = object->weak_field_error(call.argument(1), call.argument(2))) {
+        return call.error(reason);
+    }
+    object->set_field(call.argument(1), call.argument(2));
     return call.return_value(call.argument(0));
 }
 
@@ -141,7 +145,9 @@ int builtin_object_set_weak(VM& vm) {
     if (object->frozen) {
         return call.error("cannot modify frozen object");
     }
-    object->set_weak_mode(call.argument(1).as_bool(), call.argument(2).as_bool());
+    if (const char* reason = object->set_weak_mode(call.argument(1).as_bool(), call.argument(2).as_bool())) {
+        return call.error(reason);
+    }
     return call.return_value(call.argument(0));
 }
 

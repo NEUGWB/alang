@@ -5,6 +5,7 @@
 
 #include <limits>
 #include <new>
+#include <stdexcept>
 
 namespace alang {
 
@@ -110,6 +111,9 @@ void ValueMap::rehash(std::size_t length) {
 }
 
 void ValueMap::set(const Value& key, const Value& value) {
+    if (const char* reason = weak_field_error(key, value)) {
+        throw std::invalid_argument(reason);
+    }
     // A caller may pass references into this table. Rehash releases the old
     // bucket allocation, so keep both inputs independent of its lifetime.
     const Value stable_key = key;
@@ -165,13 +169,32 @@ std::size_t ValueMap::erase(const Value& key) noexcept {
     return 1;
 }
 
-void ValueMap::set_weak_mode(bool keys, bool values) noexcept {
+const char* ValueMap::weak_field_error(const Value& key, const Value& value) const noexcept {
+    if (weak_keys && !key.is_dynamic_object()) {
+        return "weak key must be an object";
+    }
+    if (weak_values && !value.is_dynamic_object()) {
+        return "weak value must be an object";
+    }
+    return nullptr;
+}
+
+const char* ValueMap::set_weak_mode(bool keys, bool values) noexcept {
+    for (const ValueMapEntry& entry : *this) {
+        if (keys && !entry.first.is_dynamic_object()) {
+            return "weak key must be an object";
+        }
+        if (values && !entry.second.is_dynamic_object()) {
+            return "weak value must be an object";
+        }
+    }
     weak_keys = keys;
     weak_values = values;
     if (buckets != nullptr) {
         buckets->weak_keys = keys;
         buckets->weak_values = values;
     }
+    return nullptr;
 }
 
 void ValueMap::trace(GarbageCollector& destination) const { destination.mark(buckets); }

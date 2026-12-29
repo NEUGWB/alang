@@ -109,7 +109,7 @@ static void test_weak_field_modes() {
     PlainObject* fields = vm.allocate<PlainObject>();
     auto fields_root = vm.gc.root(fields);
 
-    fields->set_weak_mode(true, false);
+    assert(fields->set_weak_mode(true, false) == nullptr);
     PlainObject* key = vm.allocate<PlainObject>();
     PlainObject* value = vm.allocate<PlainObject>();
     {
@@ -123,17 +123,7 @@ static void test_weak_field_modes() {
     assert(!vm.gc.owns(key) && !vm.gc.owns(value));
     assert(fields->fields.empty());
 
-    // An immediate key stays alive, and so does its value under weak-key mode.
-    PlainObject* immediate_value = vm.allocate<PlainObject>();
-    fields->set_field(Value(7), Value::from_plain_object(immediate_value));
-    vm.gc.collect();
-    assert(vm.gc.owns(immediate_value));
-    assert(fields->find_field(Value(7)) != nullptr);
-
-    fields->set_weak_mode(false, true);
-    vm.gc.collect();
-    assert(!vm.gc.owns(immediate_value));
-    assert(fields->find_field(Value(7)) == nullptr);
+    assert(fields->set_weak_mode(false, true) == nullptr);
 
     key = vm.allocate<PlainObject>();
     value = vm.allocate<PlainObject>();
@@ -145,7 +135,7 @@ static void test_weak_field_modes() {
     vm.gc.collect();
     assert(!vm.gc.owns(key));
 
-    fields->set_weak_mode(true, true);
+    assert(fields->set_weak_mode(true, true) == nullptr);
     key = vm.allocate<PlainObject>();
     value = vm.allocate<PlainObject>();
     {
@@ -159,59 +149,43 @@ static void test_weak_field_modes() {
 
     // Changing the mode of an existing table updates its current bucket.
     key = vm.allocate<PlainObject>();
-    fields->set_weak_mode(false, false);
+    assert(fields->set_weak_mode(false, false) == nullptr);
     fields->set_field(Value::from_plain_object(key), Value(19));
     vm.gc.collect();
     assert(vm.gc.owns(key));
-    fields->set_weak_mode(true, false);
+    assert(fields->set_weak_mode(true, false) == nullptr);
     vm.gc.collect();
     assert(!vm.gc.owns(key));
     assert(fields->fields.empty());
 }
 
-static void test_weak_fields_keep_strings() {
+static void test_weak_field_type_restrictions() {
     VM vm;
     PlainObject* fields = vm.allocate<PlainObject>();
     auto fields_root = vm.gc.root(fields);
+    const Value string_key = vm.make_string("a heap string key for weak fields");
+    fields->set_field(string_key, Value(1));
+    assert(fields->set_weak_mode(true, false) != nullptr);
+    assert(!fields->has_weak_keys() && fields->find_field(string_key) != nullptr);
+    assert(fields->erase_field(string_key));
 
-    // A heap string key is strong even when keys are weak, and keeps its value alive.
-    fields->set_weak_mode(true, false);
-    PlainObject* object_value = vm.allocate<PlainObject>();
-    StringObject* string_key_object;
-    {
-        auto value_root = vm.gc.root(object_value);
-        const Value string_key = vm.make_string("a heap string key for weak fields");
-        string_key_object = string_key.as_string();
-        fields->set_field(string_key, Value::from_plain_object(object_value));
-    }
-    vm.gc.collect();
-    assert(vm.gc.owns(string_key_object) && vm.gc.owns(object_value));
-    assert(fields->find_field("a heap string key for weak fields") != nullptr);
+    fields->set_field(Value(7), Value::null());
+    assert(fields->set_weak_mode(false, true) != nullptr);
+    assert(!fields->has_weak_values() && fields->find_field(Value(7)) != nullptr);
+    assert(fields->erase_field(Value(7)));
 
-    // A heap string value is strong even when values are weak.
-    fields->set_weak_mode(false, true);
-    const Value string_value = vm.make_string("a heap string value for weak fields");
-    StringObject* string_value_object = string_value.as_string();
-    fields->set_field(Value(7), string_value);
-    vm.gc.collect();
-    assert(vm.gc.owns(string_value_object));
-    assert(fields->find_field(Value(7))->as_string_view() == string_value.as_string_view());
-
-    // Both strings survive when both sides are weak; an object value still does not.
-    fields->set_weak_mode(true, true);
-    const Value both_key = vm.make_string("another heap string key for weak fields");
-    auto key_root = vm.gc.root(both_key);
-    const Value both_value = vm.make_string("another heap string value for weak fields");
-    StringObject* both_key_object = both_key.as_string();
-    StringObject* both_value_object = both_value.as_string();
-    fields->set_field(both_key, both_value);
-    PlainObject* weak_object_value = vm.allocate<PlainObject>();
-    fields->set_field(Value(8), Value::from_plain_object(weak_object_value));
-    vm.gc.collect();
-    assert(vm.gc.owns(both_key_object) && vm.gc.owns(both_value_object));
-    assert(fields->find_field("another heap string key for weak fields") != nullptr);
-    assert(!vm.gc.owns(weak_object_value));
-    assert(fields->find_field(Value(8)) == nullptr);
+    assert(fields->set_weak_mode(true, true) == nullptr);
+    PlainObject* object = vm.allocate<PlainObject>();
+    auto object_root = vm.gc.root(object);
+    const Value valid = Value::from_plain_object(object);
+    assert(!fields->set_field(Value(7), valid));
+    assert(!fields->set_field(string_key, valid));
+    assert(!fields->set_field(valid, Value::null()));
+    assert(!fields->set_field(valid, string_key));
+    assert(fields->fields.empty());
+    assert(fields->set_field(valid, valid));
+    assert(fields->set_weak_mode(false, false) == nullptr);
+    assert(fields->set_weak_mode(true, true) == nullptr);
 }
 
 static void test_weak_key_ephemerons() {
@@ -908,7 +882,7 @@ int main() {
     test_gc_large_allocation_threshold();
     test_linked_temporary_roots();
     test_weak_field_modes();
-    test_weak_fields_keep_strings();
+    test_weak_field_type_restrictions();
     test_weak_key_ephemerons();
     test_slot_buffer_storage();
     test_stack_storage();

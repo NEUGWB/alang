@@ -37,10 +37,10 @@ template <> struct SlotBufferTrace<ValueMapEntry> {
 
     static void mark(GarbageCollector& collector, const ValueMapEntry& entry, bool weak_keys, bool weak_values) {
         if (entry.state == 1) {
-            if (!weak_keys || entry.first.is_string()) {
+            if (!weak_keys) {
                 collector.mark(entry.first);
             }
-            if ((!weak_keys && !weak_values) || entry.second.is_string()) {
+            if (!weak_keys && !weak_values) {
                 collector.mark(entry.second);
             }
         }

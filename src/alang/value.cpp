@@ -204,10 +204,13 @@ void FieldObject::trace(GarbageCollector& collector) {
     collector.mark(fields);
 }
 
-void FieldObject::set_weak_mode(bool keys, bool values) noexcept {
+const char* FieldObject::set_weak_mode(bool keys, bool values) noexcept {
+    if (const char* reason = fields.set_weak_mode(keys, values)) {
+        return reason;
+    }
     weak_keys = keys;
     weak_values = values;
-    fields.set_weak_mode(keys, values);
+    return nullptr;
 }
 
 const Value* FieldObject::find_metamethod(MetaMethod method) const {
@@ -215,7 +218,7 @@ const Value* FieldObject::find_metamethod(MetaMethod method) const {
 }
 
 bool FieldObject::set_field(const Value& key, const Value& value) {
-    if (frozen) {
+    if (frozen || weak_field_error(key, value) != nullptr) {
         return false;
     }
     set_field_unchecked(key, value);
