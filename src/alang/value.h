@@ -445,8 +445,7 @@ enum class MetaMethod : std::uint8_t {
     BitNot,
     Not,
     Equal,
-    Less,
-    LessEqual,
+    Compare,
     Get,
     Set,
     Bool,
@@ -471,8 +470,7 @@ inline constexpr char NEGATIVE_METAMETHOD_NAME[] = "__neg";
 inline constexpr char BIT_NOT_METAMETHOD_NAME[] = "__bnot";
 inline constexpr char NOT_METAMETHOD_NAME[] = "__not";
 inline constexpr char EQUAL_METAMETHOD_NAME[] = "__eq";
-inline constexpr char LESS_METAMETHOD_NAME[] = "__lt";
-inline constexpr char LESS_EQUAL_METAMETHOD_NAME[] = "__le";
+inline constexpr char COMPARE_METAMETHOD_NAME[] = "__cmp";
 inline constexpr char GET_METAMETHOD_NAME[] = "__get";
 inline constexpr char SET_METAMETHOD_NAME[] = "__set";
 inline constexpr char BOOL_METAMETHOD_NAME[] = "__bool";

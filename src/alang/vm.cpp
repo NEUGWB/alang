@@ -369,70 +369,63 @@ template <Op operation> Value _unary_eval(const Value& operand, const char*& out
     }
 }
 
-enum class NumericOrder {
-    Less,
-    Equal,
-    Greater,
-    Unordered,
-};
-
-NumericOrder compare_int_float(std::int64_t integer, double floating) noexcept {
+ComparisonOrder compare_int_float(std::int64_t integer, double floating) noexcept {
     if (std::isnan(floating)) {
-        return NumericOrder::Unordered;
+        return ComparisonOrder::Unordered;
     }
 
     constexpr double int64_min = -9223372036854775808.0;
     constexpr double int64_limit = 9223372036854775808.0;
     if (floating < int64_min) {
-        return NumericOrder::Greater;
+        return ComparisonOrder::Greater;
     }
     if (floating >= int64_limit) {
-        return NumericOrder::Less;
+        return ComparisonOrder::Less;
     }
 
     const std::int64_t truncated = static_cast<std::int64_t>(floating);
     if (integer < truncated) {
-        return NumericOrder::Less;
+        return ComparisonOrder::Less;
     }
     if (integer > truncated) {
-        return NumericOrder::Greater;
+        return ComparisonOrder::Greater;
     }
 
     const double integral = static_cast<double>(truncated);
     if (floating == integral) {
-        return NumericOrder::Equal;
+        return ComparisonOrder::Equal;
     }
-    return floating > integral ? NumericOrder::Less : NumericOrder::Greater;
+    return floating > integral ? ComparisonOrder::Less : ComparisonOrder::Greater;
 }
 
-NumericOrder compare_numeric(const Value& lhs, const Value& rhs) noexcept {
+ComparisonOrder compare_numeric(const Value& lhs, const Value& rhs) noexcept {
     if (lhs.is_int() && rhs.is_int()) {
         const std::int64_t left = lhs.as_int();
         const std::int64_t right = rhs.as_int();
-        return left < right ? NumericOrder::Less : left > right ? NumericOrder::Greater : NumericOrder::Equal;
+        return left < right ? ComparisonOrder::Less : left > right ? ComparisonOrder::Greater : ComparisonOrder::Equal;
     }
     if (lhs.is_int()) {
         return compare_int_float(lhs.as_int(), rhs.as_float());
     }
     if (rhs.is_int()) {
-        const NumericOrder order = compare_int_float(rhs.as_int(), lhs.as_float());
-        return order == NumericOrder::Less      ? NumericOrder::Greater
-               : order == NumericOrder::Greater ? NumericOrder::Less
+        const ComparisonOrder order = compare_int_float(rhs.as_int(), lhs.as_float());
+        return order == ComparisonOrder::Less      ? ComparisonOrder::Greater
+               : order == ComparisonOrder::Greater ? ComparisonOrder::Less
                                                 : order;
     }
 
     const double left = lhs.as_float();
     const double right = rhs.as_float();
     if (std::isnan(left) || std::isnan(right)) {
-        return NumericOrder::Unordered;
+        return ComparisonOrder::Unordered;
     }
-    return left < right ? NumericOrder::Less : left > right ? NumericOrder::Greater : NumericOrder::Equal;
+    return left < right ? ComparisonOrder::Less : left > right ? ComparisonOrder::Greater : ComparisonOrder::Equal;
 }
 
 bool values_equal(const Value& lhs, const Value& rhs) {
     const bool numeric = both_number_types(lhs.type, rhs.type);
     if (numeric) {
-        return compare_numeric(lhs, rhs) == NumericOrder::Equal;
+        return compare_numeric(lhs, rhs) == ComparisonOrder::Equal;
     }
     if (lhs.is_string() && rhs.is_string()) {
         return lhs.as_string_view() == rhs.as_string_view();
@@ -470,15 +463,15 @@ template <Op operation> Value _cmp_eval(const Value& lhs, const Value& rhs) {
         return Value(!values_equal(lhs, rhs));
     } else {
         if (both_number_types(lhs.type, rhs.type)) {
-            const NumericOrder order = compare_numeric(lhs, rhs);
+            const ComparisonOrder order = compare_numeric(lhs, rhs);
             if constexpr (operation == Op::Lt) {
-                return Value(order == NumericOrder::Less);
+                return Value(order == ComparisonOrder::Less);
             } else if constexpr (operation == Op::Le) {
-                return Value(order == NumericOrder::Less || order == NumericOrder::Equal);
+                return Value(order == ComparisonOrder::Less || order == ComparisonOrder::Equal);
             } else if constexpr (operation == Op::Gt) {
-                return Value(order == NumericOrder::Greater);
+                return Value(order == ComparisonOrder::Greater);
             } else {
-                return Value(order == NumericOrder::Greater || order == NumericOrder::Equal);
+                return Value(order == ComparisonOrder::Greater || order == ComparisonOrder::Equal);
             }
         }
 
@@ -1786,67 +1779,86 @@ template <Op operation> bool VM::execute_unary_instruction(Stack& stack, int& ip
     return true;
 }
 
-template <Op operation> bool VM::compare_impl(const Value& lhs, const Value& rhs, Value& result) {
+bool VM::compare_order(const Value& lhs, const Value& rhs, ComparisonOrder& order) {
+    if (both_number_types(lhs.type, rhs.type)) {
+        order = compare_numeric(lhs, rhs);
+        return true;
+    }
+    if (lhs.is_string() && rhs.is_string()) {
+        const std::string_view left = lhs.as_string_view();
+        const std::string_view right = rhs.as_string_view();
+        order = left < right ? ComparisonOrder::Less
+                            : left > right ? ComparisonOrder::Greater : ComparisonOrder::Equal;
+        return true;
+    }
+
     Thread& thread = *active_thread;
     ErrorSink error(thread);
     const int caller_ip = thread.ip;
-
-    constexpr bool equality = operation == Op::Eq || operation == Op::Ne;
-    const bool builtin_ordering = both_number_types(lhs.type, rhs.type) || (lhs.is_string() && rhs.is_string());
-
-    if (!lhs.is_dynamic_object() && !rhs.is_dynamic_object()) {
-        if constexpr (equality) {
-            result = _cmp_eval<operation>(lhs, rhs);
-            return true;
-        } else {
-            if (builtin_ordering) {
-                result = _cmp_eval<operation>(lhs, rhs);
-                return true;
-            }
-            error = "ip=" + std::to_string(caller_ip) + ": comparison operands must both be numeric or string";
-            return false;
-        }
-    }
-
-    MetaMethod metamethod = MetaMethod::Equal;
-    if constexpr (operation == Op::Eq || operation == Op::Ne) {
-        metamethod = MetaMethod::Equal;
-    } else if constexpr (operation == Op::Lt || operation == Op::Gt) {
-        metamethod = MetaMethod::Less;
-    } else {
-        metamethod = MetaMethod::LessEqual;
-    }
-
-    constexpr bool swap_operands = operation == Op::Gt || operation == Op::Ge;
-    const Value& meta_left = swap_operands ? rhs : lhs;
-    const Value& meta_right = swap_operands ? lhs : rhs;
     Value metamethod_result = Value::null();
     bool found = false;
-    if (!invoke_binary_metamethod(metamethod, "comparison", meta_left, meta_right, metamethod_result, found)) {
+    if (!invoke_binary_metamethod(MetaMethod::Compare, "comparison", lhs, rhs, metamethod_result, found)) {
         return false;
     }
     if (found) {
-        bool converted = false;
-        if (!to_bool(metamethod_result, converted)) {
+        if (!metamethod_result.is_int()) {
+            error = "ip=" + std::to_string(caller_ip) + ": '__cmp' must return int";
             return false;
         }
-        result = Value(converted);
-        if constexpr (operation == Op::Ne) {
-            result = Value(!result.as_bool());
-        }
+        const std::int64_t comparison = metamethod_result.as_int();
+        order = comparison < 0 ? ComparisonOrder::Less
+                              : comparison > 0 ? ComparisonOrder::Greater : ComparisonOrder::Equal;
         return true;
     }
 
+    error = "ip=" + std::to_string(caller_ip) + ": comparison operands must both be numeric or string";
+    return false;
+}
+
+template <Op operation> bool VM::compare_impl(const Value& lhs, const Value& rhs, Value& result) {
+    constexpr bool equality = operation == Op::Eq || operation == Op::Ne;
     if constexpr (equality) {
-        result = _cmp_eval<operation>(lhs, rhs);
-        return true;
-    } else {
-        if (builtin_ordering) {
+        if (!lhs.is_dynamic_object() && !rhs.is_dynamic_object()) {
             result = _cmp_eval<operation>(lhs, rhs);
             return true;
         }
-        error = "ip=" + std::to_string(caller_ip) + ": comparison operands must both be numeric or string";
-        return false;
+
+        Value metamethod_result = Value::null();
+        bool found = false;
+        if (!invoke_binary_metamethod(MetaMethod::Equal, "comparison", lhs, rhs, metamethod_result, found)) {
+            return false;
+        }
+        if (found) {
+            bool converted = false;
+            if (!to_bool(metamethod_result, converted)) {
+                return false;
+            }
+            result = Value(operation == Op::Ne ? !converted : converted);
+            return true;
+        }
+        result = _cmp_eval<operation>(lhs, rhs);
+        return true;
+    } else {
+        if (!lhs.is_dynamic_object() && !rhs.is_dynamic_object() &&
+            (both_number_types(lhs.type, rhs.type) || (lhs.is_string() && rhs.is_string()))) {
+            result = _cmp_eval<operation>(lhs, rhs);
+            return true;
+        }
+
+        ComparisonOrder order;
+        if (!compare_order(lhs, rhs, order)) {
+            return false;
+        }
+        if constexpr (operation == Op::Lt) {
+            result = Value(order == ComparisonOrder::Less);
+        } else if constexpr (operation == Op::Le) {
+            result = Value(order == ComparisonOrder::Less || order == ComparisonOrder::Equal);
+        } else if constexpr (operation == Op::Gt) {
+            result = Value(order == ComparisonOrder::Greater);
+        } else {
+            result = Value(order == ComparisonOrder::Greater || order == ComparisonOrder::Equal);
+        }
+        return true;
     }
 }
 

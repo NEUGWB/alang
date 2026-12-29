@@ -34,6 +34,13 @@ std::string print_text(const Value& value);
 
 Value bool_eval(const Value& value, const char*& out_error);
 
+enum class ComparisonOrder : std::int8_t {
+    Less = -1,
+    Equal = 0,
+    Greater = 1,
+    Unordered = 2,
+};
+
 // ============================================================================
 // 虚拟机持有 GC、globals 和共享字节码元数据；栈、帧、ip 与错误属于 Thread。
 // ============================================================================
@@ -283,6 +290,10 @@ public:
     // Evaluate a comparison using Object binary metamethods when present, then
     // fall back to the built-in numeric, string, and identity comparison rules.
     bool compare(Op op, const Value& lhs, const Value& rhs, Value& result);
+
+    // Shared order comparison for object metamethods and native containers.
+    // Unordered preserves the built-in NaN comparison behavior.
+    bool compare_order(const Value& lhs, const Value& rhs, ComparisonOrder& order);
 
     // Evaluate arithmetic using the built-in numeric fast path or an Object
     // binary metamethod when either operand is an Object instance.

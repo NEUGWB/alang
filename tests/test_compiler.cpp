@@ -1745,6 +1745,8 @@ static void test_binary_metamethods_and_stable_array_sort() {
     assert((output.lines() == std::vector<std::string>{
                                   "false",
                                   "true",
+                                  "false",
+                                  "true",
                                   "true",
                                   "false",
                                   "true",
@@ -1752,7 +1754,7 @@ static void test_binary_metamethods_and_stable_array_sort() {
                                   "true",
                                   "true",
                                   "true",
-                                  "false",
+                                  "true",
                                   "true",
                                   "true",
                                   "false",
@@ -1762,6 +1764,10 @@ static void test_binary_metamethods_and_stable_array_sort() {
                                   "lower",
                                   "first-two",
                                   "second-two",
+                                  "true",
+                                  "true",
+                                  "true",
+                                  "true",
                               }));
 }
 
@@ -3501,7 +3507,11 @@ int main() {
     assert_function_runtime_error("compiler/runtime_errors/frozen_builtin_class.al", "cannot modify frozen object");
     assert_array_runtime_error("compiler/runtime_errors/frozen_array_class.al", "cannot modify frozen object");
     assert_function_runtime_error("compiler/runtime_errors/comparison_metamethod_non_function.al",
-        "'__lt' field must be function");
+        "'__cmp' field must be function");
+    assert_function_runtime_error("compiler/runtime_errors/comparison_metamethod_non_int.al",
+        "'__cmp' must return int");
+    assert_function_runtime_error("compiler/runtime_errors/comparison_metamethod_no_result.al",
+        "'__cmp' must return int");
     assert_function_runtime_error("compiler/runtime_errors/arithmetic_metamethod_non_function.al",
         "'__add' field must be function");
     assert_function_runtime_error("compiler/runtime_errors/arithmetic_metamethod_invalid_direction.al",

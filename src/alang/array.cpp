@@ -440,13 +440,13 @@ int builtin_array_equal(VM& vm) {
     return 1;
 }
 
-bool array_lexicographical_less(VM& vm, ArrayObject& left, ArrayObject& right, bool& result) {
+bool array_lexicographical_compare(VM& vm, ArrayObject& left, ArrayObject& right, ComparisonOrder& result) {
     if (&left == &right) {
-        result = false;
+        result = ComparisonOrder::Equal;
         return true;
     }
     if (is_active_array_comparison(left, right, false)) {
-        result = false;
+        result = ComparisonOrder::Equal;
         return true;
     }
     ArrayComparisonGuard comparison_guard(left, right, false);
@@ -458,59 +458,36 @@ bool array_lexicographical_less(VM& vm, ArrayObject& left, ArrayObject& right, b
         const Value right_element = right.elements[index];
         auto left_root = vm.gc.root(left_element);
         auto right_root = vm.gc.root(right_element);
-        Value less = Value::null();
-        if (!vm.compare(Op::Lt, left_element, right_element, less)) {
+        ComparisonOrder element_order;
+        if (!vm.compare_order(left_element, right_element, element_order)) {
             return false;
         }
         if (!comparison_sizes_unchanged(vm, left, right, left_size, right_size)) {
             return false;
         }
-        if (less.as_bool()) {
-            result = true;
-            return true;
-        }
-        if (!vm.compare(Op::Lt, right_element, left_element, less)) {
-            return false;
-        }
-        if (!comparison_sizes_unchanged(vm, left, right, left_size, right_size)) {
-            return false;
-        }
-        if (less.as_bool()) {
-            result = false;
+        // NaN was equivalent to two false '<' checks in the old ordering.
+        if (element_order != ComparisonOrder::Equal && element_order != ComparisonOrder::Unordered) {
+            result = element_order;
             return true;
         }
     }
-    result = left_size < right_size;
+    result = left_size < right_size ? ComparisonOrder::Less
+                                   : left_size > right_size ? ComparisonOrder::Greater : ComparisonOrder::Equal;
     return true;
 }
 
-int builtin_array_less(VM& vm) {
+int builtin_array_compare(VM& vm) {
     Thread& thread = *vm.current_thread();
     ArrayObject* left = array_operand(vm, thread.stack.local(0), "comparison");
     ArrayObject* right = array_operand(vm, thread.stack.local(1), "comparison");
     if (left == nullptr || right == nullptr) {
         return 0;
     }
-    bool result = false;
-    if (!array_lexicographical_less(vm, *left, *right, result)) {
+    ComparisonOrder result;
+    if (!array_lexicographical_compare(vm, *left, *right, result)) {
         return 0;
     }
-    thread.stack.set_local(0, Value(result));
-    return 1;
-}
-
-int builtin_array_less_equal(VM& vm) {
-    Thread& thread = *vm.current_thread();
-    ArrayObject* left = array_operand(vm, thread.stack.local(0), "comparison");
-    ArrayObject* right = array_operand(vm, thread.stack.local(1), "comparison");
-    if (left == nullptr || right == nullptr) {
-        return 0;
-    }
-    bool right_less = false;
-    if (!array_lexicographical_less(vm, *right, *left, right_less)) {
-        return 0;
-    }
-    thread.stack.set_local(0, Value(!right_less));
+    thread.stack.set_local(0, Value(static_cast<std::int64_t>(result)));
     return 1;
 }
 
@@ -1090,8 +1067,7 @@ void register_array(VM& vm) {
     set_native_method(vm, class_value, "sort_by", builtin_array_sort_by, 2);
     set_native_function(vm, class_value, ITER_METAMETHOD_NAME, builtin_array_iter, 1);
     set_native_function(vm, class_value, EQUAL_METAMETHOD_NAME, builtin_array_equal, 2);
-    set_native_function(vm, class_value, LESS_METAMETHOD_NAME, builtin_array_less, 2);
-    set_native_function(vm, class_value, LESS_EQUAL_METAMETHOD_NAME, builtin_array_less_equal, 2);
+    set_native_function(vm, class_value, COMPARE_METAMETHOD_NAME, builtin_array_compare, 2);
     class_value.frozen = true;
     vm.define_global(ARRAY_GLOBAL_NAME, array_class);
     vm.array_class = &class_value;
