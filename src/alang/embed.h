@@ -134,8 +134,8 @@ public:
 
     // Own fields only, without inherited members or metamethods. Iterators use
     // snapshots and yield keys or (key, value) pairs, including null values.
-    std::optional<Value> own_field(const Value& receiver, const Value& key);
-    std::optional<Value> own_field(const Value& receiver, std::string_view name);
+    std::optional<Value> find_field(const Value& receiver, const Value& key);
+    std::optional<Value> find_field(const Value& receiver, std::string_view name);
     bool has_field(const Value& receiver, const Value& key) const;
     bool has_field(const Value& receiver, std::string_view name) const;
     bool erase_field(const Value& receiver, const Value& key);

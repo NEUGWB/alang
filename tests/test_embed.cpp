@@ -430,8 +430,8 @@ void test_array_and_object_api() {
     assert(runtime.assign(object, key, value));
     assert(runtime.assign(object, "null_field", Value::null()));
     assert(runtime.has_field(object, key) && runtime.has_field(object, "null_field"));
-    assert(runtime.own_field(object, "null_field")->is_null());
-    assert(!runtime.own_field(object, "missing"));
+    assert(runtime.find_field(object, "null_field")->is_null());
+    assert(!runtime.find_field(object, "missing"));
     assert(!runtime.has_field(Value(0), "missing"));
     Value items = runtime.field_items(object);
     Value keys = runtime.field_keys(object);
@@ -474,12 +474,12 @@ void test_array_and_object_api() {
     const Value child = runtime.create_class("FieldChild", base);
     assert(runtime.assign(base, "inherited_field", Value(12)));
     assert(runtime.member(child, "inherited_field").has_value());
-    assert(!runtime.own_field(child, "inherited_field"));
+    assert(!runtime.find_field(child, "inherited_field"));
     assert(!runtime.has_field(child, "inherited_field"));
     assert(!runtime.erase_field(child, "inherited_field"));
     assert(runtime.has_field(base, "inherited_field"));
     assert(runtime.assign(child, "inherited_field", Value::null()));
-    assert(runtime.own_field(child, "inherited_field")->is_null());
+    assert(runtime.find_field(child, "inherited_field")->is_null());
     assert(runtime.erase_field(child, "inherited_field"));
     expect_int(*runtime.member(child, "inherited_field"), 12);
 

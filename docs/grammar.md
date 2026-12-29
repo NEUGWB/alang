@@ -690,7 +690,7 @@ alang 的 Int 是有符号 64 位，因此 `bytes` 提供 `i64` 而不提供 `u6
 
 `array.from` 还接受没有 `__iter`、`__call` 的 `PlainObject`：从 Int key `0` 开始逐项读取自身字段，遇到第一个不存在的 key 就停止。字段存在但值为 `null` 时会保留这个元素；更高下标即使有值，也不会跨过中间的缺口。读取自身字段不触发 `__get`。如果对象显式提供 `__iter` 或 `__call`，仍优先使用原有迭代器协议；非函数 `__iter` 仍报错。此回退仅用于 `array.from`，不改变 `for` 或 `array.extend` 的协议。
 
-Array 的 `a[index]`/`a[index] = value` 通过原生 `__get/__set` 访问元素，编译器为数组字面量生成专用构造与追加指令；普通下标访问仍复用现有成员指令。Int key 必须在 `0..size-1`，负数和越界报错；写入不追加。非整数 key 保留普通动态字段语义（包括 Float key，`0.0` 不作为下标 0）。原始 fields/methods 仍优先：`object.raw_set(a, 0, value)` 可以显式建立遮蔽元素的字段，删除后恢复元素访问；`object.has/keys/items` 只处理这些 fields，不枚举 Array 元素。冻结 Array 会拒绝下标赋值，现有 `push/set/resize` 等原生方法仍按原先规则操作内部存储，`freeze` 不表示深度冻结原生容器。C++ 可在 `alang/array.h` 使用 `make_array(vm)`、`as_array(value)`，Bytes 的同等入口是 `make_bytes(vm, size, byte_order)`、`as_bytes(value)`；返回 Value 在跨后续 GC 分配前需显式保活。
+Array 的 `a[index]`/`a[index] = value` 通过原生 `__get/__set` 访问元素，编译器为数组字面量生成专用构造与追加指令；普通下标访问仍复用现有成员指令。Int key 必须在 `0..size-1`，负数和越界报错；写入不追加。非整数 key 保留普通动态字段语义（包括 Float key，`0.0` 不作为下标 0）。原始 fields/methods 仍优先：`object.set(a, 0, value)` 可以显式建立遮蔽元素的字段，删除后恢复元素访问；`object.has/keys/items` 只处理这些 fields，不枚举 Array 元素。冻结 Array 会拒绝下标赋值，现有 `push/set/resize` 等原生方法仍按原先规则操作内部存储，`freeze` 不表示深度冻结原生容器。C++ 可在 `alang/array.h` 使用 `make_array(vm)`、`as_array(value)`，Bytes 的同等入口是 `make_bytes(vm, size, byte_order)`、`as_bytes(value)`；返回 Value 在跨后续 GC 分配前需显式保活。
 
 内置 Class `thread` 使用相同的原生 Object 扩展方式，但由 VM 自动注册。`thread.create(function)` 接收字节码 closure 或 CFunction，并返回持有该入口函数的 Thread Object；`thread.current()` 返回正在执行调用的 Thread Object，在顶层代码中是 main thread，在 worker 入口及其普通函数调用中是该 worker。对应的 C++ API 是 `VM::current_thread()`。`new thread` 不合法。Ready Thread 的第一次 `threadObject.run(arguments...)` 把所有显式实参转交入口函数；执行到 `yield` 时，本次 `run` 得到 yield 的零个、一个或多个值，Thread 保留完整调用栈并进入 `Suspended`。对 Suspended Thread 执行无参 `run()` 会继续运行，最终入口函数 `return` 的值由最后一次 `run` 得到，状态进入 `Dead`。嵌套 `run` 返回后，`thread.current()` 会重新指向调用方。Dead 或正在 Running 的 Thread 不能再次运行。
 
@@ -806,8 +806,8 @@ Class 分开保存两类成员：`fields` 是从 Class 值本身访问的动态�
 | 接口 | 语义 |
 | --- | --- |
 | `object.has(obj, key)` | 自身 fields 是否包含 key，值为 null 也返回 true |
-| `object.raw_get(obj, key)` | 读取自身字段，不存在返回 null；用 has 区分缺失/null |
-| `object.raw_set(obj, key, value)` | 写入自身字段，返回 obj，冻结时出错 |
+| `object.get(obj, key)` | 直接读取自身字段，不触发 `__get`；不存在返回 null，用 has 区分缺失/null |
+| `object.set(obj, key, value)` | 直接写入自身字段，不触发 `__set`；返回 obj，冻结时出错 |
 | `object.erase(obj, key)` | 删除自身字段，返回是否删除；冻结时出错（包括不存在的 key） |
 | `object.set_weak(obj, weak_keys, weak_values)` | 设置自身字段表的弱键/弱值模式并返回 obj；冻结时出错 |
 | `object.weak_mode(obj)` | 返回两个 Bool：当前的 weak_keys、weak_values |

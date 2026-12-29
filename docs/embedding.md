@@ -151,20 +151,20 @@ alang::as_bytes(data)->data[0] = 255;
 
 `as_array/as_bytes` 做原生动态类型检查，不匹配返回 `nullptr`；`make_array/make_bytes` 未注册时抛出 `std::logic_error`。Bytes 可指定第三个参数 `ByteOrder::Big/Little`，默认本机端序。`ArrayObject::at/set` 检查下标，越界抛出 `std::out_of_range`；`push` 追加，`resize` 扩大时填充 null。C++ 直接操作原生存储不触发元方法。
 
-脚本 `a[index]` 和 C++ `get_member/set_member(a, Value(index), ...)` 使用相同规则：Int key 访问从 0 开始的 Array 元素，必须已在范围内；非整数 key 仍是动态字段。`assign(a, Value(0), value)` 或脚本 `object.raw_set` 是原始字段写入，会遮蔽下标元方法；不是数组元素写入。
+脚本 `a[index]` 和 C++ `get_member/set_member(a, Value(index), ...)` 使用相同规则：Int key 访问从 0 开始的 Array 元素，必须已在范围内；非整数 key 仍是动态字段。`assign(a, Value(0), value)` 或脚本 `object.set` 是直接字段写入，会遮蔽下标元方法；不是数组元素写入。
 
 Object 自身字段接口如下，均接受任意 Value key；查询和删除还提供字符串名重载：
 
 | Runtime 接口 | 行为 |
 | --- | --- |
-| `own_field(object, key)` | 返回 `optional<Value>`，不存在为 `nullopt`，存在且为 null 仍有值 |
+| `find_field(object, key)` | 返回自身字段的 `optional<Value>`，不存在为 `nullopt`，存在且为 null 仍有值 |
 | `has_field(object, key)` | 只检查自身 fields，不含继承字段、methods 或元方法结果 |
 | `assign(object, key, value)` | 原始写入自身字段，不触发 `__set`，冻结时返回 false |
 | `erase_field(object, key)` | 删除自身字段；不存在、冻结或参数不是字段对象时返回 false |
 | `field_keys(object)` | 返回产出 key 的快照迭代函数 |
 | `field_items(object)` | 返回产出 key、value 两个值的快照迭代函数 |
 
-`member` 保持原有规则：不触发元方法，但对 Class 会查继承链；严格限定自身字段时用 `own_field`。`field_keys/field_items` 快照迭代无顺序保证，包含值为 null 的字段，创建后修改/删除原对象的字段不会影响快照。只有返回零个值表示迭代结束。返回的迭代函数可以用 `call` 连续调用，也可交给 `prepare_iterator/iterator_next`。底层同等入口在 `alang/object.h`：`field_keys(vm, object)`、`field_items(vm, object)`；它们不会永久保活返回值。迭代要求字段对象，非法类型抛出 `std::invalid_argument`。
+`member` 保持原有规则：不触发元方法，但对 Class 会查继承链；严格限定自身字段时用 `find_field`。`field_keys/field_items` 快照迭代无顺序保证，包含值为 null 的字段，创建后修改/删除原对象的字段不会影响快照。只有返回零个值表示迭代结束。返回的迭代函数可以用 `call` 连续调用，也可交给 `prepare_iterator/iterator_next`。底层同等入口在 `alang/object.h`：`field_keys(vm, object)`、`field_items(vm, object)`；它们不会永久保活返回值。迭代要求字段对象，非法类型抛出 `std::invalid_argument`。
 
 ## 调试与标准流重定向
 

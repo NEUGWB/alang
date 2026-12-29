@@ -634,7 +634,7 @@ bool Runtime::assign(const Value& receiver, const Value& key, const Value& value
     return false;
 }
 
-std::optional<Value> Runtime::own_field(const Value& receiver, const Value& key) {
+std::optional<Value> Runtime::find_field(const Value& receiver, const Value& key) {
     if (!owns(receiver) || !receiver.is_field_object() || !owns(key)) {
         return std::nullopt;
     }
@@ -642,7 +642,7 @@ std::optional<Value> Runtime::own_field(const Value& receiver, const Value& key)
     return field == nullptr ? std::nullopt : std::optional<Value>(export_value(*field));
 }
 
-std::optional<Value> Runtime::own_field(const Value& receiver, std::string_view name) {
+std::optional<Value> Runtime::find_field(const Value& receiver, std::string_view name) {
     if (!owns(receiver) || !receiver.is_field_object()) {
         return std::nullopt;
     }

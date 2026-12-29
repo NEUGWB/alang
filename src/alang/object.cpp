@@ -85,8 +85,8 @@ int builtin_object_has(VM& vm) {
     return object == nullptr ? 0 : call.return_value(Value(object->find_field(call.argument(1)) != nullptr));
 }
 
-int builtin_object_raw_get(VM& vm) {
-    NativeCall call(vm, "object.raw_get");
+int builtin_object_get(VM& vm) {
+    NativeCall call(vm, "object.get");
     if (!call.expect_arguments(2)) {
         return 0;
     }
@@ -98,8 +98,8 @@ int builtin_object_raw_get(VM& vm) {
     return call.return_value(field == nullptr ? Value::null() : *field);
 }
 
-int builtin_object_raw_set(VM& vm) {
-    NativeCall call(vm, "object.raw_set");
+int builtin_object_set(VM& vm) {
+    NativeCall call(vm, "object.set");
     if (!call.expect_arguments(3)) {
         return 0;
     }
@@ -178,8 +178,8 @@ void register_object(VM& vm) {
     ClassObject& type = *vm.object_class;
     set_native_function(vm, type, "create", builtin_object_create, 0);
     set_native_function(vm, type, "has", builtin_object_has, 2);
-    set_native_function(vm, type, "raw_get", builtin_object_raw_get, 2);
-    set_native_function(vm, type, "raw_set", builtin_object_raw_set, 3);
+    set_native_function(vm, type, "get", builtin_object_get, 2);
+    set_native_function(vm, type, "set", builtin_object_set, 3);
     set_native_function(vm, type, "erase", builtin_object_erase, 2);
     set_native_function(vm, type, "set_weak", builtin_object_set_weak, 3);
     set_native_function(vm, type, "weak_mode", builtin_object_weak_mode, 1);
