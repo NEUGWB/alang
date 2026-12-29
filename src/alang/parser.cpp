@@ -20,6 +20,7 @@ constexpr CompoundOperator COMPOUND_OPERATORS[] = {
     {"~=", "~"},
     {"<<=", "<<"},
     {">>=", ">>"},
+    {"??=", "??"},
 };
 
 std::string_view compound_binary_operator(std::string_view token) {

@@ -1270,6 +1270,7 @@ static void test_compound_assignment() {
     for (const auto& [source, message] : {
              std::pair<std::string_view, std::string_view>{"missing += 1", "undefined variable 'missing'"},
              {"print += 1", "cannot assign to global 'print'"},
+             {"print ??= 1", "cannot assign to global 'print'"},
          }) {
         bool rejected = false;
         try {
@@ -1279,6 +1280,12 @@ static void test_compound_assignment() {
         }
         assert(rejected);
     }
+}
+
+static void test_null_coalescing_assignment() {
+    VM vm;
+    assert(dofile(vm, "compiler/null_coalescing_assignment.al"));
+    assert(vm.current_thread()->error.empty());
 }
 
 static void test_multiple_variable_declaration() {
@@ -3406,6 +3413,7 @@ int main() {
     test_anonymous_functions();
     test_multiple_assignment_and_returns();
     test_compound_assignment();
+    test_null_coalescing_assignment();
     test_multiple_variable_declaration();
     test_lua_style_closures_and_multilevel_upvalues();
     test_string_members();

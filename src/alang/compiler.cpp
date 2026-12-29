@@ -1340,8 +1340,9 @@ void Compiler::compile_assignment(const AssignStatement& statement) {
 }
 
 void Compiler::compile_compound_assignment(const CompoundAssignStatement& statement) {
-    const std::optional<Op> operation = binary_opcode(statement.op);
-    if (!operation) {
+    const bool null_coalescing = statement.op == "??";
+    const std::optional<Op> operation = null_coalescing ? std::nullopt : binary_opcode(statement.op);
+    if (!null_coalescing && !operation) {
         throw CompileError("unsupported compound assignment operator '" + statement.op + "='");
     }
 
@@ -1382,14 +1383,21 @@ void Compiler::compile_compound_assignment(const CompoundAssignStatement& statem
         throw CompileError("invalid compound assignment target");
     }
 
-    const std::optional<int> immediate = immediate_integer(*statement.value);
-    const int right = immediate ? *immediate : compile_expr(*statement.value);
-    const int result = allocate_register();
-    Instruction binary = makeABC(*operation, result, current, right);
-    if (immediate) {
-        binary = withImmediateC(binary);
+    std::size_t skip_assignment = 0;
+    int result = current;
+    if (null_coalescing) {
+        skip_assignment = emit_test_jump(Op::TestNotNull, current);
+        compile_expr_into(*statement.value, current);
+    } else {
+        const std::optional<int> immediate = immediate_integer(*statement.value);
+        const int right = immediate ? *immediate : compile_expr(*statement.value);
+        result = allocate_register();
+        Instruction binary = makeABC(*operation, result, current, right);
+        if (immediate) {
+            binary = withImmediateC(binary);
+        }
+        emit(binary);
     }
-    emit(binary);
 
     if (variable) {
         if (variable->kind == VariableKind::Local) {
@@ -1405,6 +1413,9 @@ void Compiler::compile_compound_assignment(const CompoundAssignStatement& statem
             emit(iLoadConst(key, add_string_constant(name)));
         }
         emit(iSetMember(receiver, result, key));
+    }
+    if (null_coalescing) {
+        patch_jump(skip_assignment, active_code().size());
     }
 }
 

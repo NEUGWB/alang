@@ -284,7 +284,7 @@ static void test_assignment() {
 static void test_compound_assignment() {
     constexpr std::pair<std::string_view, std::string_view> operators[] = {
         {"+=", "+"}, {"-=", "-"}, {"*=", "*"}, {"/=", "/"}, {"//=", "//"}, {"%=", "%"},
-        {"&=", "&"}, {"|=", "|"}, {"~=", "~"}, {"<<=", "<<"}, {">>=", ">>"},
+        {"&=", "&"}, {"|=", "|"}, {"~=", "~"}, {"<<=", "<<"}, {">>=", ">>"}, {"??=", "??"},
     };
     for (const auto& [token, binary_op] : operators) {
         const std::unique_ptr<Statement> statement = Parser("value " + std::string(token) + " 2").parse_statement();
@@ -308,7 +308,17 @@ static void test_compound_assignment() {
     const auto& indexed = static_cast<const IndexExpr&>(*index_assignment.target);
     (void)call(*indexed.key, 0);
 
-    for (std::string_view source : {"left, right += 1", "(left + right) += 1", "value **= 2", "value ??= 1"}) {
+    const auto null_member = Parser("object.field ??= 3").parse_statement();
+    assert(null_member->type == StatementType::CompoundAssign);
+    const auto& null_member_assignment = static_cast<const CompoundAssignStatement&>(*null_member);
+    assert(null_member_assignment.op == "??" && null_member_assignment.target->type == ExprType::Member);
+
+    const auto null_index = Parser("object[key()] ??= 3").parse_statement();
+    assert(null_index->type == StatementType::CompoundAssign);
+    const auto& null_index_assignment = static_cast<const CompoundAssignStatement&>(*null_index);
+    assert(null_index_assignment.op == "??" && null_index_assignment.target->type == ExprType::Index);
+
+    for (std::string_view source : {"left, right += 1", "(left + right) += 1", "value **= 2"}) {
         bool rejected = false;
         try {
             (void)Parser(source).parse_statement();
