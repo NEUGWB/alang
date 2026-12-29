@@ -1,4 +1,4 @@
-#include "stdlib/array.h"
+#include "alang/array.h"
 
 #include "alang/native.h"
 #include "alang/vm.h"
@@ -10,7 +10,6 @@
 #include <limits>
 #include <new>
 #include <numeric>
-#include <stdexcept>
 #include <utility>
 
 namespace alang {
@@ -197,11 +196,7 @@ ArrayObject* as_array(const Value& value) noexcept {
 }
 
 Value make_array(VM& vm) {
-    const Value* type = vm.find_global(ARRAY_GLOBAL_NAME);
-    if (type == nullptr || !type->is_class()) {
-        throw std::logic_error("array class is not registered");
-    }
-    return Value::from_instance(vm.allocate<ArrayObject>(vm, type->as_class()));
+    return Value::from_instance(vm.allocate<ArrayObject>(vm, vm.array_class));
 }
 
 namespace {
@@ -520,11 +515,6 @@ int builtin_array_less_equal(VM& vm) {
 }
 
 ArrayObject* create_array(VM& vm, Value& result) {
-    const Value* array_class = vm.find_global(ARRAY_GLOBAL_NAME);
-    if (array_class == nullptr || !array_class->is_class()) {
-        array_runtime_error(vm, "array class is not registered");
-        return nullptr;
-    }
     result = make_array(vm);
     return static_cast<ArrayObject*>(result.as_instance());
 }
@@ -1070,6 +1060,9 @@ int builtin_array_sort_by(VM& vm) {
 } // namespace
 
 void register_array(VM& vm) {
+    if (vm.array_class != nullptr) {
+        return;
+    }
     const StringValue class_name = vm.make_string_value(ARRAY_GLOBAL_NAME);
     auto name_root = vm.gc.root(class_name.as_value());
     Value array_class = Value::from_class(vm.make_class(class_name, false));
@@ -1101,5 +1094,6 @@ void register_array(VM& vm) {
     set_native_function(vm, class_value, LESS_EQUAL_METAMETHOD_NAME, builtin_array_less_equal, 2);
     class_value.frozen = true;
     vm.define_global(ARRAY_GLOBAL_NAME, array_class);
+    vm.array_class = &class_value;
 }
 } // namespace alang

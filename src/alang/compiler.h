@@ -198,6 +198,7 @@ private:
     int compile_new(const NewExpr& expression, int destination);
 
     int compile_object(const ObjectExpr& expression, int destination);
+    int compile_array(const ArrayExpr& expression, int destination);
 
     int compile_unary(const UnaryExpr& expression, int destination);
 

@@ -278,7 +278,8 @@ Primary        = Literal
                | ArrayExpression
                | "(", Exp, ")" ;
 NewExpression  = "new", Identifier ;
-FunctionExpression = "fun", "(", [ ParameterList | "..." ], ")", Block ;
+FunctionExpression = "fun", "(", [ ParameterList | "..." ], ")", FunctionBody ;
+FunctionBody   = Block | "=>", Exp ;
 VarargsExpression = "..." ;
 ObjectExpression = "{", [ ObjectFieldList ], "}" ;
 ArrayExpression = "[", [ Exp, { ",", Exp }, [ "," ] ], "]" ;
@@ -397,7 +398,7 @@ WhileStatement = "while", "(", Exp, ")", Block ;
 ForStatement   = "for", "(", IdentifierList, "in", Exp, ")", Block ;
 BreakStatement = "break" ;
 ContinueStatement = "continue" ;
-FunctionDefinition = "fun", Identifier, "(", [ ParameterList | "..." ], ")", Block ;
+FunctionDefinition = "fun", Identifier, "(", [ ParameterList | "..." ], ")", FunctionBody ;
 ClassDefinition = "class", Identifier, [ "extends", Identifier ],
                   "{", { Separator },
                   [ ClassMember, { Separators, ClassMember } ],
@@ -515,7 +516,7 @@ Function 和 CFunction 可直接作为 iterator。Object 若按“实例 field �
 
 变量声明和普通变量赋值都支持逗号分隔的名字和值，例如 `var a, b = 1, 2` 和 `a, b = b, a`。右侧表达式严格从左到右完整求值并保存，然后才从左到右写入目标，因此目标和右值变量重合不会提前覆盖。非最后一个右侧表达式各提供一个值；最后一个表达式若是函数或方法调用，则展开以填充尚未赋值的目标。左侧较少时仍会执行所有右侧表达式及其副作用，只丢弃多余结果；左侧较多时用 `null` 补齐。多变量声明在编译时等价于先把所有名字声明并初始化为 `null`，再执行一次多重赋值，因此同一条声明的名字在右侧均已可见。当前多重赋值目标只支持普通变量，成员赋值仍是单独的 `object.name = Exp`。
 
-匿名函数表达式使用 `fun(parameters) { statements }`，求值时创建普通 `Function` Value，可以作为变量初始值、赋值右侧、参数、返回值或调用目标，例如 `var add = fun(a, b) { return a + b }`。`fun name(parameters) { statements }` 只是 `var name = fun(parameters) { statements }` 的语法糖；解析器对两者都生成只含一个名字和一个值的 `VarDeclStatement`，不存在单独的命名函数 AST 节点。声明名字会在初始值编译前进入当前作用域，因此两种写法都支持通过变量名自递归。
+匿名函数表达式可写成 `fun(parameters) { statements }`，也可用单表达式形式 `fun(parameters) => expression`，例如 `var double = fun(x) => x * 2`。箭头形式等价于函数体中只有 `return expression`，仍创建普通 `Function` Value，支持闭包及现有返回值规则；若表达式是直接函数调用，会转发其全部返回值，需要单值时可写 `=> (call())`。`fun name(parameters) { statements }` 和 `fun name(parameters) => expression` 都是对应匿名函数赋给 `var name` 的语法糖；解析器对两者都生成只含一个名字和一个值的 `VarDeclStatement`，不存在单独的命名函数 AST 节点。声明名字会在初始值编译前进入当前作用域，因此两种写法都支持通过变量名自递归。立即调用箭头函数时可写 `(fun(x) => x * 2)(21)`。
 
 函数参数按位置宽松绑定。函数声明的 `arity` 只表示命名形参数量，不再限制调用时的实参数量：实参不足时，未绑定的形参为 `null`；实参过多时，普通函数只通过命名形参访问前面的值，多余实参被忽略。函数体可使用表达式列表返回零个、一个或多个值。裸 `return` 和执行到函数体末尾产生零个返回值，在要求单值或多个值的调用位置会按上述规则补成 `null`。函数调用本身是表达式，也允许单独作为语句使用，此时返回值被忽略。普通单值表达式上下文只取函数的第一个返回值。每段顶层代码也会被编译成 chunk closure，因此顶层 `return` 合法，可把零个、一个或多个结果返回给宿主，后续可用作模块导出值。
 
@@ -638,7 +639,7 @@ VM 还持有独立于任何 chunk 的 `globals` 表，键为名字，值为任�
 
 global `call(function, arguments...)` 提供脚本侧保护调用。成功时原样保留被调函数的零个、一个或多个实际返回值；失败时只展开被调函数及其内部调用帧，关闭这些帧的 open upvalue，清除 Thread 的待传播错误，然后只返回一个 `ErrorObject`，调用 `call` 的脚本帧继续执行。目标缺失、不可调用或 `__call` 分派失败同样作为受保护错误返回。接收方用 `result is error` 判断失败；零返回值在普通单变量接收位置会按既有规则补成 `null`。因此，通过 `call` 成功返回的第一个值不应是 Error，否则接收方无法把它与调用失败区分。它适合在没有结构化异常语法时执行清理，例如在失败分支中保存 Error、显式关闭文件，再用 `error.raise(errorObject)` 保留原始现场重新抛出。当前尚无 `try/catch/finally`；`call` 只捕获 VM 运行错误，不吞掉宿主 C++ 异常。列、完整 source span 和 CFunction 的注册名称仍留待后续诊断模型实现。
 
-global `type(value)` 返回描述该值运行时类型的 Class，而不是字符串。VM 默认暴露基本类型 Class `bool`、`int`、`float`、`function`、`cfunction`、`string`、`object` 和 `class_t`；短字符串与堆字符串都返回同一个由 `register_string` 注册的 `string` Class，CFunction 的 `cfunction` Class 继承 `function`，Class 值自身的类型是 `class_t`。ObjectInstance 返回它实际持有的 Class，因此 `type(new Child) == Child`；`error`、`thread` 和可选的 `array` 等原生 Object 也自然返回各自注册的 Class。纯字段对象没有负责 method 分派的 Class，但 `type(value)` 返回内建的类型描述 `object`。在 `is` 判断中，`object` 是所有动态对象值的共同类别：纯字段对象、脚本 Class 实例和原生 Object 实例都满足 `value is object`，但 Class 值本身和 String 等基础值不满足。这不改变实际 Class 的继承链，`Child.inherits(object)` 只有在显式继承时才成立。Null 对应一个内部 `null_t` Class，但该名字不放入 globals；`type(null)` 仍可取得这个 Class，用 `== null` 通常更直接。
+global `type(value)` 返回描述该值运行时类型的 Class，而不是字符串。VM 默认暴露基本类型 Class `bool`、`int`、`float`、`function`、`cfunction`、`string`、`object` 和 `class_t`；短字符串与堆字符串都返回同一个由 `register_string` 注册的 `string` Class，CFunction 的 `cfunction` Class 继承 `function`，Class 值自身的类型是 `class_t`。ObjectInstance 返回它实际持有的 Class，因此 `type(new Child) == Child`；`error`、`thread` 和内置的 `array` 等原生 Object 也自然返回各自注册的 Class。纯字段对象没有负责 method 分派的 Class，但 `type(value)` 返回内建的类型描述 `object`。在 `is` 判断中，`object` 是所有动态对象值的共同类别：纯字段对象、脚本 Class 实例和原生 Object 实例都满足 `value is object`，但 Class 值本身和 String 等基础值不满足。这不改变实际 Class 的继承链，`Child.inherits(object)` 只有在显式继承时才成立。Null 对应一个内部 `null_t` Class，但该名字不放入 globals；`type(null)` 仍可取得这个 Class，用 `== null` 通常更直接。
 
 `int.from(value)` 和 `float.from(value)` 是基本类型 Class 的静态转换函数，各接收一个 Int、Float 或 String。传入目标数值类型时原样返回；Int 转 Float 使用宿主 `double`，大整数可能损失精度；Float 转 Int 直接使用 C++ `static_cast<int64_t>`，有效范围内向零截断，NaN、无穷和范围外输入属于 C++ 未定义行为。String 转换分别调用 C++ `std::stoll` / `std::stod`，沿用宿主解析规则；解析失败或超范围时报运行时错误。这里不额外验证整个字符串是否被消费，因此合法数字后的尾随字符会被忽略。Bool 等其他类型不做隐式转换。这两个 Class 仍被冻结且不可 `new`。
 
@@ -680,11 +681,11 @@ alang 的 Int 是有符号 64 位，因此 `bytes` 提供 `i64` 而不提供 `u6
 
 每个通过运行时标准入口创建的 Class 都有静态函数字段 `inherits`，用 `Child.inherits(Base)` 判断 Child 是否等于或派生自 Base；它只检查 Class 继承关系，不检查普通值。该字段是捕获所属 Class 的普通 CFunction，不接收隐式 receiver，参数必须是一个 Class。脚本定义、内置注册和嵌入 API 创建 Class 时都统一使用 `VM::make_class`，从而保证该字段存在；底层原生扩展也应使用此入口，而不是直接 `allocate<ClassObject>`。
 
-`src/stdlib/array.h` 提供可选的原生 Class `array`。裸 `VM` 不认识数组；宿主应在编译使用数组的脚本前显式执行 `register_array(vm)`，或通过 `register_standard_library(vm)` 加载当前实现的全部标准库，由扩展自行向 globals 注册类型，不修改 VM 实现。数组由 `array.create(values...)` 创建，初始元素按实参顺序保存，零参数时仍创建空数组；`array.from(iterable)` 依照统一迭代器协议把每轮第一个返回值收集到新数组。实例提供 `push(value)`、`extend(iterable)`、`pop()`、`set(index, value)`、`get(index)`、`size()`、`find(value)`、`find_if(predicate)`、`insert(index, value)`、`remove_at(index)`、`remove_if(predicate)`、`resize(size)`、`clear()`、`to_string()`、`sort([less])` 和 `sort_by(key)`。`push`、`extend`、`insert` 原地修改且不返回值；`extend` 接受任意 iterable，自身扩展自身时复制调用开始时的元素；`pop` 删除并返回末尾元素，空数组上调用会报错；`remove_at(index)` 按下标删除并返回指定元素；`remove_if(predicate)` 删除所有谓词为真的元素并返回删除数量。`find(value)` 使用 `==` 查找，`find`、`find_if` 都返回首个匹配元素的 0 基下标，未找到返回 `null`；predicate 接收一个元素，其第一个返回值按普通布尔转换规则处理，零返回值等价于 `null`。`find_if` 和 `remove_if` 的 predicate 及 `find` 的相等比较元方法不得改变数组长度。`insert` 的合法下标范围是 `0..size`，其余基于元素的下标要求是范围内的非负 `Int`。`set` 只替换已有元素，追加使用 `push`。`resize` 缩小时释放被移除的值，扩大时用 `null` 填充新位置。`to_string()` 返回 `[value1, value2]` 形式的浅层字符串，各元素使用与 `print` 相同的表示；嵌套 Array 暂不递归展开，后续可改为统一的字符串转换元方法。`sort()` 使用语言的 `<` 比较规则原地升序排列，`sort(less)` 则调用 `less(left, right)` 判断前者是否应排在后者之前，因此可以定义降序或其他顺序；`sort_by(key)` 先按原顺序对每个元素恰好调用一次 `key(value)`，缓存其第一个返回值，再使用这些 key 的 `<` 做排序，适合计算成本较高的映射。三种形式底层都使用 `std::stable_sort`，在比较规则或 key 下等价的元素保持原有先后顺序；key 函数不得改变数组长度。Array 自身实现 `==`、`<` 和 `<=` 元方法：相等比较要求长度相同且元素逐项 `==`，顺序比较逐项使用元素的 `<`，等价前缀之后由长度决定，因此 `!=`、`>` 和 `>=` 也自然获得字典序语义；与非 Array 比较是否相等为 `false`，顺序比较则报错。数组可保存任意 `Value`，变量复制数组时共享同一实例。Array 原生实现 `__iter`，所以可以直接写 `for (value in arrayValue) { ... }`；每次进入循环都会创建独立的 CFunction iterator closure，其 closed upvalue 保存目标 Array 和从 0 开始的当前下标，因此嵌套遍历互不干扰，数组中的真实 `null` 也会正常产出。`array.create` 与 `array.from` 是 Class 静态 CFunction 字段，不接收 receiver；其余操作是实例 method，VM 会把 Array Object 放入参数 0。原生实例沿用普通 Object 的成员分派，但由宿主派生的 `ArrayObject` 保存实际数据；`new array` 会在运行时报错，避免生成不带原生存储的普通 `ObjectInstance`。
+`src/alang/array.h` 提供内置原生 Class `array`，每个 VM 构造时自动注册。Array 保持普通 `ObjectInstance` 的值类型，元素由原生数组存储。数组由 `array.create(values...)` 创建，初始元素按实参顺序保存，零参数时仍创建空数组；`array.from(iterable)` 依照统一迭代器协议把每轮第一个返回值收集到新数组。实例提供 `push(value)`、`extend(iterable)`、`pop()`、`set(index, value)`、`get(index)`、`size()`、`find(value)`、`find_if(predicate)`、`insert(index, value)`、`remove_at(index)`、`remove_if(predicate)`、`resize(size)`、`clear()`、`to_string()`、`sort([less])` 和 `sort_by(key)`。`push`、`extend`、`insert` 原地修改且不返回值；`extend` 接受任意 iterable，自身扩展自身时复制调用开始时的元素；`pop` 删除并返回末尾元素，空数组上调用会报错；`remove_at(index)` 按下标删除并返回指定元素；`remove_if(predicate)` 删除所有谓词为真的元素并返回删除数量。`find(value)` 使用 `==` 查找，`find`、`find_if` 都返回首个匹配元素的 0 基下标，未找到返回 `null`；predicate 接收一个元素，其第一个返回值按普通布尔转换规则处理，零返回值等价于 `null`。`find_if` 和 `remove_if` 的 predicate 及 `find` 的相等比较元方法不得改变数组长度。`insert` 的合法下标范围是 `0..size`，其余基于元素的下标要求是范围内的非负 `Int`。`set` 只替换已有元素，追加使用 `push`。`resize` 缩小时释放被移除的值，扩大时用 `null` 填充新位置。`to_string()` 返回 `[value1, value2]` 形式的浅层字符串，各元素使用与 `print` 相同的表示；嵌套 Array 暂不递归展开，后续可改为统一的字符串转换元方法。`sort()` 使用语言的 `<` 比较规则原地升序排列，`sort(less)` 则调用 `less(left, right)` 判断前者是否应排在后者之前，因此可以定义降序或其他顺序；`sort_by(key)` 先按原顺序对每个元素恰好调用一次 `key(value)`，缓存其第一个返回值，再使用这些 key 的 `<` 做排序，适合计算成本较高的映射。三种形式底层都使用 `std::stable_sort`，在比较规则或 key 下等价的元素保持原有先后顺序；key 函数不得改变数组长度。Array 自身实现 `==`、`<` 和 `<=` 元方法：相等比较要求长度相同且元素逐项 `==`，顺序比较逐项使用元素的 `<`，等价前缀之后由长度决定，因此 `!=`、`>` 和 `>=` 也自然获得字典序语义；与非 Array 比较是否相等为 `false`，顺序比较则报错。数组可保存任意 `Value`，变量复制数组时共享同一实例。Array 原生实现 `__iter`，所以可以直接写 `for (value in arrayValue) { ... }`；每次进入循环都会创建独立的 CFunction iterator closure，其 closed upvalue 保存目标 Array 和从 0 开始的当前下标，因此嵌套遍历互不干扰，数组中的真实 `null` 也会正常产出。`array.create` 与 `array.from` 是 Class 静态 CFunction 字段，不接收 receiver；其余操作是实例 method，VM 会把 Array Object 放入参数 0。原生实例沿用普通 Object 的成员分派，但由宿主派生的 `ArrayObject` 保存实际数据；`new array` 会在运行时报错，避免生成不带原生存储的普通 `ObjectInstance`。
 
-`array.from` 还接受没有 `__iter`、`__call` 的 `PlainObject`，包括方括号字面量：从 Int key `0` 开始逐项读取自身字段，遇到第一个不存在的 key 就停止。字段存在但值为 `null` 时会保留这个元素；更高下标即使有值，也不会跨过中间的缺口。读取自身字段不触发 `__get`。如果对象显式提供 `__iter` 或 `__call`，仍优先使用原有迭代器协议；非函数 `__iter` 仍报错。此回退仅用于 `array.from`，不改变 `for` 或 `array.extend` 的协议。
+`array.from` 还接受没有 `__iter`、`__call` 的 `PlainObject`：从 Int key `0` 开始逐项读取自身字段，遇到第一个不存在的 key 就停止。字段存在但值为 `null` 时会保留这个元素；更高下标即使有值，也不会跨过中间的缺口。读取自身字段不触发 `__get`。如果对象显式提供 `__iter` 或 `__call`，仍优先使用原有迭代器协议；非函数 `__iter` 仍报错。此回退仅用于 `array.from`，不改变 `for` 或 `array.extend` 的协议。
 
-Array 的 `a[index]`/`a[index] = value` 通过原生 `__get/__set` 访问元素，编译器和 VM 不依赖 Array，也没有新增指令。Int key 必须在 `0..size-1`，负数和越界报错；写入不追加。非整数 key 保留普通动态字段语义（包括 Float key，`0.0` 不作为下标 0）。原始 fields/methods 仍优先：`object.raw_set(a, 0, value)` 可以显式建立遮蔽元素的字段，删除后恢复元素访问；`object.has/keys/items` 只处理这些 fields，不枚举 Array 元素。冻结 Array 会拒绝下标赋值，现有 `push/set/resize` 等原生方法仍按原先规则操作内部存储，`freeze` 不表示深度冻结原生容器。C++ 可在 `stdlib/array.h` 使用 `make_array(vm)`、`as_array(value)`，Bytes 的同等入口是 `make_bytes(vm, size, byte_order)`、`as_bytes(value)`；返回 Value 在跨后续 GC 分配前需显式保活。
+Array 的 `a[index]`/`a[index] = value` 通过原生 `__get/__set` 访问元素，编译器为数组字面量生成专用构造与追加指令；普通下标访问仍复用现有成员指令。Int key 必须在 `0..size-1`，负数和越界报错；写入不追加。非整数 key 保留普通动态字段语义（包括 Float key，`0.0` 不作为下标 0）。原始 fields/methods 仍优先：`object.raw_set(a, 0, value)` 可以显式建立遮蔽元素的字段，删除后恢复元素访问；`object.has/keys/items` 只处理这些 fields，不枚举 Array 元素。冻结 Array 会拒绝下标赋值，现有 `push/set/resize` 等原生方法仍按原先规则操作内部存储，`freeze` 不表示深度冻结原生容器。C++ 可在 `alang/array.h` 使用 `make_array(vm)`、`as_array(value)`，Bytes 的同等入口是 `make_bytes(vm, size, byte_order)`、`as_bytes(value)`；返回 Value 在跨后续 GC 分配前需显式保活。
 
 内置 Class `thread` 使用相同的原生 Object 扩展方式，但由 VM 自动注册。`thread.create(function)` 接收字节码 closure 或 CFunction，并返回持有该入口函数的 Thread Object；`thread.current()` 返回正在执行调用的 Thread Object，在顶层代码中是 main thread，在 worker 入口及其普通函数调用中是该 worker。对应的 C++ API 是 `VM::current_thread()`。`new thread` 不合法。Ready Thread 的第一次 `threadObject.run(arguments...)` 把所有显式实参转交入口函数；执行到 `yield` 时，本次 `run` 得到 yield 的零个、一个或多个值，Thread 保留完整调用栈并进入 `Suspended`。对 Suspended Thread 执行无参 `run()` 会继续运行，最终入口函数 `return` 的值由最后一次 `run` 得到，状态进入 `Dead`。嵌套 `run` 返回后，`thread.current()` 会重新指向调用方。Dead 或正在 Running 的 Thread 不能再次运行。
 
@@ -806,7 +807,7 @@ Class 分开保存两类成员：`fields` 是从 Class 值本身访问的动态�
 | `object.keys(obj)` | 返回每次产出一个 key 的迭代函数 |
 | `object.items(obj)` | 返回每次产出 key、value 两个值的迭代函数 |
 
-这些工具不查继承链、不包含 methods，不触发 `__get/__set`。删除元方法也更新缺失缓存；删除自身的覆盖字段后可重新看到继承的行为。字段名仍可为任意 Value，沿用字段哈希的类型/值规则，不调用脚本相等元方法。
+`keys/items` 不查继承链、不包含 methods，也不触发 `__get/__set`。删除元方法也更新缺失缓存；删除自身的覆盖字段后可重新看到继承的行为。字段名仍可为任意 Value，沿用字段哈希的类型/值规则，不调用脚本相等元方法。
 
 `keys/items` 取得的是创建时的浅快照，顺序未指定；循环内可以修改或删除原对象字段。快照保存的对象引用由 GC 追踪，修改引用对象内部仍会被看到。`keys` 仅保活 key，`items` 保活 key 和 value；快照直到迭代函数被回收才释放。`null` key/value 正常产出，返回零个值才表示结束；不依赖 Array 扩展：
 
@@ -818,6 +819,8 @@ for (key, value in object.items(record)) {
 }
 ```
 
+`keys/items` 都是 `object` Class 的静态函数，不占用被遍历对象的 fields。
+
 对象字面量直接创建纯字段对象，语法为 `{ ObjectFieldList? }`，字段之间用逗号分隔并允许末尾逗号：
 
 ```text
@@ -828,13 +831,13 @@ ObjectFieldList ::= ObjectField (',' ObjectField)* ','?
 
 `.name: value` 把 `name` 直接作为 String key；`'name': value` 中字符串字面量自然也产生 String key。没有点号或引号时，冒号左侧是普通表达式并在运行时求值，所以 `{key: value}` 使用变量 `key` 的当前值，而不是字符串 `'key'`。冒号表示 key/value 对应关系，与对象创建后的赋值 `object.name = value` 明确区分。key 与 value 都严格从左到右求值；重复 key 由后面的项覆盖。初始化使用内部的直接字段写入，不触发新对象中先前字段定义的 `__set`。
 
-方括号字面量 `[first, second, ...]` 也创建 `PlainObject`，只是自动按从 0 开始的 Int key 写入字段：`[10, 20]` 等价于 `{0: 10, 1: 20}`。允许空字面量 `[]`、换行和末尾逗号；元素表达式从左到右各求值一次，作为单值存入。它与后缀下标访问可以组合，例如 `[10, 20][1]`。这不是标准库的 `array` 实例，因此没有 `push`、`size` 等 Array 方法，也不自动支持 `for` 迭代；需要原生 Array 时可以使用 `array.from([10, 20])`。
+方括号字面量 `[first, second, ...]` 直接创建内置 `array` 实例，元素按从 0 开始的顺序追加。允许空字面量 `[]`、换行和末尾逗号；元素表达式从左到右各求值一次，作为单值存入。它与后缀下标访问可以组合，例如 `[10, 20][1]`，也直接支持 `push`、`size` 和 `for` 迭代。花括号 `{0: 10, 1: 20}` 仍创建 `PlainObject`，两者不再等价。
 
 动态下标使用 `object[key]` 读取、`object[key] = value` 写入，key 是任意可求值为 `Value` 的表达式。字符串 key 与点号成员共享同一个字段，例如 `object['name']` 与 `object.name` 互通；非字符串 key 只参与 fields 查找，不参与 Class method 名称查找。缺失字段仍按现有规则调用 `__get(self, key)` 或 `__set(self, key, value)`，传入的是未经转换的原始 key；没有 getter 且对象未冻结时，读取缺失字段返回 `null`。冻结检查同样适用于下标赋值。Class 的非字符串静态字段沿单继承链读取，写入当前 Class 自身。`object[key]()` 先按普通下标取得值，再作为普通 callable 调用，不自动注入 receiver。编译器直接复用 `GetMember` 和 `SetMember`，点号访问继续使用字符串常量版本 `GetMemberConst`，没有增加方括号专用字节码。
 
 每个 `FieldObject` 都有内部 `frozen` 状态。global `freeze(object)` 将 Class、Class 实例或纯字段对象冻结，`unfreeze(object)` 将其解冻；两者都返回传入的同一个 Value，因此可以直接写 `var config = freeze({...})`。冻结是浅层的：它禁止新增、覆盖和删除字段，并且在 `__set` 分派之前拒绝赋值，但不会递归冻结字段中引用的其他对象。未冻结对象读取缺失字段返回 `null`；冻结对象读取缺失字段则报错，因此冻结也表示字段结构已确定。解冻后恢复普通缺失字段读取和写入。传入基础值或其他不含 fields 的值会产生运行时错误。原生对象由 VM 自己维护的内部状态不属于动态 fields，必要时可通过内部 unchecked 写入口更新。
 
-VM 注册完成后会默认冻结所有内建 Class，包括基本类型、`object`、`string`、`thread`、`error` 和可选的 `array`，避免脚本意外覆盖内建静态字段；显式调用 `unfreeze` 仍可重新开放。运行错误产生的 Error Object 也是冻结的错误快照。用户定义的 Class、普通 Object、Array 实例和 Thread 实例不默认冻结：它们仍可承载脚本自己的动态字段，Array 与 Thread 的原生状态也继续由各自接口维护。
+VM 注册完成后会默认冻结所有内建 Class，包括基本类型、`object`、`string`、`thread`、`error` 和内置的 `array`，避免脚本意外覆盖内建静态字段；显式调用 `unfreeze` 仍可重新开放。运行错误产生的 Error Object 也是冻结的错误快照。用户定义的 Class、普通 Object、Array 实例和 Thread 实例不默认冻结：它们仍可承载脚本自己的动态字段，Array 与 Thread 的原生状态也继续由各自接口维护。
 
 Object 成员缺失时支持 `__get(self, name)` 和 `__set(self, name, value)` 元方法，两者必须是 Function 或 CFunction。读取严格按“Object field → Class method → Object `__get` field → Class 继承链中的 `__get` field”处理；字段即使显式保存 `null` 也算命中，不会调用 `__get`。以上全部未命中时，未冻结的 Object 或 Class 返回 `null`，冻结的 Object 或 Class 报缺失成员错误；读取已声明 method 而不调用仍报错。调用缺失成员时先用相同规则取得值，再把它当普通 callback 调用，不额外注入 receiver，因此未冻结对象的缺失成员调用会报告该成员不可调用。赋值会先直接覆盖已有 Object field；与 Class method 同名时仍直接创建 Object field 以遮蔽 method；只有全新名称才按“Object `__set` field → Class 继承链中的 `__set` field”调用 setter，没有 setter 时创建普通 Object field。Class 自身的静态成员读写不触发这两个实例元方法。
 
@@ -968,7 +971,7 @@ Ready/Suspended Thread 不需要显式关闭：没有外部引用时由 GC 回�
 - `vm.h/.cpp`：运行时接口和 VM 执行；
 - `stack.h/.cpp`：自管连续内存的运行时值栈、逻辑 top、容量预留与 GC 后按需收缩。
 
-`src/stdlib/` 当前包含 `array.h/.cpp` 原生数组扩展、`bytes.h/.cpp` 可变二进制缓冲区、`io.h/.cpp` 标准 C 文件接口、`math.h/.cpp` 数学与随机数接口、`os.h/.cpp` 进程与文件系统接口、`range.h/.cpp` 惰性整数迭代器、`time.h/.cpp` 时间接口，以及 `stdlib.h/.cpp` 的 `register_standard_library(VM&)` 全量注册入口。未来标准库继续沿用独立 `register_xxx(VM&)` 和统一注册入口，核心 VM 不直接依赖具体扩展。
+`src/stdlib/` 当前包含 `bytes.h/.cpp` 可变二进制缓冲区、`io.h/.cpp` 标准 C 文件接口、`math.h/.cpp` 数学与随机数接口、`os.h/.cpp` 进程与文件系统接口、`range.h/.cpp` 惰性整数迭代器、`time.h/.cpp` 时间接口，以及 `stdlib.h/.cpp` 的 `register_standard_library(VM&)` 全量注册入口。未来标准库继续沿用独立 `register_xxx(VM&)` 和统一注册入口；Array 已移至 `src/alang/array.h/.cpp`，由核心 VM 自动注册。
 
 VS Code 的 `C/C++: 构建 alang 库` 任务会先把核心 `.cpp`（包括 `gc.cpp`）编译成 `build/alang.lib`；各测试编译自身及必要的测试辅助源文件，再链接该库。`C/C++: 构建 benchmark_fibonacci` 使用单独的优化版 `build/alang_release.lib`。手工构建其他宿主程序时也需要链接全部核心 `.cpp`，或链接由它们生成的静态库。
 
@@ -986,7 +989,7 @@ alang [--no-debug-info] -o <output.alc> -c <code>
 
 一段输入若能作为完整表达式解析，就执行并输出其单值结果；调用表达式产生零个返回值时不回显，产生多个返回值时只回显第一个，字面 `null` 仍会正常显示。其他输入按普通语句列表解析和执行，不自动输出。未闭合的括号、函数体或代码块通过 `ParseError::incomplete()` 进入续行输入，不依赖诊断字符串匹配。解析、编译或运行错误会输出诊断并清理本次 chunk 的临时栈状态，后续输入仍可继续；成功编译的新持久名称会先初始化为 `null`，所以即使本次执行在到达声明前失败，后续也不会读取不存在的环境字段。REPL 的环境作为隐藏固定参数传入 chunk，不会出现在顶层 `...` 中。连接终端时显示版本 banner、`>>>` 主提示符和 `...` 续行提示符；stdin/stdout 不是终端时省略这些交互文本，便于管道测试和脚本化调用。当前只使用标准 C 输入输出，不提供行编辑、历史记录或补全。
 
-文件或 `-c` 代码正常执行时返回 `0`；用法错误、文件读取失败、语法错误、编译错误和运行时错误均返回非零值，诊断写到标准错误。`-s` 会输出统一常量池、函数/Class 原型和带参数的可读字节码，随后直接返回，不执行 chunk。`-d` 启动上述交互式源码断点调试器；`-d` 与不执行代码的 `-s` 互斥。CLI 启动时注册原生 `array` 扩展，因此三种执行方式拥有相同的内置环境。普通文件与 `-c` 执行时，CLI 把未经裁剪的 `argv[0..argc)` 依次转换为 string 并作为 chunk 实参，其中第一个值是 `alang` 可执行文件自身；文件模式的第二个值是源码文件名，`-c` 模式的第二、第三个值分别是 `-c` 和源码字符串。脚本可用 `var executable, source = ...` 等多变量声明按顺序提取，也可以把 `...` 继续转发给其他函数。
+文件或 `-c` 代码正常执行时返回 `0`；用法错误、文件读取失败、语法错误、编译错误和运行时错误均返回非零值，诊断写到标准错误。`-s` 会输出统一常量池、函数/Class 原型和带参数的可读字节码，随后直接返回，不执行 chunk。`-d` 启动上述交互式源码断点调试器；`-d` 与不执行代码的 `-s` 互斥。CLI 使用 VM 自动注册的内置 `array`，因此三种执行方式拥有相同的内置环境。普通文件与 `-c` 执行时，CLI 把未经裁剪的 `argv[0..argc)` 依次转换为 string 并作为 chunk 实参，其中第一个值是 `alang` 可执行文件自身；文件模式的第二个值是源码文件名，`-c` 模式的第二、第三个值分别是 `-c` 和源码字符串。脚本可用 `var executable, source = ...` 等多变量声明按顺序提取，也可以把 `...` 继续转发给其他函数。
 
 编译器集成测试不在 C++ 文件中内嵌完整脚本。`tests/test_aux.h/.cpp` 提供测试脚本路径解析：测试专用 `loadfile` 保留接收指定 Compiler 的入口，便于检查编译结果；测试 `dofile` 则把完整路径交给生产代码的 `alang::aux::dofile`。只关心执行结果时使用 `dofile`。生产 AUX 同时提供 `alang::aux::dostring`。词法器和 Parser 的单 token、单表达式等细粒度输入仍直接写在对应单元测试中，以保持断言和输入相邻。
 

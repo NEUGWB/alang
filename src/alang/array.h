@@ -74,9 +74,10 @@ struct ArrayObject final : ObjectInstance {
     void trace(GarbageCollector& collector) override;
 };
 
+// Installed by VM construction. Calling again is harmless for existing hosts.
 void register_array(VM& vm);
 
-// Requires register_array. Root the returned Value before another VM allocation.
+// Root the returned Value before another VM allocation.
 Value make_array(VM& vm);
 ArrayObject* as_array(const Value& value) noexcept;
 

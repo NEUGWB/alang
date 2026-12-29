@@ -1,6 +1,7 @@
 #include "alang/bytecode_file.h"
 #include "alang/vm.h"
 
+#include "alang/array.h"
 #include "alang/compiler.h"
 #include "alang/debug.h"
 #include "alang/loader.h"
@@ -554,6 +555,7 @@ VM::VM() : gc(*this), globals(gc), imported_modules(gc) {
     main_thread = gc.allocate<Thread>(this, thread_class, nullptr, ThreadState::Running);
     active_thread = main_thread;
     register_error(*this);
+    register_array(*this);
     define_global(VERSION_GLOBAL_NAME, make_string(version_string()));
     define_global(PRINT_GLOBAL_NAME, make_c_function(builtin_print, 0));
     define_global(CALL_GLOBAL_NAME, make_c_function(builtin_call, 1));
@@ -2589,6 +2591,18 @@ void VM::run_until(std::size_t call_depth) {
             case Op::MakePlainObject: {
                 const int destination = GET_A(ins);
                 stack._set_local(destination, Value::from_plain_object(allocate<PlainObject>()));
+                ++ip;
+                break;
+            }
+
+            case Op::MakeArray: {
+                stack._set_local(GET_A(ins), make_array(*this));
+                ++ip;
+                break;
+            }
+
+            case Op::ArrayAppend: {
+                static_cast<ArrayObject*>(stack._local(GET_A(ins)).as_instance())->push(stack._local(GET_B(ins)));
                 ++ip;
                 break;
             }

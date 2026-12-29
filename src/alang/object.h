@@ -9,7 +9,6 @@ namespace alang {
 // Like other VM factories, returned Values must be rooted before further allocation.
 Value field_keys(VM& vm, const Value& object);
 Value field_items(VM& vm, const Value& object);
-
 // Installs the static object.* functions on vm.object_class during type setup.
 void register_object(VM& vm);
 

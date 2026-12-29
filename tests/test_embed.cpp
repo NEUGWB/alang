@@ -4,7 +4,7 @@
 #include "alang/native.h"
 #include "alang/object.h"
 #include "alang/vm.h"
-#include "stdlib/array.h"
+#include "alang/array.h"
 #include "stdlib/bytes.h"
 
 #include <array>
@@ -31,7 +31,7 @@ void test_bytecode_host_api() {
         VM machine;
         Runtime runtime(machine);
         Value chunk = runtime.compile("fun make(offset) { return fun(value) { return value + offset } }\n"
-                                      "return make(40)(2), 'a\\0b', -1234567890123456789, 1.5",
+                                      "return make(40)(2), 'a\\0b', -1234567890123456789, 1.5, [7, null, 9]",
             "<bytecode-host-test>");
         runtime.save_bytecode_file(chunk, path.string());
     }
@@ -41,11 +41,14 @@ void test_bytecode_host_api() {
         Value chunk = runtime.loadfile(path.string());
         runtime.collect_garbage();
         CallResult result = runtime.call(chunk);
-        assert(result && result.values().size() == 4);
+        assert(result && result.values().size() == 5);
         assert(result.values()[0].is_int() && result.values()[0].as_int() == 42);
         assert(result.values()[1].is_string() && result.values()[1].as_string_view() == std::string_view("a\0b", 3));
         assert(result.values()[2].is_int() && result.values()[2].as_int() == -1234567890123456789LL);
         assert(result.values()[3].is_float() && result.values()[3].as_float() == 1.5);
+        const ArrayObject* array = as_array(result.values()[4]);
+        assert(array != nullptr && array->elements.size() == 3);
+        assert(array->at(0).as_int() == 7 && array->at(1).is_null() && array->at(2).as_int() == 9);
         assert(std::string_view(chunk.as_closure()->unit->source_name) == "<bytecode-host-test>");
     }
     std::filesystem::remove(path);
@@ -388,7 +391,6 @@ void test_native_helpers() {
 void test_array_and_object_api() {
     VM machine;
     Runtime runtime(machine);
-    register_array(machine);
     register_bytes(machine);
     runtime.set_global("host_collect", runtime.c_function(native_collect));
     CallResult result = runtime.call(runtime.loadfile(script_path("array_object_api.al").string()));
@@ -482,19 +484,14 @@ void test_array_and_object_api() {
     expect_int(*runtime.member(child, "inherited_field"), 12);
 
     VM unregistered;
-    for (bool array_factory : {true, false}) {
-        bool rejected = false;
-        try {
-            if (array_factory) {
-                make_array(unregistered);
-            } else {
-                make_bytes(unregistered);
-            }
-        } catch (const std::logic_error&) {
-            rejected = true;
-        }
-        assert(rejected);
+    assert(as_array(make_array(unregistered)) != nullptr);
+    bool rejected = false;
+    try {
+        make_bytes(unregistered);
+    } catch (const std::logic_error&) {
+        rejected = true;
     }
+    assert(rejected);
 }
 
 void test_runtime_gc_roots() {

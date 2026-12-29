@@ -54,6 +54,9 @@ check(call(object.raw_set, fields, 'x') is error)
 check(call(object.erase, fields) is error)
 check(call(object.keys, 42) is error)
 check(call(object.items) is error)
+check(object.has(object, 'keys') and object.has(object, 'items'))
+check(!object.has(fields, 'keys') and !object.has(fields, 'items'))
+check(fields.keys == null and fields.items == null)
 
 var getter_calls = 0
 var setter_calls = 0
@@ -153,4 +156,5 @@ for (name in object.keys(restored)) {
     restored.new_field = 1
 }
 check(restored.new_field == 1)
+
 return true

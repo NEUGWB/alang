@@ -14,9 +14,9 @@ alang::VM vm;
 alang::register_standard_library(vm);
 ```
 
-`register_standard_library(VM&)` 应在编译引用标准库 global 的代码之前调用，并且每个 VM 只调用一次。`alang.exe` 默认调用该入口。裸 `VM` 仍只注册核心内建能力，嵌入程序可以不加载标准库，也可以直接包含具体库的头文件并调用 `register_xxx(VM&)`，只开放所需能力。
+`register_standard_library(VM&)` 应在编译引用标准库 global 的代码之前调用，并且每个 VM 只调用一次。`alang.exe` 默认调用该入口。裸 `VM` 已内置 `array`，嵌入程序可以不加载其他标准库，也可以直接包含具体库的头文件并调用 `register_xxx(VM&)`，只开放所需能力。
 
-当前 `register_standard_library` 加载已经实现的 `array`、`bytes`、`io`、`math`、`os`、`range` 和 `time`。String 是核心 `Value` 类型，其 Class 和成员分派仍由 VM 初始化；以后若拆分字符串的高级工具函数，也不能让基础 String 值依赖可选标准库。新增库时应把实现放在 `src/stdlib/<name>.h/.cpp`，提供独立的 `register_<name>(VM&)`，并在 `src/stdlib/stdlib.cpp` 的全量入口中注册。
+当前 `register_standard_library` 加载已经实现的 `bytes`、`io`、`math`、`os`、`range` 和 `time`。Array 和 String 由 VM 初始化；Array 保持普通对象实例的 `ValueType`，不引入额外的值标签。新增库时应把实现放在 `src/stdlib/<name>.h/.cpp`，提供独立的 `register_<name>(VM&)`，并在 `src/stdlib/stdlib.cpp` 的全量入口中注册。
 
 `register_standard_library` 是便利入口，不是安全沙箱。宿主若不希望脚本访问文件、环境变量或其他系统资源，应使用单项注册入口建立能力白名单，而不是先全量加载再删除 globals。
 

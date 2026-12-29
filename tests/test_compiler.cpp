@@ -2,7 +2,7 @@
 #include "alang/debug.h"
 #include "alang/loader.h"
 #include "alang/vm.h"
-#include "stdlib/array.h"
+#include "alang/array.h"
 #include "stdlib/bytes.h"
 #include "stdlib/io.h"
 #include "stdlib/math.h"
@@ -1223,6 +1223,13 @@ static void test_anonymous_functions() {
         "120",
         "9",
         "42",
+        "42",
+        "42",
+        "42",
+        "11",
+        "42",
+        "7",
+        "8",
     };
     assert(output.lines() == expected);
 }
@@ -1652,17 +1659,18 @@ static void test_array_literals() {
 
     const Value& values_value = vm.current_thread()->stack.at(result_slot);
     const Value& empty_value = vm.current_thread()->stack.at(result_slot + 1);
-    assert(values_value.is_plain_object());
-    assert(empty_value.is_plain_object());
-    const PlainObject* values = values_value.as_plain_object();
-    assert(values->fields.size() == 4);
-    assert(values->find_field(Value(std::int64_t{0}))->as_int() == 1);
-    assert(values->find_field(Value(std::int64_t{1}))->as_int() == 25);
-    assert(values->find_field(Value(std::int64_t{2}))->is_plain_object());
-    assert(values->find_field(Value(std::int64_t{3}))->is_plain_object());
+    const ArrayObject* values = as_array(values_value);
+    const ArrayObject* empty = as_array(empty_value);
+    assert(values != nullptr && empty != nullptr);
+    assert(values->elements.size() == 4);
+    assert(values->at(0).as_int() == 1);
+    assert(values->at(1).as_int() == 25);
+    assert(as_array(values->at(2)) != nullptr);
+    assert(values->at(3).is_plain_object());
     assert(values->find_field("0") == nullptr);
-    assert(empty_value.as_plain_object()->fields.size() == 1);
-    assert((output.lines() == std::vector<std::string>{"1", "20", "4", "item", "2", "25", "false", "first", "8", "9"}));
+    assert(empty->elements.size() == 1 && empty->at(0).as_string_view() == "first");
+    assert((output.lines() == std::vector<std::string>{
+                                  "1", "20", "4", "item", "2", "true", "3", "25", "false", "first", "8", "9"}));
 }
 
 static void test_object_index_access() {
@@ -1920,7 +1928,7 @@ static void test_builtin_print() {
 static void test_builtin_array() {
     VM vm;
     StdoutCapture output(vm);
-    assert(vm.find_global(ARRAY_GLOBAL_NAME) == nullptr);
+    assert(vm.find_global(ARRAY_GLOBAL_NAME) != nullptr);
     register_standard_library(vm);
     const Value* array_class = vm.find_global(ARRAY_GLOBAL_NAME);
     assert(array_class != nullptr);

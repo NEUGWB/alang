@@ -174,6 +174,7 @@ bool may_change_variables(const Expr& expression) {
         case ExprType::Index:
         case ExprType::Call:
         case ExprType::Object:
+        case ExprType::Array:
             return true;
         case ExprType::Literal:
         case ExprType::Identifier:
@@ -749,6 +750,8 @@ int Compiler::compile_expr_raw(const Expr& expression, int destination) {
             return compile_new(static_cast<const NewExpr&>(expression), destination);
         case ExprType::Object:
             return compile_object(static_cast<const ObjectExpr&>(expression), destination);
+        case ExprType::Array:
+            return compile_array(static_cast<const ArrayExpr&>(expression), destination);
         case ExprType::Function:
             return compile_function_expression(static_cast<const FunctionExpr&>(expression), destination);
         case ExprType::Unary:
@@ -856,6 +859,21 @@ int Compiler::compile_object(const ObjectExpr& expression, int destination) {
         compile_expr_into(*field.value, value);
         emit(iSetField(result, value, key));
         restore_register_top(field_register_base);
+    }
+    return result;
+}
+
+int Compiler::compile_array(const ArrayExpr& expression, int destination) {
+    // Element expressions may still read the old value of a destination local.
+    const int result = destination >= active_context->local_register_top ? destination : allocate_register();
+    emit(iMakeArray(result));
+
+    const int element_register_base = active_context->next_register;
+    for (const auto& element : expression.elements) {
+        const int value = allocate_register();
+        compile_expr_into(*element, value);
+        emit(iArrayAppend(result, value));
+        restore_register_top(element_register_base);
     }
     return result;
 }

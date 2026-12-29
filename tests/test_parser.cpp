@@ -205,20 +205,22 @@ static void test_object_expression() {
 
 static void test_array_expression() {
     const auto expression = Parser("[1, 2 + 3, [4],]").parse_exp();
-    const ObjectExpr& array = object(*expression, 3);
-    for (std::size_t i = 0; i < array.fields.size(); ++i) {
-        assert(std::get<std::int64_t>(literal(*array.fields[i].key).value) == static_cast<std::int64_t>(i));
-    }
-    assert(std::get<std::int64_t>(literal(*array.fields[0].value).value) == 1);
-    (void)binary(*array.fields[1].value, "+");
-    (void)object(*array.fields[2].value, 1);
+    assert(expression->type == ExprType::Array);
+    const auto& array = static_cast<const ArrayExpr&>(*expression);
+    assert(array.elements.size() == 3);
+    assert(std::get<std::int64_t>(literal(*array.elements[0]).value) == 1);
+    (void)binary(*array.elements[1], "+");
+    assert(array.elements[2]->type == ExprType::Array);
+    assert(static_cast<const ArrayExpr&>(*array.elements[2]).elements.size() == 1);
 
     const auto empty = Parser("[]").parse_exp();
-    (void)object(*empty, 0);
+    assert(empty->type == ExprType::Array);
+    assert(static_cast<const ArrayExpr&>(*empty).elements.empty());
 
     const auto indexed = Parser("[10,\n 20][1]").parse_exp();
     const IndexExpr& access = index(*indexed);
-    (void)object(*access.object, 2);
+    assert(access.object->type == ExprType::Array);
+    assert(static_cast<const ArrayExpr&>(*access.object).elements.size() == 2);
     assert(std::get<std::int64_t>(literal(*access.key).value) == 1);
 
     for (const char* source : {"[1 2]", "[1,,2]"}) {
@@ -541,6 +543,39 @@ var add = fun(left, right) {
     const auto& callee = static_cast<const FunctionExpr&>(*anonymous_call.callee);
     assert(callee.parameters.size() == 1);
     assert(callee.parameters[0] == "value");
+}
+
+static void test_arrow_functions() {
+    const auto expression = Parser("fun(x) => x * 2").parse_exp();
+    const auto& function = static_cast<const FunctionExpr&>(*expression);
+    assert(function.parameters.size() == 1 && function.parameters[0] == "x");
+    assert(!function.variadic && function.body.size() == 1);
+    const auto& result = static_cast<const ReturnStatement&>(*function.body[0]);
+    assert(result.values.size() == 1);
+    const auto& product = binary(*result.values[0], "*");
+    identifier(*product.left, "x");
+    assert(std::get<std::int64_t>(literal(*product.right).value) == 2);
+
+    const auto definition = Parser("fun double(x) => x * 2").parse_statement();
+    const auto& declaration = static_cast<const VarDeclStatement&>(*definition);
+    assert(declaration.names.size() == 1 && declaration.names[0] == "double");
+    assert(declaration.values[0]->type == ExprType::Function);
+
+    const auto nested = Parser("fun(x) => fun(y) => x + y").parse_exp();
+    const auto& outer_return = static_cast<const ReturnStatement&>(
+        *static_cast<const FunctionExpr&>(*nested).body[0]);
+    assert(outer_return.values[0]->type == ExprType::Function);
+
+    const auto immediate = Parser("(fun(x) => x * 2)(21)").parse_exp();
+    assert(call(*immediate, 1).callee->type == ExprType::Function);
+
+    bool missing_body = false;
+    try {
+        (void)Parser("fun(x) =>").parse_exp();
+    } catch (const ParseError&) {
+        missing_body = true;
+    }
+    assert(missing_body);
 }
 
 static void test_variadic_functions() {
@@ -995,6 +1030,7 @@ int main() {
     test_while_statement();
     test_for_statement();
     test_function_definition_and_call();
+    test_arrow_functions();
     test_variadic_functions();
     test_yield_statement();
     test_member_access_and_call();

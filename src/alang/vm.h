@@ -54,6 +54,7 @@ struct VM {
     ClassObject* string_class{nullptr};
     ClassObject* class_class{nullptr};
     ClassObject* object_class{nullptr};
+    ClassObject* array_class{nullptr};
     ClassObject* thread_class{nullptr};
     ClassObject* error_class{nullptr};
     Thread* main_thread{nullptr};

@@ -142,7 +142,6 @@ public:
     bool erase_field(const Value& receiver, std::string_view name);
     Value field_keys(const Value& receiver);
     Value field_items(const Value& receiver);
-
     // Language-level access. Unlike member/assign, these operations apply
     // normal member rules and may invoke __get/__set.
     CallResult get_member(const Value& receiver, std::string_view name);

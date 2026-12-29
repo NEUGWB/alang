@@ -86,6 +86,10 @@ const char* op_name(Op op) {
             return "NewObject";
         case Op::MakePlainObject:
             return "MakePlainObject";
+        case Op::MakeArray:
+            return "MakeArray";
+        case Op::ArrayAppend:
+            return "ArrayAppend";
         case Op::GetUpvalue:
             return "GetUpvalue";
         case Op::SetUpvalue:
@@ -262,7 +266,11 @@ static void dump_function(const RuntimeFunctionPrototype& prototype, std::size_t
                 std::fprintf(output, "r%d, r%d", a, b);
                 break;
             case Op::MakePlainObject:
+            case Op::MakeArray:
                 std::fprintf(output, "r%d", a);
+                break;
+            case Op::ArrayAppend:
+                std::fprintf(output, "r%d, r%d", a, b);
                 break;
             case Op::GetUpvalue:
                 std::fprintf(output, "r%d, U%d", a, b);

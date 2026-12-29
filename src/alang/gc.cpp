@@ -238,6 +238,7 @@ void GarbageCollector::trace_roots() {
     mark(vm.string_class);
     mark(vm.class_class);
     mark(vm.object_class);
+    mark(vm.array_class);
     mark(vm.thread_class);
     mark(vm.error_class);
     mark(vm.main_thread);

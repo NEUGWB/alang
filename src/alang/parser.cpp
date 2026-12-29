@@ -385,6 +385,14 @@ std::unique_ptr<Expr> Parser::parse_function_after_keyword() {
     bool variadic = false;
     std::vector<std::string> parameters = parse_parameter_list(variadic);
     consume_newlines();
+    if (is_op("=>")) {
+        const Token arrow = tokens.consume();
+        std::vector<std::unique_ptr<Expr>> results;
+        results.push_back(parse_subexpr(0));
+        StatementList body;
+        body.push_back(at(std::make_unique<ReturnStatement>(std::move(results)), arrow));
+        return std::make_unique<FunctionExpr>(std::move(parameters), variadic, std::move(body));
+    }
     return std::make_unique<FunctionExpr>(std::move(parameters), variadic, parse_block());
 }
 
@@ -614,14 +622,13 @@ std::unique_ptr<Expr> Parser::parse_object_expression() {
 
 std::unique_ptr<Expr> Parser::parse_array_expression() {
     const Token start = tokens.consume(); // [
-    std::vector<ObjectField> fields;
+    std::vector<std::unique_ptr<Expr>> elements;
     if (take_op("]")) {
-        return at(std::make_unique<ObjectExpr>(std::move(fields)), start);
+        return at(std::make_unique<ArrayExpr>(std::move(elements)), start);
     }
 
     while (true) {
-        const auto index = static_cast<std::int64_t>(fields.size());
-        fields.emplace_back(at(std::make_unique<LiteralExpr>(index), start), parse_subexpr(0));
+        elements.push_back(parse_subexpr(0));
         if (take_op("]")) {
             break;
         }
@@ -630,7 +637,7 @@ std::unique_ptr<Expr> Parser::parse_array_expression() {
             break;
         }
     }
-    return at(std::make_unique<ObjectExpr>(std::move(fields)), start);
+    return at(std::make_unique<ArrayExpr>(std::move(elements)), start);
 }
 
 std::unique_ptr<Expr> Parser::parse_literal() {

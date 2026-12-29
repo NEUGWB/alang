@@ -225,7 +225,7 @@ void write_constant(Writer& writer, const RuntimeFunctionPrototype& function, st
 void write_unit(Writer& writer, const CompiledUnit& unit) {
     writer.raw(MAGIC, sizeof(MAGIC));
     writer.u32(FORMAT_VERSION);
-    writer.u32(static_cast<std::uint32_t>(Op::TestNotNull) + 1);
+    writer.u32(static_cast<std::uint32_t>(Op::ArrayAppend) + 1);
     writer.name(unit.source_name);
     writer.count(unit.function_prototype_count);
     writer.count(unit.class_prototype_count);
@@ -311,7 +311,8 @@ std::uint32_t read_unit(Reader& reader, VM& vm, CompiledUnitBuilder& unit) {
     }
     const std::uint32_t format = reader.u32();
     const std::uint32_t opcode_count = reader.u32();
-    if (format != FORMAT_VERSION || (opcode_count != static_cast<std::uint32_t>(Op::YieldVararg) + 1 &&
+    if (format != FORMAT_VERSION || (opcode_count != static_cast<std::uint32_t>(Op::ArrayAppend) + 1 &&
+                                        opcode_count != static_cast<std::uint32_t>(Op::YieldVararg) + 1 &&
                                         opcode_count != static_cast<std::uint32_t>(Op::SubInt) + 1 &&
                                         opcode_count != static_cast<std::uint32_t>(Op::TestCompare) + 1 &&
                                         opcode_count != static_cast<std::uint32_t>(Op::ReturnCall) + 1 &&
@@ -520,6 +521,7 @@ void validate_unit(const CompiledUnitBuilder& unit, std::uint32_t opcode_count) 
                 case Op::SetClassBase:
                 case Op::GetGlobal:
                 case Op::PrepareIterator:
+                case Op::ArrayAppend:
                     reg(a);
                     reg(b);
                     break;
@@ -572,6 +574,7 @@ void validate_unit(const CompiledUnitBuilder& unit, std::uint32_t opcode_count) 
                     }
                     break;
                 case Op::MakePlainObject:
+                case Op::MakeArray:
                     reg(a);
                     break;
                 case Op::GetUpvalue:

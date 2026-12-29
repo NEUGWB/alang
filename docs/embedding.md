@@ -132,12 +132,11 @@ CFunction 抛出的 C++ 异常会继续传播给宿主，不自动转换成脚�
 ```cpp
 #include "alang/embed.h"
 #include "alang/vm.h"
-#include "stdlib/array.h"
+#include "alang/array.h"
 #include "stdlib/bytes.h"
 
 alang::VM machine;
 alang::Runtime runtime(machine);
-alang::register_array(machine);
 alang::register_bytes(machine);
 
 // 低层工厂不永久保活返回值；交给 Runtime 或 gc.root 才能跨后续 GC 使用。
@@ -165,7 +164,7 @@ Object 自身字段接口如下，均接受任意 Value key；查询和删除还
 | `field_keys(object)` | 返回产出 key 的快照迭代函数 |
 | `field_items(object)` | 返回产出 key、value 两个值的快照迭代函数 |
 
-`member` 保持原有规则：不触发元方法，但对 Class 会查继承链；严格限定自身字段时用 `own_field`。快照迭代无顺序保证，包含值为 null 的字段，创建后修改/删除原对象的字段不会影响快照；只有返回零个值表示结束。返回的迭代函数可以用 `call` 连续调用，也可交给 `prepare_iterator/iterator_next`。底层同等入口在 `alang/object.h`：`field_keys(vm, object)`、`field_items(vm, object)`；它们不会永久保活返回值。迭代要求字段对象，非法类型抛出 `std::invalid_argument`。
+`member` 保持原有规则：不触发元方法，但对 Class 会查继承链；严格限定自身字段时用 `own_field`。`field_keys/field_items` 快照迭代无顺序保证，包含值为 null 的字段，创建后修改/删除原对象的字段不会影响快照。只有返回零个值表示迭代结束。返回的迭代函数可以用 `call` 连续调用，也可交给 `prepare_iterator/iterator_next`。底层同等入口在 `alang/object.h`：`field_keys(vm, object)`、`field_items(vm, object)`；它们不会永久保活返回值。迭代要求字段对象，非法类型抛出 `std::invalid_argument`。
 
 ## 调试与标准流重定向
 

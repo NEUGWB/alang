@@ -60,6 +60,7 @@ enum class ExprType {
     Varargs,
     New,
     Object,
+    Array,
     Function,
     Unary,
     Binary,
@@ -116,6 +117,13 @@ struct ObjectExpr final : Expr {
     explicit ObjectExpr(std::vector<ObjectField> fields) : Expr(ExprType::Object), fields(std::move(fields)) {}
 
     std::vector<ObjectField> fields;
+};
+
+struct ArrayExpr final : Expr {
+    explicit ArrayExpr(std::vector<std::unique_ptr<Expr>> elements)
+        : Expr(ExprType::Array), elements(std::move(elements)) {}
+
+    std::vector<std::unique_ptr<Expr>> elements;
 };
 
 struct UnaryExpr final : Expr {

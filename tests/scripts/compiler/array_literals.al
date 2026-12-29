@@ -10,13 +10,17 @@ print(values[1])
 print(values[2][1])
 print(values[3].name)
 print(evaluations)
+print(type(values) == array)
+var visited = 0
+for (element in [2, null, 3]) { visited += 1 }
+print(visited)
 
 values[1] += 5
 print(values[1])
 print(object.has(values, '0'))
 
 var empty = []
-empty[0] = 'first'
+empty.push('first')
 print(empty[0])
 
 var nested = {.items: [7, 8]}
