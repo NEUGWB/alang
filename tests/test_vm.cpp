@@ -2,6 +2,7 @@
 #include "alang/slot_buffer_object.h"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <limits>
 #include <stdexcept>
@@ -101,6 +102,158 @@ static void test_linked_temporary_roots() {
     assert(buffer->root_count == 0);
     vm.gc.release_linked(buffer);
     assert(!vm.gc.owns(buffer));
+}
+
+static void test_weak_field_modes() {
+    VM vm;
+    PlainObject* fields = vm.allocate<PlainObject>();
+    auto fields_root = vm.gc.root(fields);
+
+    fields->set_weak_mode(true, false);
+    PlainObject* key = vm.allocate<PlainObject>();
+    PlainObject* value = vm.allocate<PlainObject>();
+    {
+        auto key_root = vm.gc.root(key);
+        fields->set_field(Value::from_plain_object(key), Value::from_plain_object(value));
+        vm.gc.collect();
+        assert(vm.gc.owns(key) && vm.gc.owns(value));
+        assert(fields->fields.size() == 1);
+    }
+    vm.gc.collect();
+    assert(!vm.gc.owns(key) && !vm.gc.owns(value));
+    assert(fields->fields.empty());
+
+    // An immediate key stays alive, and so does its value under weak-key mode.
+    PlainObject* immediate_value = vm.allocate<PlainObject>();
+    fields->set_field(Value(7), Value::from_plain_object(immediate_value));
+    vm.gc.collect();
+    assert(vm.gc.owns(immediate_value));
+    assert(fields->find_field(Value(7)) != nullptr);
+
+    fields->set_weak_mode(false, true);
+    vm.gc.collect();
+    assert(!vm.gc.owns(immediate_value));
+    assert(fields->find_field(Value(7)) == nullptr);
+
+    key = vm.allocate<PlainObject>();
+    value = vm.allocate<PlainObject>();
+    fields->set_field(Value::from_plain_object(key), Value::from_plain_object(value));
+    vm.gc.collect();
+    assert(vm.gc.owns(key));
+    assert(!vm.gc.owns(value));
+    assert(fields->fields.empty());
+    vm.gc.collect();
+    assert(!vm.gc.owns(key));
+
+    fields->set_weak_mode(true, true);
+    key = vm.allocate<PlainObject>();
+    value = vm.allocate<PlainObject>();
+    {
+        auto key_root = vm.gc.root(key);
+        fields->set_field(Value::from_plain_object(key), Value::from_plain_object(value));
+        vm.gc.collect();
+        assert(vm.gc.owns(key));
+        assert(!vm.gc.owns(value));
+        assert(fields->fields.empty());
+    }
+
+    // Changing the mode of an existing table updates its current bucket.
+    key = vm.allocate<PlainObject>();
+    fields->set_weak_mode(false, false);
+    fields->set_field(Value::from_plain_object(key), Value(19));
+    vm.gc.collect();
+    assert(vm.gc.owns(key));
+    fields->set_weak_mode(true, false);
+    vm.gc.collect();
+    assert(!vm.gc.owns(key));
+    assert(fields->fields.empty());
+}
+
+static void test_weak_fields_keep_strings() {
+    VM vm;
+    PlainObject* fields = vm.allocate<PlainObject>();
+    auto fields_root = vm.gc.root(fields);
+
+    // A heap string key is strong even when keys are weak, and keeps its value alive.
+    fields->set_weak_mode(true, false);
+    PlainObject* object_value = vm.allocate<PlainObject>();
+    StringObject* string_key_object;
+    {
+        auto value_root = vm.gc.root(object_value);
+        const Value string_key = vm.make_string("a heap string key for weak fields");
+        string_key_object = string_key.as_string();
+        fields->set_field(string_key, Value::from_plain_object(object_value));
+    }
+    vm.gc.collect();
+    assert(vm.gc.owns(string_key_object) && vm.gc.owns(object_value));
+    assert(fields->find_field("a heap string key for weak fields") != nullptr);
+
+    // A heap string value is strong even when values are weak.
+    fields->set_weak_mode(false, true);
+    const Value string_value = vm.make_string("a heap string value for weak fields");
+    StringObject* string_value_object = string_value.as_string();
+    fields->set_field(Value(7), string_value);
+    vm.gc.collect();
+    assert(vm.gc.owns(string_value_object));
+    assert(fields->find_field(Value(7))->as_string_view() == string_value.as_string_view());
+
+    // Both strings survive when both sides are weak; an object value still does not.
+    fields->set_weak_mode(true, true);
+    const Value both_key = vm.make_string("another heap string key for weak fields");
+    auto key_root = vm.gc.root(both_key);
+    const Value both_value = vm.make_string("another heap string value for weak fields");
+    StringObject* both_key_object = both_key.as_string();
+    StringObject* both_value_object = both_value.as_string();
+    fields->set_field(both_key, both_value);
+    PlainObject* weak_object_value = vm.allocate<PlainObject>();
+    fields->set_field(Value(8), Value::from_plain_object(weak_object_value));
+    vm.gc.collect();
+    assert(vm.gc.owns(both_key_object) && vm.gc.owns(both_value_object));
+    assert(fields->find_field("another heap string key for weak fields") != nullptr);
+    assert(!vm.gc.owns(weak_object_value));
+    assert(fields->find_field(Value(8)) == nullptr);
+}
+
+static void test_weak_key_ephemerons() {
+    VM vm;
+    PlainObject* fields = vm.allocate<PlainObject>();
+    auto fields_root = vm.gc.root(fields);
+    fields->set_weak_mode(true, false);
+
+    PlainObject* key = vm.allocate<PlainObject>();
+    PlainObject* value = vm.allocate<PlainObject>();
+    {
+        auto key_root = vm.gc.root(key);
+        auto value_root = vm.gc.root(value);
+        value->set_field("back", Value::from_plain_object(key));
+        fields->set_field(Value::from_plain_object(key), Value::from_plain_object(value));
+    }
+    // The value's reference back to the key must not keep this entry alive.
+    vm.gc.collect();
+    assert(!vm.gc.owns(key) && !vm.gc.owns(value));
+    assert(fields->fields.empty());
+
+    PlainObject* first_key = vm.allocate<PlainObject>();
+    PlainObject* next_key = vm.allocate<PlainObject>();
+    PlainObject* first_value = vm.allocate<PlainObject>();
+    PlainObject* next_value = vm.allocate<PlainObject>();
+    {
+        const std::array<Object*, 4> objects{first_key, next_key, first_value, next_value};
+        auto roots = vm.gc.root(objects.data(), objects.size());
+        first_value->set_field("next", Value::from_plain_object(next_key));
+        fields->set_field(Value::from_plain_object(first_key), Value::from_plain_object(first_value));
+        fields->set_field(Value::from_plain_object(next_key), Value::from_plain_object(next_value));
+    }
+    {
+        auto first_key_root = vm.gc.root(first_key);
+        vm.gc.collect();
+        assert(vm.gc.owns(first_value) && vm.gc.owns(next_key) && vm.gc.owns(next_value));
+        assert(fields->fields.size() == 2);
+    }
+    vm.gc.collect();
+    assert(!vm.gc.owns(first_key) && !vm.gc.owns(next_key));
+    assert(!vm.gc.owns(first_value) && !vm.gc.owns(next_value));
+    assert(fields->fields.empty());
 }
 
 static void test_slot_buffer_storage() {
@@ -754,6 +907,9 @@ int main() {
     test_gc_threshold_and_global();
     test_gc_large_allocation_threshold();
     test_linked_temporary_roots();
+    test_weak_field_modes();
+    test_weak_fields_keep_strings();
+    test_weak_key_ephemerons();
     test_slot_buffer_storage();
     test_stack_storage();
     test_instruction_layout();

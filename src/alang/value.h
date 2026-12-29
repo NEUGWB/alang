@@ -228,6 +228,8 @@ public:
 
     // 是否是 GC 堆对象类型
     bool is_gc_object() const noexcept { return (value_type_bits(type) & VALUE_TYPE_GC_BIT) != 0; }
+    // Strings have value semantics and stay strong even in weak field tables.
+    bool is_weakly_collectable() const noexcept { return is_gc_object() && type != ValueType::String; }
 
     // ---- 值访问 ----
     int64_t as_int() const noexcept {
@@ -406,6 +408,7 @@ public:
     const ValueMapEntry* find(std::string_view key) const noexcept;
     void set(const Value& key, const Value& value);
     std::size_t erase(const Value& key) noexcept;
+    void set_weak_mode(bool keys, bool values) noexcept;
     Iterator begin() const noexcept;
     Iterator end() const noexcept;
     void trace(GarbageCollector& destination) const;
@@ -422,6 +425,8 @@ private:
     SlotBufferObject<ValueMapEntry>* buckets{nullptr};
     std::size_t count{0};
     std::size_t used{0};
+    bool weak_keys{false};
+    bool weak_values{false};
 };
 
 using ValueFields = ValueMap;
@@ -519,6 +524,12 @@ inline void set_value_field(ValueFields& fields, const StringValue& name, const 
 struct FieldObject : Object {
     mutable std::uint32_t missing_metamethods{0};
     bool frozen{false};
+
+private:
+    bool weak_keys{false};
+    bool weak_values{false};
+
+public:
     ValueFields fields;
 
     void bind_gc(GarbageCollector& collector) override { fields.bind(collector, this); }
@@ -544,6 +555,10 @@ struct FieldObject : Object {
     bool set_field(const StringValue& name, const Value& value);
     // Own fields only. False means absent or frozen; null remains a present field.
     bool erase_field(const Value& key);
+    bool has_weak_keys() const noexcept { return weak_keys; }
+    bool has_weak_values() const noexcept { return weak_values; }
+    // Change the mode through this setter so the bucket tracer stays in sync.
+    void set_weak_mode(bool keys, bool values) noexcept;
     void set_field_unchecked(const Value& key, const Value& value);
     void set_field_unchecked(const StringValue& name, const Value& value);
 };

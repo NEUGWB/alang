@@ -163,12 +163,15 @@ void GarbageCollector::collect() {
     }
 
     gray.truncate(0);
+    weak_fields.truncate(0);
     gray.reserve(slot_count(object_count()));
     is_collecting = true;
     try {
         trace_roots();
         trace_references();
+        process_weak_fields();
         sweep();
+        weak_fields.truncate(0);
         is_collecting = false;
     } catch (...) {
         for (Object* object : objects) {
@@ -178,6 +181,7 @@ void GarbageCollector::collect() {
             object->gc_marked = false;
         }
         gray.truncate(0);
+        weak_fields.truncate(0);
         is_collecting = false;
         throw;
     }
@@ -220,6 +224,8 @@ void GarbageCollector::mark(const ValueFields& fields) {
     fields.trace(*this);
 }
 
+void GarbageCollector::register_weak_fields(FieldObject* object) { weak_fields.push_back(object); }
+
 void GarbageCollector::trace_roots() {
     if (vm.compiling_unit != nullptr) {
         vm.compiling_unit->trace(*this);
@@ -261,6 +267,41 @@ void GarbageCollector::trace_references() {
         Object* object = gray.back();
         gray.pop_back();
         object->trace(*this);
+    }
+}
+
+void GarbageCollector::process_weak_fields() {
+    // A live key makes its value reachable. That value may in turn make a key
+    // in another weak table reachable, so repeat until marking reaches a fixed point.
+    for (;;) {
+        for (FieldObject* object : weak_fields) {
+            if (!object->has_weak_keys() || object->has_weak_values()) {
+                continue;
+            }
+            for (const ValueMapEntry& entry : object->fields) {
+                if (!entry.first.is_weakly_collectable() || entry.first.as_object()->gc_marked) {
+                    mark(entry.second);
+                }
+            }
+        }
+        if (gray.empty()) {
+            break;
+        }
+        trace_references();
+    }
+
+    // Remove entries before sweep: hashing or inspecting a dead key after
+    // sweep would dereference freed storage (notably for heap strings).
+    for (FieldObject* object : weak_fields) {
+        for (const ValueMapEntry& entry : object->fields) {
+            const bool dead_key = object->has_weak_keys() && entry.first.is_weakly_collectable() &&
+                                  !entry.first.as_object()->gc_marked;
+            const bool dead_value = object->has_weak_values() && entry.second.is_weakly_collectable() &&
+                                    !entry.second.as_object()->gc_marked;
+            if (dead_key || dead_value) {
+                object->fields.erase(entry.first);
+            }
+        }
     }
 }
 

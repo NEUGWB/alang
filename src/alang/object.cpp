@@ -128,6 +128,32 @@ int builtin_object_erase(VM& vm) {
     return call.return_value(Value(object->erase_field(call.argument(1))));
 }
 
+int builtin_object_set_weak(VM& vm) {
+    NativeCall call(vm, "object.set_weak");
+    if (!call.expect_arguments(3) || !call.expect_type(1, ValueType::Bool) ||
+        !call.expect_type(2, ValueType::Bool)) {
+        return 0;
+    }
+    FieldObject* object = call.field_object();
+    if (object == nullptr) {
+        return 0;
+    }
+    if (object->frozen) {
+        return call.error("cannot modify frozen object");
+    }
+    object->set_weak_mode(call.argument(1).as_bool(), call.argument(2).as_bool());
+    return call.return_value(call.argument(0));
+}
+
+int builtin_object_weak_mode(VM& vm) {
+    NativeCall call(vm, "object.weak_mode");
+    if (!call.expect_arguments(1)) {
+        return 0;
+    }
+    FieldObject* object = call.field_object();
+    return object == nullptr ? 0 : call.return_values({Value(object->has_weak_keys()), Value(object->has_weak_values())});
+}
+
 template <bool Items> int builtin_object_iterate(VM& vm) {
     NativeCall call(vm, Items ? "object.items" : "object.keys");
     if (!call.expect_arguments(1) || call.field_object() == nullptr) {
@@ -149,6 +175,8 @@ void register_object(VM& vm) {
     set_native_function(vm, type, "raw_get", builtin_object_raw_get, 2);
     set_native_function(vm, type, "raw_set", builtin_object_raw_set, 3);
     set_native_function(vm, type, "erase", builtin_object_erase, 2);
+    set_native_function(vm, type, "set_weak", builtin_object_set_weak, 3);
+    set_native_function(vm, type, "weak_mode", builtin_object_weak_mode, 1);
     set_native_function(vm, type, "keys", builtin_object_iterate<false>, 1);
     set_native_function(vm, type, "items", builtin_object_iterate<true>, 1);
 }

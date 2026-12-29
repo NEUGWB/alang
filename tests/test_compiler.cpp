@@ -1662,6 +1662,23 @@ static void test_object_literals_and_value_keys() {
     assert((output.lines() == std::vector<std::string>{"overwritten", "quoted", "old", "7"}));
 }
 
+static void test_weak_field_api() {
+    VM vm;
+    StdoutCapture output(vm);
+    Compiler compiler(vm);
+    const int result_slot = loadfile(compiler, "compiler/weak_fields.al");
+    assert(vm.call(result_slot));
+    assert(vm.current_thread()->error.empty());
+    const Stack& stack = vm.current_thread()->stack;
+    assert(stack.at(result_slot).as_plain_object()->has_weak_keys());
+    assert(!stack.at(result_slot).as_plain_object()->has_weak_values());
+    assert(!stack.at(result_slot + 1).as_instance()->has_weak_keys());
+    assert(stack.at(result_slot + 1).as_instance()->has_weak_values());
+    assert(stack.at(result_slot + 2).as_class()->has_weak_keys());
+    assert(stack.at(result_slot + 2).as_class()->has_weak_values());
+    assert((output.lines() == std::vector<std::string>{"true\tfalse", "42", "false\ttrue", "true\ttrue"}));
+}
+
 static void test_array_literals() {
     VM vm;
     StdoutCapture output(vm);
@@ -3439,6 +3456,7 @@ int main() {
     test_member_metamethods();
     test_plain_objects();
     test_object_literals_and_value_keys();
+    test_weak_field_api();
     test_array_literals();
     test_object_index_access();
     test_freeze_and_unfreeze();

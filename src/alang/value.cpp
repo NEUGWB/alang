@@ -197,7 +197,18 @@ std::string_view Value::as_string_view() const noexcept {
     return as_string()->view();
 }
 
-void FieldObject::trace(GarbageCollector& collector) { collector.mark(fields); }
+void FieldObject::trace(GarbageCollector& collector) {
+    if (weak_keys || weak_values) {
+        collector.register_weak_fields(this);
+    }
+    collector.mark(fields);
+}
+
+void FieldObject::set_weak_mode(bool keys, bool values) noexcept {
+    weak_keys = keys;
+    weak_values = values;
+    fields.set_weak_mode(keys, values);
+}
 
 const Value* FieldObject::find_metamethod(MetaMethod method) const {
     return find_local_metamethod(fields, missing_metamethods, method);

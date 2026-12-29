@@ -72,6 +72,8 @@ public:
     void mark(const StringValue& value);
     void mark(Object* object);
     void mark(const ValueFields& fields);
+    // Called only while tracing a reachable FieldObject.
+    void register_weak_fields(FieldObject* object);
 
     std::size_t allocated_bytes() const noexcept { return allocated_byte_count; }
     std::size_t object_count() const noexcept { return objects.size() + linked_count; }
@@ -123,12 +125,14 @@ private:
 
     void trace_roots();
     void trace_references();
+    void process_weak_fields();
     void sweep();
     VM& vm;
     SlotBuffer<Object*, 64> objects;
     GCLinkedObject* first_linked{nullptr};
     std::size_t linked_count{0};
     SlotBuffer<Object*, 64> gray;
+    SlotBuffer<FieldObject*, 16> weak_fields;
     SlotBuffer<Object*, 16> temporary_roots;
     std::size_t allocated_byte_count{0};
     std::size_t collection_threshold{INITIAL_THRESHOLD};

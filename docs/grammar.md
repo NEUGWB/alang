@@ -809,10 +809,16 @@ Class 分开保存两类成员：`fields` 是从 Class 值本身访问的动态�
 | `object.raw_get(obj, key)` | 读取自身字段，不存在返回 null；用 has 区分缺失/null |
 | `object.raw_set(obj, key, value)` | 写入自身字段，返回 obj，冻结时出错 |
 | `object.erase(obj, key)` | 删除自身字段，返回是否删除；冻结时出错（包括不存在的 key） |
+| `object.set_weak(obj, weak_keys, weak_values)` | 设置自身字段表的弱键/弱值模式并返回 obj；冻结时出错 |
+| `object.weak_mode(obj)` | 返回两个 Bool：当前的 weak_keys、weak_values |
 | `object.keys(obj)` | 返回每次产出一个 key 的迭代函数 |
 | `object.items(obj)` | 返回每次产出 key、value 两个值的迭代函数 |
 
 `keys/items` 不查继承链、不包含 methods，也不触发 `__get/__set`。删除元方法也更新缺失缓存；删除自身的覆盖字段后可重新看到继承的行为。字段名仍可为任意 Value，沿用字段哈希的类型/值规则，不调用脚本相等元方法。
+
+`FieldObject` 与 `frozen` 并列保存 `weak_keys`、`weak_values`，默认均为 false。弱模式只作用于自身 fields，不影响 Class 的 methods、继承链或 Array 的元素。字符串（包括占用 GC 内存的长字符串）始终作为强 key/value；Int、Bool、Null 等非 GC 值也不能被弱化。其他 GC 对象作为弱 key/value 时不因该字段存活。仅弱 key 时，已从其他路径存活的 key 才会使对应 value 存活；字符串 key 始终满足此条件。value 反向引用 key 不会单独保活这条记录。仅弱 value 时 key 仍被字段表保活；两者都弱时，任一可弱化的 GC 对象死亡都会删除整条记录，即使另一侧是字符串。GC 在清扫前删除失效字段，因此读取或遍历不会遇到悬空引用。`object.keys/items` 创建的是强引用快照，持有迭代器期间会暂时保活其中的对象。模式可用于已有字段；冻结对象不能更改模式，但已有弱字段仍可能因 GC 消失，因此不应把冻结弱对象当作字段结构恒定的配置。GC 何时运行不确定，不应依赖弱字段删除来及时关闭文件等资源。
+
+C++ 侧通过 `FieldObject::set_weak_mode` 修改弱模式，避免字段表的追踪模式失配。
 
 `keys/items` 取得的是创建时的浅快照，顺序未指定；循环内可以修改或删除原对象字段。快照保存的对象引用由 GC 追踪，修改引用对象内部仍会被看到。`keys` 仅保活 key，`items` 保活 key 和 value；快照直到迭代函数被回收才释放。`null` key/value 正常产出，返回零个值才表示结束；不依赖 Array 扩展：
 

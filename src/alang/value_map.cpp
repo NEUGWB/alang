@@ -89,6 +89,8 @@ void ValueMap::rehash(std::size_t length) {
     }
     auto* replacement = collector->allocate_extra<SlotBufferObject<ValueMapEntry>>(
         SlotBufferObject<ValueMapEntry>::extra_size(length), length);
+    replacement->weak_keys = weak_keys;
+    replacement->weak_values = weak_values;
     for (std::size_t index = 0; index < length; ++index) {
         replacement->push_back(ValueMapEntry{});
     }
@@ -161,6 +163,15 @@ std::size_t ValueMap::erase(const Value& key) noexcept {
     entry->state = 2;
     --count;
     return 1;
+}
+
+void ValueMap::set_weak_mode(bool keys, bool values) noexcept {
+    weak_keys = keys;
+    weak_values = values;
+    if (buckets != nullptr) {
+        buckets->weak_keys = keys;
+        buckets->weak_values = values;
+    }
 }
 
 void ValueMap::trace(GarbageCollector& destination) const { destination.mark(buckets); }

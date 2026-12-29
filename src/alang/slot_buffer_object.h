@@ -16,6 +16,16 @@ template <typename T> struct SlotBufferTrace {
     static void mark(GarbageCollector&, const T&) noexcept {}
 };
 
+template <typename T> struct SlotBufferTraceMode {
+    static constexpr bool weak_keys = false;
+    static constexpr bool weak_values = false;
+};
+
+template <> struct SlotBufferTraceMode<ValueMapEntry> {
+    bool weak_keys{false};
+    bool weak_values{false};
+};
+
 template <> struct SlotBufferTrace<Value> {
     static constexpr bool supported = true;
 
@@ -25,10 +35,14 @@ template <> struct SlotBufferTrace<Value> {
 template <> struct SlotBufferTrace<ValueMapEntry> {
     static constexpr bool supported = true;
 
-    static void mark(GarbageCollector& collector, const ValueMapEntry& entry) {
+    static void mark(GarbageCollector& collector, const ValueMapEntry& entry, bool weak_keys, bool weak_values) {
         if (entry.state == 1) {
-            collector.mark(entry.first);
-            collector.mark(entry.second);
+            if (!weak_keys || entry.first.is_string()) {
+                collector.mark(entry.first);
+            }
+            if ((!weak_keys && !weak_values) || entry.second.is_string()) {
+                collector.mark(entry.second);
+            }
         }
     }
 };
@@ -37,7 +51,7 @@ template <> struct SlotBufferTrace<ValueMapEntry> {
 // replace it on growth or shrink and release the old buffer immediately;
 // only elements below size are live. Value buffers trace their elements,
 // while plain byte buffers have no references.
-template <typename T> struct SlotBufferObject final : GCLinkedObject {
+template <typename T> struct SlotBufferObject final : GCLinkedObject, SlotBufferTraceMode<T> {
     static_assert(std::is_trivially_copyable<T>::value, "GC slot buffers require byte-movable elements");
     static_assert(std::is_trivially_destructible<T>::value, "GC slot buffers require trivial element destruction");
     static_assert(SlotBufferTrace<T>::supported,
@@ -71,7 +85,11 @@ template <typename T> struct SlotBufferObject final : GCLinkedObject {
 
     void trace(GarbageCollector& collector) override {
         for (std::size_t index = 0; index < size; ++index) {
-            SlotBufferTrace<T>::mark(collector, values[index]);
+            if constexpr (std::is_same<T, ValueMapEntry>::value) {
+                SlotBufferTrace<T>::mark(collector, values[index], this->weak_keys, this->weak_values);
+            } else {
+                SlotBufferTrace<T>::mark(collector, values[index]);
+            }
         }
     }
 };
