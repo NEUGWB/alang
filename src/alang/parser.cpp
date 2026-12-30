@@ -356,13 +356,13 @@ std::vector<std::string> Parser::parse_parameter_list(bool& variadic) {
     expect_op("(");
     variadic = false;
     std::vector<std::string> parameters;
-    if (take_op("...")) {
-        variadic = true;
-        expect_op(")");
-        return parameters;
-    }
     if (!take_op(")")) {
         while (true) {
+            if (take_op("...")) {
+                variadic = true;
+                expect_op(")");
+                break;
+            }
             parameters.push_back(expect_type(TokenType::Id, "parameter name").text);
             if (take_op(")")) {
                 break;
@@ -408,19 +408,23 @@ bool Parser::is_parenthesized_arrow() const {
     }
     TokenStream lookahead = tokens;
     lookahead.next(); // (
-    if (!lookahead.done() && lookahead.get().type == TokenType::Op && lookahead.get().text == "...") {
-        lookahead.next();
-    } else if (!lookahead.done() && lookahead.get().type == TokenType::Id) {
+    if (!lookahead.done() && lookahead.get().type == TokenType::Id) {
         while (true) {
             lookahead.next();
             if (lookahead.done() || lookahead.get().type != TokenType::Op || lookahead.get().text != ",") {
                 break;
             }
             lookahead.next();
+            if (!lookahead.done() && lookahead.get().type == TokenType::Op && lookahead.get().text == "...") {
+                break;
+            }
             if (lookahead.done() || lookahead.get().type != TokenType::Id) {
                 return false;
             }
         }
+    }
+    if (!lookahead.done() && lookahead.get().type == TokenType::Op && lookahead.get().text == "...") {
+        lookahead.next();
     }
     if (lookahead.done() || lookahead.get().type != TokenType::Op || lookahead.get().text != ")") {
         return false;

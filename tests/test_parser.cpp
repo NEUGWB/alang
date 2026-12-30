@@ -605,6 +605,11 @@ static void test_arrow_functions() {
     const auto& variadic_function = static_cast<const FunctionExpr&>(*variadic);
     assert(variadic_function.parameters.empty() && variadic_function.variadic);
 
+    const auto prefixed_variadic = Parser("(first, second, ...) => first").parse_exp();
+    const auto& prefixed_function = static_cast<const FunctionExpr&>(*prefixed_variadic);
+    assert((prefixed_function.parameters == std::vector<std::string>{"first", "second"}));
+    assert(prefixed_function.variadic);
+
     const auto nested_shorthand = Parser("x => y => x + y").parse_exp();
     const auto& nested_return = static_cast<const ReturnStatement&>(
         *static_cast<const FunctionExpr&>(*nested_shorthand).body[0]);
@@ -661,6 +666,13 @@ fun collect(...) {
     assert(anonymous.variadic);
     assert(anonymous.parameters.empty());
 
+    const std::unique_ptr<Statement> prefixed_definition =
+        Parser("fun relay(first, second, ...) { return first, second, ... }").parse_statement();
+    const auto& prefixed_declaration = static_cast<const VarDeclStatement&>(*prefixed_definition);
+    const auto& prefixed = static_cast<const FunctionExpr&>(*prefixed_declaration.values[0]);
+    assert((prefixed.parameters == std::vector<std::string>{"first", "second"}));
+    assert(prefixed.variadic);
+
     const std::unique_ptr<Statement> class_definition =
         Parser("class Collector { fun collect(...) { return ... } }").parse_statement();
     const auto& collector = static_cast<const ClassDefinitionStatement&>(*class_definition);
@@ -668,17 +680,26 @@ fun collect(...) {
     assert(collector.methods[0].variadic);
     assert(collector.methods[0].parameters.empty());
 
+    const std::unique_ptr<Statement> prefixed_class =
+        Parser("class Relay { fun send(self, first, ...) { return first, ... } }").parse_statement();
+    const auto& relay = static_cast<const ClassDefinitionStatement&>(*prefixed_class);
+    assert((relay.methods[0].parameters == std::vector<std::string>{"self", "first"}));
+    assert(relay.methods[0].variadic);
+
     const std::unique_ptr<Expr> forwarding = Parser("collect(0, ...)").parse_exp();
     const CallExpr& invocation = call(*forwarding, 2);
     assert(invocation.arguments[1]->type == ExprType::Varargs);
 
-    bool mixed_parameters_rejected = false;
-    try {
-        (void)Parser("fun invalid(value, ...) { return value }").parse_statement();
-    } catch (const ParseError&) {
-        mixed_parameters_rejected = true;
+    for (std::string_view source : {"fun invalid(..., value) { return value }",
+             "fun invalid(value, ..., extra) { return value }", "fun invalid(value,) { return value }"}) {
+        bool rejected = false;
+        try {
+            (void)Parser(source).parse_statement();
+        } catch (const ParseError&) {
+            rejected = true;
+        }
+        assert(rejected);
     }
-    assert(mixed_parameters_rejected);
 }
 
 static void test_yield_statement() {

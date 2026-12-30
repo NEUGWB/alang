@@ -282,9 +282,9 @@ Primary        = Literal
                | ArrayExpression
                | "(", Exp, ")" ;
 NewExpression  = "new", Identifier ;
-FunctionExpression = "fun", "(", [ ParameterList | "..." ], ")", FunctionBody ;
+FunctionExpression = "fun", "(", [ ParameterList ], ")", FunctionBody ;
 ArrowFunction = Identifier, "=>", Exp
-              | "(", [ ParameterList | "..." ], ")", "=>", Exp ;
+              | "(", [ ParameterList ], ")", "=>", Exp ;
 FunctionBody   = Block | "=>", Exp ;
 VarargsExpression = "..." ;
 ObjectExpression = "{", [ ObjectFieldList ], "}" ;
@@ -404,14 +404,14 @@ WhileStatement = "while", "(", Exp, ")", Block ;
 ForStatement   = "for", "(", IdentifierList, "in", Exp, ")", Block ;
 BreakStatement = "break" ;
 ContinueStatement = "continue" ;
-FunctionDefinition = "fun", Identifier, "(", [ ParameterList | "..." ], ")", FunctionBody ;
+FunctionDefinition = "fun", Identifier, "(", [ ParameterList ], ")", FunctionBody ;
 ClassDefinition = "class", Identifier, [ "extends", Identifier ],
                   "{", { Separator },
                   [ ClassMember, { Separators, ClassMember } ],
                   { Separator }, "}" ;
 ClassMember    = ClassMethod ;
-ClassMethod    = "fun", Identifier, "(", [ ParameterList | "..." ], ")", Block ;
-ParameterList  = Identifier, { ",", Identifier } ;
+ClassMethod    = "fun", Identifier, "(", [ ParameterList ], ")", Block ;
+ParameterList  = "..." | Identifier, { ",", Identifier }, [ ",", "..." ] ;
 ReturnStatement = "return", [ ExpressionList ] ;
 YieldStatement  = "yield", [ ExpressionList ] ;
 ExpressionStatement = CallExpression ;
@@ -524,7 +524,7 @@ Function 和 CFunction 可直接作为 iterator。Object 若按“实例 field �
 
 变量声明和普通变量赋值都支持逗号分隔的名字和值，例如 `var a, b = 1, 2` 和 `a, b = b, a`。右侧表达式严格从左到右完整求值并保存，然后才从左到右写入目标，因此目标和右值变量重合不会提前覆盖。非最后一个右侧表达式各提供一个值；最后一个表达式若是函数或方法调用，则展开以填充尚未赋值的目标。左侧较少时仍会执行所有右侧表达式及其副作用，只丢弃多余结果；左侧较多时用 `null` 补齐。多变量声明在编译时等价于先把所有名字声明并初始化为 `null`，再执行一次多重赋值，因此同一条声明的名字在右侧均已可见。当前多重赋值目标只支持普通变量，成员赋值仍是单独的 `object.name = Exp`。
 
-匿名函数表达式可写成 `fun(parameters) { statements }`，也可用单表达式形式 `fun(parameters) => expression`。单表达式形式还可省略 `fun`，写成 `x => expression`、`(x, y) => expression` 或 `() => expression`；变参写成 `(...) => expression`。例如 `var double = x => x * 2`。箭头形式等价于函数体中只有 `return expression`，仍创建普通 `Function` Value，支持闭包及现有返回值规则；若表达式是直接函数调用，会转发其全部返回值，需要单值时可写 `=> (call())`。只有括号内为合法形参列表且后面紧跟 `=>` 时，括号才表示箭头函数形参；否则仍按普通括号表达式解析。`fun name(parameters) { statements }` 和 `fun name(parameters) => expression` 都是对应匿名函数赋给 `var name` 的语法糖；解析器对两者都生成只含一个名字和一个值的 `VarDeclStatement`，不存在单独的命名函数 AST 节点。声明名字会在初始值编译前进入当前作用域，因此两种写法都支持通过变量名自递归。立即调用箭头函数时可写 `(x => x * 2)(21)`。
+匿名函数表达式可写成 `fun(parameters) { statements }`，也可用单表达式形式 `fun(parameters) => expression`。单表达式形式还可省略 `fun`，写成 `x => expression`、`(x, y) => expression` 或 `() => expression`；变参可写成 `(...) => expression` 或 `(x, ...) => expression`。例如 `var double = x => x * 2`。箭头形式等价于函数体中只有 `return expression`，仍创建普通 `Function` Value，支持闭包及现有返回值规则；若表达式是直接函数调用，会转发其全部返回值，需要单值时可写 `=> (call())`。只有括号内为合法形参列表且后面紧跟 `=>` 时，括号才表示箭头函数形参；否则仍按普通括号表达式解析。`fun name(parameters) { statements }` 和 `fun name(parameters) => expression` 都是对应匿名函数赋给 `var name` 的语法糖；解析器对两者都生成只含一个名字和一个值的 `VarDeclStatement`，不存在单独的命名函数 AST 节点。声明名字会在初始值编译前进入当前作用域，因此两种写法都支持通过变量名自递归。立即调用箭头函数时可写 `(x => x * 2)(21)`。
 
 函数参数按位置宽松绑定。函数声明的 `arity` 只表示命名形参数量，不再限制调用时的实参数量：实参不足时，未绑定的形参为 `null`；实参过多时，普通函数只通过命名形参访问前面的值，多余实参被忽略。函数体可使用表达式列表返回零个、一个或多个值。裸 `return` 和执行到函数体末尾产生零个返回值，在要求单值或多个值的调用位置会按上述规则补成 `null`。函数调用本身是表达式，也允许单独作为语句使用，此时返回值被忽略。普通单值表达式上下文只取函数的第一个返回值。每段顶层代码也会被编译成 chunk closure，因此顶层 `return` 合法，可把零个、一个或多个结果返回给宿主，后续可用作模块导出值。
 
@@ -534,7 +534,7 @@ Function 和 CFunction 可直接作为 iterator。Object 若按“实例 field �
 
 `yield` 是与 `return` 相同值列表形式的语句，可以产出零个、一个或多个值；末尾的 `...` 会展开当前函数的全部变参。区别是 `yield` 不结束函数、不弹出调用帧，也不关闭 open upvalue，而是保存当前 Thread 的完整执行现场并把状态改为 `Suspended`。下一次无参调用该 Thread 的 `run()` 后，从 `yield` 后一条指令继续执行。当前 `yield` 不是表达式，因此恢复参数没有接收位置；向 Suspended Thread 的 `run` 传参会产生运行时错误。编译器允许在任意函数或 chunk 中生成 `yield`，最终若运行在 main thread 上则由 VM 报错。普通 CFunction 的宿主调用帧不能被 VM 保存，因此不能从正在同步回调脚本的 CFunction 内跨帧 yield；这种情况会报告 `cannot yield across a C function call`。`loadfile` 只返回 closure，它的 CFunction 帧在 closure 真正执行前已经返回，所以加载所得 chunk 可以在 worker Thread 中正常 yield。Thread 之间通过 `thread.run` 切换也不受 CFunction 帧限制，因为被运行 Thread 保存的是自己独立的 VM 栈。
 
-Lua 风格变参函数把整个形参列表写成 `...`，例如 `fun collect(...) { return array.create(...) }`；当前不允许把命名形参与 `...` 混写。`...` 只允许出现在当前变参函数或变参方法的函数体内。它是多值表达式：位于实参列表末尾时展开给普通函数、变参函数、CFunction 或 member call；位于声明/赋值右侧末尾时按左侧目标数量提取，不足补 `null`、多余丢弃；位于 `return` 列表末尾时返回全部剩余值。非末尾或普通单值上下文只取第一个值。调用 `fun empty(...) { return ... }` 时若没有实参，`...` 表示零个值，而不是一个 `null`。
+变参函数可以只声明 `...`，也可以把它放在固定形参末尾，例如 `fun collect(first, second, ...) { return array.create(first, second, ...) }`。固定形参按顺序绑定，不足补 `null`；超过固定形参的实参由 `...` 接收，未声明 `...` 时丢弃。`...` 只允许出现在当前变参函数或变参方法的函数体内。它是多值表达式：位于实参列表末尾时展开给普通函数、变参函数、CFunction 或 member call；位于声明/赋值右侧末尾时按左侧目标数量提取，不足补 `null`、多余丢弃；位于 `return` 列表末尾时返回全部剩余值。非末尾或普通单值上下文只取第一个值。调用 `fun empty(...) { return ... }` 时若没有实参，`...` 表示零个值，而不是一个 `null`。
 
 函数定义执行后，函数名对应一个普通 `Function` Value，因此可以赋给其他变量再间接调用。当前支持自递归、嵌套函数以及闭包；嵌套函数可以读取和修改任意层祖先函数中的局部变量。名称仍按定义顺序解析，因此尚不支持引用后面才声明的函数或变量。
 
@@ -544,7 +544,7 @@ Lua 风格变参函数把整个形参列表写成 `...`，例如 `fun collect(..
 
 Object 保存自己的 fields，并保留其最具体的 Class；fields 和 methods 都使用运行时 `ValueMap`，methods 只保存在定义它的 Class 上，不复制到子类。方法按“当前 Class → 直接 base → 更高 base”的顺序查找，因此子类同名方法覆盖父类方法，未覆盖的方法由子类 Object 直接继承。固定参数 method 必须显式声明至少一个形参，第一个形参就是 receiver，名称不受限制；例如 `fun add(self, value)`。`object.add(value)` 动态分派后由 VM 自动形成参数序列 `[object, value]`，所以函数体中的 `self` 是实际的子类 Object。方法体与普通函数体使用完全相同的局部变量、arity、闭包捕获和编译规则，没有内建的 `this` 名称。
 
-变参 method 写成 `fun method(...)`，此时 `...` 的第一个值一定是 VM 注入的 receiver，后面才是调用处写出的实参。例如 `object.method(1, 2)` 使 `var self, first, second = ...` 分别得到 `object`、`1`、`2`。固定形参与 `...` 仍不能混写。`...` 本身视为 method 的 receiver 参数，因此变参 method 不违反“至少一个参数”的要求。
+变参 method 可以写成 `fun method(...)`，此时 `...` 的第一个值是 VM 注入的 receiver；例如 `object.method(1, 2)` 使 `var self, first, second = ...` 分别得到 `object`、`1`、`2`。也可以写成 `fun method(self, first, ...)`，这时 receiver 和第一个显式实参分别绑定到 `self`、`first`，`...` 只接收其余实参。`...` 本身视为 method 的 receiver 参数，因此只有 `...` 的 method 也满足 receiver 要求。
 
 Class 值可以按名称读取 method Closure。`Base.method` 得到普通 Function，`Base.method(object, arguments)` 不会再次注入 receiver；它和动态调用 `object.method(arguments)` 进入函数后的参数布局完全相同。这样可以明确调用某一祖先实现，也可以先把 method 赋给变量再调用。Class 上的 method 查找同样沿继承链进行，例如 `Child.method` 可以取得最近祖先提供的实现。当前不实现 `super`；若要调用指定基类实现，基类名必须按普通词法规则在当前作用域可见。继承链只保存 ClassObject 指针，不会把所有祖先类名隐式注入派生类或模块的名称空间；未来跨模块代码需要显式导入对应类名。
 
@@ -604,7 +604,7 @@ Statement
 
 `WhileStatement` 保存条件表达式和一个 `StatementList`。`ForStatement` 保存可变数量的循环变量名、一个 iterator 表达式和循环体，不在 AST 中区分 value/index 角色。`BreakStatement` 与 `ContinueStatement` 不保存额外数据；它们所属的循环由编译器遍历 AST 时维护的循环上下文栈决定。
 
-`MemberExpr` 保存任意接收表达式和成员名；`CallExpr` 的被调用者本身也是 `Expr`，因此普通调用和成员方法调用共用同一种后缀语法。`NewExpr` 只保存一个类值变量名。`VarargsExpr` 不保存名称，其可用性由编译器按当前函数上下文检查：显式固定参数函数中不可使用，显式变参函数和顶层 chunk 中可以使用。`FunctionExpr` 保存形参名称、变参标记和函数体，命名函数语法糖使用普通 `VarDeclStatement` 保存名称；`ClassDefinitionStatement` 保存可选父类名和 `ClassMethod` 数组，每个 method 也有独立的变参标记。重复参数、重复方法等语义错误由编译器检查。
+`MemberExpr` 保存任意接收表达式和成员名；`CallExpr` 的被调用者本身也是 `Expr`，因此普通调用和成员方法调用共用同一种后缀语法。`NewExpr` 只保存一个类值变量名。`VarargsExpr` 不保存名称，其可用性由编译器按当前函数上下文检查：未声明 `...` 的函数中不可使用，声明了 `...` 的函数和顶层 chunk 中可以使用。`FunctionExpr` 保存形参名称、变参标记和函数体，命名函数语法糖使用普通 `VarDeclStatement` 保存名称；`ClassDefinitionStatement` 保存可选父类名和 `ClassMethod` 数组，每个 method 也有独立的变参标记。重复参数、重复方法等语义错误由编译器检查。
 
 解析器只建立 AST，不执行类型检查或算术计算。因此类似 `'a' * false` 当前可以形成 AST，是否合法应由后续语义分析阶段判断。
 
@@ -740,7 +740,7 @@ if (failure is error) {
 
 `ClassPrototype` 记录类名以及每个方法对应的函数原型；`MakeClass` 根据函数原型创建 `ClosureObject` 并存入 Class 自己的方法哈希表。存在 `extends` 时，编译器随后生成 `SetClassBase`，在运行时检查父值是 Class、拒绝继承环并连接单一 `base` 指针。Class method 与普通函数共用 `compile_function_prototype`，因此函数体的入口、arity、命名参数、变参标记、upvalue 和 GC 对象实现完全一致；method 编译入口只额外检查 receiver 参数并把函数原型登记到 Class。`NewObject` 检查操作数确实是 Class，并确认整条继承链都允许 `new`，再创建空字段哈希表并让 Object 引用最具体的 Class。静态成员读取使用融合的 `GetMemberConst`；动态名称读取、赋值和调用分别使用 `GetMember`、`SetMember` 和 `CallMember`，末尾 `...` 的成员调用使用 `CallMemberVararg`。
 
-编译成员调用时会直接生成固定布局：调用基址 `base` 保存 receiver，并同时作为返回值槽；调用处写出的实参依次放在 `base+1` 开始的位置，成员名由 `LoadConst` 放入独立寄存器。`CallMember` 的 A、B、C 操作数依次保存 base、名字寄存器和本次调用的固定实参数量，因此同名成员使用不同参数个数调用时仍只共享一个字符串常量。命中 Object method 后，`CallMember` 直接以 `base` 建立 VM 帧，所以源码声明的第一个 receiver 形参对应 `local[0]`，其余命名形参对应 `local[1...]`，不需要在运行时移动参数。method 的 `arity` 就是源码命名形参数量，不再由编译器偷偷加一；实际调用参数数量仍是“receiver + 调用处实参数量”。宽松绑定规则与普通函数一致。变参 method 的 arity 为零，因此 VM 从 `local[0]` 开始把 receiver 和全部调用实参复制进 `...`。
+编译成员调用时会直接生成固定布局：调用基址 `base` 保存 receiver，并同时作为返回值槽；调用处写出的实参依次放在 `base+1` 开始的位置，成员名由 `LoadConst` 放入独立寄存器。`CallMember` 的 A、B、C 操作数依次保存 base、名字寄存器和本次调用的固定实参数量，因此同名成员使用不同参数个数调用时仍只共享一个字符串常量。命中 Object method 后，`CallMember` 直接以 `base` 建立 VM 帧，所以源码声明的第一个 receiver 形参对应 `local[0]`，其余命名形参对应 `local[1...]`。method 的 `arity` 就是源码命名形参数量，不再由编译器偷偷加一；实际调用参数数量仍是“receiver + 调用处实参数量”。宽松绑定规则与普通函数一致。变参 method 的 arity 为零时，receiver 和全部调用实参都进入 `...`；有固定形参时，先绑定包含 receiver 在内的固定部分，剩余部分进入 `...`。
 
 如果同名 Object field 是 Function，VM 会先沿 Class 继承链查询是否存在同名 method。存在时字段闭包作为 method override 从调用基址建帧并接收 receiver；不存在时作为普通 callback 从 `base+1` 建帧，只接收源码中写出的显式参数。调用帧会单独记录返回槽，所以两者的返回值都写回调用基址，且都不需要搬移参数。两条路径都采用相同的宽松实参绑定规则。
 

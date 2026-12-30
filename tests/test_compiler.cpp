@@ -1047,6 +1047,27 @@ static void test_variadic_functions_and_forwarding() {
     assert(output.lines() == expected);
 }
 
+static void test_variadic_prefix() {
+    VM vm;
+    StdoutCapture output(vm);
+    assert(dofile(vm, "compiler/variadic_prefix.al"));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{
+                                  "1\t2\t3\t4",
+                                  "5\t6\t7\t8",
+                                  "9\tnull",
+                                  "null\tnull",
+                                  "10\t11\t12\t13",
+                                  "15\tnull\tnull\tnull",
+                                  "0",
+                                  "26\t27",
+                                  "[16, 17, 18]",
+                                  "[19, 20, 21]",
+                                  "method\trelay\t22\t23",
+                                  "empty\trelay",
+                              }));
+}
+
 static void test_return_call_results() {
     VM vm;
     StdoutCapture output(vm);
@@ -3509,6 +3530,7 @@ int main() {
     test_function_definition_and_call();
     test_flexible_function_arguments();
     test_variadic_functions_and_forwarding();
+    test_variadic_prefix();
     test_return_call_results();
     test_call_argument_expansion();
     test_variadic_c_functions_and_methods();
