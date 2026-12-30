@@ -357,27 +357,41 @@ std::string TokenStream::read_string() {
 
     const std::size_t start_line = line_number;
     const std::size_t start_column = column_number;
-    read_char(); // Opening quote.
+    const bool multiline = peek_char(1) == '\'' && peek_char(2) == '\'';
+    const int quote_count = multiline ? 3 : 1;
+    for (int i = 0; i < quote_count; ++i) {
+        read_char();
+    }
     State state = State::Body;
     std::string value;
     unsigned hex_value = 0;
     unsigned hex_digits = 0;
 
     for (;;) {
-        if (at_end() || is_newline(peek_char())) {
+        if (at_end() || (!multiline && is_newline(peek_char()))) {
             throw ParseError(start_line, start_column, "unterminated string literal", at_end());
         }
         const char ch = peek_char();
         switch (state) {
             case State::Body:
+                if (multiline && ch == '\'' && peek_char(1) == '\'' && peek_char(2) == '\'') {
+                    for (int i = 0; i < 3; ++i) {
+                        read_char();
+                    }
+                    return value;
+                }
                 read_char();
-                if (ch == '\'') {
+                if (!multiline && ch == '\'') {
                     return value;
                 }
                 if (ch == '\\') {
                     state = State::Escape;
                 } else {
                     value.push_back(ch);
+                    if (ch == '\r' && peek_char() != '\n') {
+                        ++line_number;
+                        column_number = 1;
+                    }
                 }
                 break;
 

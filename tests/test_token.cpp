@@ -282,6 +282,11 @@ static void test_string_escapes() {
         std::string_view value;
     } strings[] = {
         {R"('')", ""},
+        {"''''''", ""},
+        {"'''first\nsecond'''", "first\nsecond"},
+        {"'''first\r\nsecond\rthird'''", "first\r\nsecond\rthird"},
+        {"'''a'b''c'''", "a'b''c"},
+        {R"('''a\n\'b''')", "a\n'b"},
         {R"('it\'s')", "it's"},
         {R"('\'\"\\\0\a\b\f\n\r\t\v')", {control_value, sizeof(control_value) - 1}},
         {R"('\x00\x27\x5c\x7f\x80\xfF')", {"\x00\x27\x5c\x7f\x80\xff", 6}},
@@ -313,6 +318,13 @@ static void test_string_escapes() {
     expect_current(tokens, {TokenType::Int, "0x2a", 2, 1});
     assert(std::get<std::int64_t>(tokens.get().value) == 42);
 
+    TokenStream multiline("'''first\r\nsecond\rthird\nfourth''' next");
+    assert(std::get<std::string>(multiline.get().value) == "first\r\nsecond\rthird\nfourth");
+    multiline.next();
+    expect_current(multiline, {TokenType::Id, "next", 4, 11});
+    multiline.next();
+    assert(multiline.done());
+
     expect_error(R"('\q')", 1, 3, "unsupported string escape");
     expect_error(R"('\u0041')", 1, 3, "unsupported string escape");
     expect_error(R"('\x')", 1, 4, "two hexadecimal digits");
@@ -325,6 +337,8 @@ static void test_string_escapes() {
     expect_error("'\\x1", 1, 1, "unterminated string", true);
     expect_error("'line\nnext'", 1, 1, "unterminated string");
     expect_error("'line\\\nnext'", 1, 1, "unterminated string");
+    expect_error("'''line\nnext", 1, 1, "unterminated string", true);
+    expect_error("'''line\nnext'", 1, 1, "unterminated string", true);
     expect_error("\r\n  '\\q'", 2, 5, "unsupported string escape");
 }
 

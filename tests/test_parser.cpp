@@ -140,6 +140,10 @@ static void test_literals() {
     const auto string_expr = Parser("'it\\'s'").parse_exp();
     assert(std::get<std::string>(literal(*string_expr).value) == "it's");
 
+    const auto multiline_expr = Parser("'''first\nsecond'''").parse_exp();
+    assert(std::get<std::string>(literal(*multiline_expr).value) == "first\nsecond");
+    assert(multiline_expr->line == 1 && multiline_expr->column == 1);
+
     const auto null_expr = Parser("null").parse_exp();
     assert(std::holds_alternative<std::nullptr_t>(literal(*null_expr).value));
 

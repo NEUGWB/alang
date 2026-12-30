@@ -32,6 +32,12 @@ expect('a\0b'.sub(1, 1) == '\x00')
 expect('\x80\xFf'.size() == 2)
 expect('\\n'.size() == 2)
 
+# Triple quotes keep actual source newlines and use the same escape rules.
+expect('''line one
+line two''' == 'line one\nline two')
+expect('''a'b''c''' == 'a\'b\'\'c')
+expect('''line\nend''' == 'line\nend')
+
 var fields = {'a\nb': 7, 'x\0y': 11, 0x2A: 'hex'}
 expect(fields['a\x0Ab'] == 7)
 expect(fields['x\x00y'] == 11)

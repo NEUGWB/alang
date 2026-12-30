@@ -40,6 +40,31 @@
         "strings": {
             "patterns": [
                 {
+                    "name": "string.quoted.triple.alang",
+                    "begin": "'''",
+                    "beginCaptures": {
+                        "0": {
+                            "name": "punctuation.definition.string.begin.alang"
+                        }
+                    },
+                    "end": "'''",
+                    "endCaptures": {
+                        "0": {
+                            "name": "punctuation.definition.string.end.alang"
+                        }
+                    },
+                    "patterns": [
+                        {
+                            "name": "constant.character.escape.alang",
+                            "match": "\\\\(?:['\"\\\\0abfnrtv]|x[0-9A-Fa-f]{2})"
+                        },
+                        {
+                            "name": "invalid.illegal.escape.alang",
+                            "match": "\\\\(?:.|$)"
+                        }
+                    ]
+                },
+                {
                     "name": "string.quoted.single.alang",
                     "begin": "'",
                     "beginCaptures": {
