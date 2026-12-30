@@ -49,6 +49,8 @@ struct VM {
     friend class CallResult;
     friend class Compiler;
 
+    static constexpr std::size_t DEFAULT_CALL_DEPTH_LIMIT = 1024;
+
     // Declared before every root container so it is destroyed last.
     GarbageCollector gc;
     ValueFields globals;
@@ -75,6 +77,7 @@ private:
     SlotBuffer<StringValue, 4> import_directories;
     std::string standard_module_directory;
     std::size_t next_string_source{1};
+    std::size_t call_depth_limit_value{DEFAULT_CALL_DEPTH_LIMIT};
     std::FILE* input_file{stdin};
     std::FILE* output_file{stdout};
     std::FILE* error_file{stderr};
@@ -111,6 +114,8 @@ private:
 
     template <Op operation> bool execute_comparison_instruction(Stack& stack, int& ip, Instruction instruction);
 
+    bool check_call_depth(Thread& thread);
+
 public:
     VM();
     VM(const VM&) = delete;
@@ -121,6 +126,11 @@ public:
     Thread* current_thread() noexcept { return active_thread; }
 
     const Thread* current_thread() const noexcept { return active_thread; }
+
+    std::size_t call_depth_limit() const noexcept { return call_depth_limit_value; }
+
+    // Includes the chunk and CFunction frames; changing this affects all threads in this VM.
+    void set_call_depth_limit(std::size_t limit);
 
     std::FILE* input() const noexcept { return input_file; }
 

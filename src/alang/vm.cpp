@@ -597,6 +597,22 @@ void VM::set_error_output(std::FILE* file) {
     error_file = file;
 }
 
+void VM::set_call_depth_limit(std::size_t limit) {
+    if (limit == 0 || limit > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        throw std::invalid_argument("VM call depth limit must be between 1 and INT_MAX");
+    }
+    call_depth_limit_value = limit;
+}
+
+bool VM::check_call_depth(Thread& thread) {
+    if (static_cast<std::size_t>(thread.call_stack.size()) < call_depth_limit_value) {
+        return true;
+    }
+    thread.set_error("ip=" + std::to_string(thread.ip) + ": call stack overflow (limit " +
+                     std::to_string(call_depth_limit_value) + ")");
+    return false;
+}
+
 void VM::define_global(std::string_view name, const Value& value) {
     const Value rooted_value = value;
     auto value_root = gc.root(rooted_value);
@@ -850,6 +866,9 @@ ClosureObject* VM::instantiate_closure(CompiledUnit* unit, std::size_t function)
 }
 
 bool VM::begin_code_call(Thread& thread, int base, int return_slot, int nargs, ClosureObject* closure) {
+    if (!check_call_depth(thread)) {
+        return false;
+    }
     auto& call_stack = thread.call_stack;
     int& ip = thread.ip;
     Stack& stack = thread.stack;
@@ -896,6 +915,9 @@ bool VM::begin_code_call(Thread& thread, int base, int return_slot, int nargs, C
 }
 
 bool VM::begin_c_function_call(Thread& thread, int base, int return_slot, ClosureObject* closure, int nargs) {
+    if (!check_call_depth(thread)) {
+        return false;
+    }
     ErrorSink error(thread);
     int& ip = thread.ip;
     Stack& stack = thread.stack;
@@ -2697,6 +2719,9 @@ void VM::run_until(std::size_t call_depth) {
             }
 
             case Op::Call: {
+                if (!check_call_depth(thread)) {
+                    return;
+                }
                 int nargs = GET_A(ins);
                 int target = GET_Bx(ins);
                 // 参数已由调用者压在栈顶：stack[sp-nargs .. sp-1]

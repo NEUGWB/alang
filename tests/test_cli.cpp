@@ -277,6 +277,29 @@ void test_usage_errors(const std::filesystem::path& executable) {
     result = run_process(executable, {"-d", "-s", "-c", "print('not run')"}, true);
     assert(result.exit_code != 0);
     assert(result.output.find("usage: alang") != std::string::npos);
+
+    for (const char* invalid : {"0", "-1", "abc"}) {
+        result = run_process(executable, {"--max-call-depth", invalid, "-c", "return 1"}, true);
+        assert(result.exit_code == 2);
+        assert(result.output.find("usage: alang") != std::string::npos);
+    }
+}
+
+void test_call_depth_limit(const std::filesystem::path& executable) {
+    const std::string source =
+        "fun descend(n) { if (n == 0) { return 7 }; return descend(n - 1) }; print(descend(3))";
+    ProcessResult result = run_process(executable, {"--max-call-depth", "4", "-c", source}, true);
+    assert(result.exit_code != 0);
+    assert(result.output.find("call stack overflow (limit 4)") != std::string::npos);
+
+    result = run_process(executable, {"--max-call-depth", "5", "-c", source}, true);
+    assert(result.exit_code == 0);
+    assert(result.output == "7\n");
+
+    result = run_process_with_input(executable, {"--max-call-depth", "1"}, "print(1)\n1 + 2\n", true);
+    assert(result.exit_code == 0);
+    assert(result.output.find("call stack overflow (limit 1)") != std::string::npos);
+    assert(result.output.find("3\n") != std::string::npos);
 }
 
 void test_repl(const std::filesystem::path& executable) {
@@ -462,6 +485,7 @@ int main(int argc, char* argv[]) {
     test_bytecode_file(executable);
     test_no_debug_info(executable);
     test_usage_errors(executable);
+    test_call_depth_limit(executable);
     test_repl(executable);
     test_debugger(executable);
     test_debugger_steps(executable);

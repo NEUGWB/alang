@@ -1115,6 +1115,81 @@ static void test_recursive_function() {
     assert(output.lines() == expected);
 }
 
+static void test_call_depth_limit() {
+    VM vm;
+    assert(vm.call_depth_limit() == 1024);
+    bool rejected = false;
+    try {
+        vm.set_call_depth_limit(0);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    assert(rejected);
+    vm.set_call_depth_limit(4);
+
+    const std::string source = R"(fun descend(n) {
+    if (n == 0) {
+        return 1
+    }
+    return descend(n - 1)
+}
+return descend(2)
+)";
+    const int allowed = vm.loadstring(source, "call_depth.al");
+    assert(vm.call(allowed)); // chunk + three descend frames = four frames.
+    assert(vm.current_thread()->stack.at(allowed).as_int() == 1);
+    vm.current_thread()->stack.truncate(0);
+
+    const int denied = vm.loadstring(source.substr(0, source.find("return descend(2)")) + "return descend(3)\n",
+        "call_depth.al");
+    assert(!vm.call(denied));
+    assert(vm.current_thread()->error.message() == "call stack overflow (limit 4)");
+    assert(vm.current_thread()->error.trace_text().find("call_depth.al:5: in function 'descend'") !=
+           std::string::npos);
+    assert(vm.current_thread()->call_stack.empty());
+    assert(vm.current_thread()->stack.fp == 0);
+
+    vm.current_thread()->clear_error();
+    vm.set_call_depth_limit(5);
+    assert(vm.call(denied));
+    assert(vm.current_thread()->stack.at(denied).as_int() == 1);
+    vm.current_thread()->stack.truncate(0);
+
+    vm.set_call_depth_limit(1);
+    const int native = vm.loadstring("return type(1)");
+    assert(!vm.call(native));
+    assert(vm.current_thread()->error.message() == "call stack overflow (limit 1)");
+    assert(vm.current_thread()->call_stack.empty());
+
+    VM protected_vm;
+    protected_vm.set_call_depth_limit(3);
+    const int protected_chunk = protected_vm.loadstring(R"(fun recurse() {
+    return recurse()
+}
+var result = call(recurse)
+return result is error, result.message
+)");
+    assert(protected_vm.call(protected_chunk));
+    assert(protected_vm.current_thread()->stack.at(protected_chunk).as_bool());
+    assert(protected_vm.current_thread()->stack.at(protected_chunk + 1).as_string_view() ==
+           "call stack overflow (limit 3)");
+
+    VM worker_vm;
+    worker_vm.set_call_depth_limit(2);
+    const int worker_chunk = worker_vm.loadstring(R"(fun recurse() {
+    return recurse()
+}
+return recurse()
+)");
+    Thread* worker = worker_vm.create_thread(worker_vm.current_thread()->stack.at(worker_chunk));
+    int result_count = 0;
+    assert(!worker_vm.run(worker, result_count));
+    assert(worker->state == ThreadState::Dead);
+    assert(worker->error.message() == "call stack overflow (limit 2)");
+    assert(worker->call_stack.empty());
+    assert(worker_vm.current_thread()->error.empty());
+}
+
 static void test_function_implicit_return_and_call_statement() {
     VM vm;
     StdoutCapture output(vm);
@@ -3438,6 +3513,7 @@ int main() {
     test_call_argument_expansion();
     test_variadic_c_functions_and_methods();
     test_recursive_function();
+    test_call_depth_limit();
     test_function_implicit_return_and_call_statement();
     test_call_and_return_result_adjustment();
     test_anonymous_functions();

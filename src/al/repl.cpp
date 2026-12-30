@@ -186,8 +186,9 @@ bool execute_input(VM& vm, PlainObject& environment, ReplState& state, ParsedInp
 
 } // namespace
 
-int run_repl() {
+int run_repl(std::size_t call_depth_limit) {
     VM vm;
+    vm.set_call_depth_limit(call_depth_limit);
     register_standard_library(vm);
     PlainObject* environment = vm.allocate<PlainObject>();
     vm.current_thread()->stack.push(Value::from_plain_object(environment));
