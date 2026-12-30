@@ -2081,6 +2081,7 @@ static void test_builtin_array() {
     assert(array_class->as_class()->find_method("insert") != nullptr);
     assert(array_class->as_class()->find_method("remove_at") != nullptr);
     assert(array_class->as_class()->find_method("remove_if") != nullptr);
+    assert(array_class->as_class()->find_method("unpack") != nullptr);
 
     assert(dofile(vm, "compiler/builtin_array.al"));
     assert(vm.current_thread()->error.empty());
@@ -2100,6 +2101,31 @@ static void test_builtin_array() {
                                   "explicit native",
                                   "explicit native",
                                   "[1, text, null]",
+                              }));
+}
+
+static void test_array_unpack() {
+    VM vm;
+    register_standard_library(vm);
+    StdoutCapture output(vm);
+    assert(dofile(vm, "compiler/array_unpack.al"));
+    assert(vm.current_thread()->error.empty());
+    assert((output.lines() == std::vector<std::string>{
+                                  "[1, null, 3]",
+                                  "[prefix, 1, null, 3]",
+                                  "[1, suffix]",
+                                  "[1]",
+                                  "0",
+                                  "1\tnull\t3\tnull",
+                                  "1\tnull\t3",
+                                  "300",
+                                  "299",
+                                  "300",
+                                  "299\t0",
+                                  "300",
+                                  "[9, 1, null, 3]",
+                                  "300",
+                                  "true",
                               }));
 }
 
@@ -3575,6 +3601,7 @@ int main() {
     test_vm_globals();
     test_builtin_print();
     test_builtin_array();
+    test_array_unpack();
     test_builtin_array_methods();
     test_array_gc_backed_storage();
     test_algorithm_correctness();

@@ -2362,14 +2362,15 @@ void VM::run_until(std::size_t call_depth) {
                     GET_K(ins) ? active_function.constant_hashes[GET_B(ins)] : ValueHash{}(name_value);
                 std::size_t explicit_count = static_cast<std::size_t>(GET_C(ins));
                 if (expands_varargs) {
-                    if (static_cast<std::size_t>(vararg_count) > MASK_C - explicit_count) {
+                    const std::int64_t expanded_top =
+                        static_cast<std::int64_t>(stack.fp) + base + 1 + explicit_count + vararg_count;
+                    if (expanded_top > std::numeric_limits<int>::max()) {
                         error = "ip=" + std::to_string(ip) + ": too many expanded member arguments";
                         return;
                     }
-                    const int expanded_top = stack.fp + base + 1 + static_cast<int>(explicit_count) + vararg_count;
-                    stack.reserve(expanded_top);
+                    stack.reserve(static_cast<int>(expanded_top));
                     if (expanded_top > stack.size()) {
-                        stack._set_top(expanded_top);
+                        stack._set_top(static_cast<int>(expanded_top));
                     }
                     for (int i = 0; i < vararg_count; ++i) {
                         stack._set_local(base + 1 + static_cast<int>(explicit_count) + i, stack._at(vararg_base + i));
@@ -2397,10 +2398,6 @@ void VM::run_until(std::size_t call_depth) {
                 const int result = GET_A(ins);
                 const int receiver_slot = result + 1;
                 const int explicit_count = stack.size() - (stack.fp + receiver_slot + 1);
-                if (explicit_count > static_cast<int>(MASK_C)) {
-                    error = "ip=" + std::to_string(ip) + ": too many expanded member arguments";
-                    return;
-                }
                 const int name_index = GET_Bx(ins);
                 const StringValue name = StringValue::from_value(constant(static_cast<std::size_t>(name_index)));
                 const Value receiver = stack._local(receiver_slot);
@@ -2752,15 +2749,16 @@ void VM::run_until(std::size_t call_depth) {
                 const int base = GET_A(ins);
                 const int function_register = GET_B(ins);
                 const int fixed_count = GET_C(ins);
-                if (vararg_count > static_cast<int>(MASK_C) - fixed_count) {
+                const std::int64_t expanded_top =
+                    static_cast<std::int64_t>(stack.fp) + base + fixed_count + vararg_count;
+                if (expanded_top > std::numeric_limits<int>::max()) {
                     error = "ip=" + std::to_string(ip) + ": too many expanded function arguments";
                     return;
                 }
                 const Value callee = stack._local(function_register);
-                const int expanded_top = stack.fp + base + fixed_count + vararg_count;
-                stack.reserve(expanded_top);
+                stack.reserve(static_cast<int>(expanded_top));
                 if (expanded_top > stack.size()) {
-                    stack._set_top(expanded_top);
+                    stack._set_top(static_cast<int>(expanded_top));
                 }
                 for (int i = 0; i < vararg_count; ++i) {
                     stack._set_local(base + fixed_count + i, stack._at(vararg_base + i));
@@ -2776,10 +2774,6 @@ void VM::run_until(std::size_t call_depth) {
             case Op::CallValueResults: {
                 const int function = GET_A(ins);
                 const int nargs = stack.size() - (stack.fp + function + 1);
-                if (nargs > static_cast<int>(MASK_C)) {
-                    error = "ip=" + std::to_string(ip) + ": too many expanded function arguments";
-                    return;
-                }
                 const Value callee = stack._local(function);
                 if (!begin_value_call(thread, function + 1, function, callee, nargs)) {
                     return;

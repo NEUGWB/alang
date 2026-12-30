@@ -511,6 +511,29 @@ int builtin_array_create(VM& vm) {
     return 1;
 }
 
+int builtin_array_unpack(VM& vm) {
+    Thread& thread = *vm.current_thread();
+    if (thread.argument_count() != 1) {
+        array_runtime_error(vm, "array.unpack expects no arguments");
+        return 0;
+    }
+    const Value source = thread.stack.local(0);
+    ArrayObject* array = array_receiver(vm, "unpack");
+    if (array == nullptr) {
+        return 0;
+    }
+    if (array->elements.size() > static_cast<std::size_t>(std::numeric_limits<int>::max() - thread.stack.fp)) {
+        array_runtime_error(vm, "array.unpack result is too large");
+        return 0;
+    }
+    auto source_root = vm.gc.root(source);
+    const int count = static_cast<int>(array->elements.size());
+    for (int i = 0; i < count; ++i) {
+        thread.stack.set_local(i, array->elements[static_cast<std::size_t>(i)]);
+    }
+    return count;
+}
+
 int builtin_array_from(VM& vm) {
     Thread& thread = *vm.current_thread();
     if (thread.argument_count() != 1) {
@@ -1052,6 +1075,7 @@ void register_array(VM& vm) {
     set_native_function(vm, class_value, SET_METAMETHOD_NAME, builtin_array_set_index, 3);
     set_native_function(vm, class_value, "create", builtin_array_create, 0);
     set_native_function(vm, class_value, "from", builtin_array_from, 1);
+    set_native_method(vm, class_value, "unpack", builtin_array_unpack, 1);
     set_native_method(vm, class_value, "push", builtin_array_push, 2);
     set_native_method(vm, class_value, "extend", builtin_array_extend, 2);
     set_native_method(vm, class_value, "pop", builtin_array_pop, 1);

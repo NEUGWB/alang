@@ -796,6 +796,8 @@ fun outer(start) {
 
 ### 12.3 内置成员协议
 
+`arr.unpack()` 是 Array 实例方法，按顺序返回全部元素；空数组返回零个值，`null` 元素保留。末尾实参位置的调用会展开所有结果，例如 `f(arr.unpack())` 可把数组元素传给普通函数或变参函数；非末尾位置只取第一个结果。此操作不修改数组，动态展开的实参数量不受字节码固定实参字段的 255 限制。
+
 成员名以普通字符串 `Value` 保存在当前函数的常量池中，并与同内容的字符串字面量或 global 名复用。静态字段访问生成融合的 `GetMemberConst`，避免额外的 `LoadConst`；通用 `GetMember` 从寄存器取得动态名字。成员调用的固定实参数量直接编码在 `CallMember`/`CallMemberVararg` 指令中，不再属于成员名称元数据。
 
 每种运行时值都由 `VM::type_of` 对应到一个类型描述 Class。基础值仍保持紧凑表示，不会为了访问成员临时包装成 Object：Int 直接查 `int` Class，Bool 查 `bool` Class，短字符串和堆字符串共同查 `string` Class。ObjectInstance 返回自身持有的最具体 Class；纯字段对象返回 `object` 类型描述，但成员分派只访问自身 fields，不从该描述 Class 继承 method。原先按 `ValueType` 切换的独立成员描述表已删除，因此基础类型、原生 Object 和脚本 Class 实例共用 Class 的继承与查找逻辑。
